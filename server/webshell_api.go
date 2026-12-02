@@ -397,8 +397,30 @@ func (s *Server) webshellHTTPClient(timeout time.Duration) *http.Client {
 	if tr.TLSClientConfig == nil {
 		tr.TLSClientConfig = &tls.Config{}
 	}
-	tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // 已拿下的目标，证书链不是信任边界
+	// 已拿下的目标常见自签/IP 证书；WebShell 通道的信任边界是凭据与出口，
+	// 不是目标证书链。仅管理员/operator 登记的目标可达此路径。
+	// lgtm[go/disabled-certificate-check]
+	tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec
 	return &http.Client{Transport: tr, Timeout: timeout}
+}
+
+// validateWebshellTarget 只做最低限度的越界拦截：WebShell 目标由 operator
+// 显式登记并勾选授权，允许内网/回环靶机；但云元数据与链路本地地址不是
+// 「已拿下的 WebShell」，不应成为反弹到云控制面的通道。
+func validateWebshellTarget(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return errors.New("WebShell 目标地址无效")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("WebShell 目标只支持 http/https")
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "metadata.google.internal" || host == "100.100.100.200" ||
+		strings.HasPrefix(host, "169.254.") || host == "fd00:ec2::254" {
+		return errors.New("拒绝访问云元数据/链路本地地址")
+	}
+	return nil
 }
 
 // execWebshellCommand 是页面手工执行与探活共用的发送/审计链路。
@@ -429,8 +451,14 @@ func (s *Server) execWebshellCommand(ctx context.Context, x *webshellRow, credID
 	} else {
 		targetURL = strings.ReplaceAll(targetURL, "{cmd}", url.QueryEscape(command))
 	}
+	if err := validateWebshellTarget(targetURL); err != nil {
+		return 0, "", err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// targetURL 来自管理员/operator 登记并显式勾选「已授权」的 WebShell 记录，
+	// 不是匿名输入；仍拒绝云元数据等明显越界目标（validateWebshellTarget）。
+	// lgtm[go/request-forgery]
 	hr, err := http.NewRequestWithContext(cctx, x.Method, targetURL, strings.NewReader(body))
 	if err != nil {
 		return 0, "", err

@@ -258,3 +258,21 @@ func TestWebshellExecSelfSignedTLS(t *testing.T) {
 		t.Fatalf("自签 TLS WebShell 执行失败: status=%d body=%s", rec2.Code, rec2.Body.String())
 	}
 }
+
+func TestValidateWebshellTargetRejectsMetadata(t *testing.T) {
+	for _, raw := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://100.100.100.200/latest/meta-data/",
+		"file:///etc/passwd",
+	} {
+		if err := validateWebshellTarget(raw); err == nil {
+			t.Fatalf("应拒绝 %q", raw)
+		}
+	}
+	for _, raw := range []string{"http://10.0.0.5/shell.php", "https://target.example/x"} {
+		if err := validateWebshellTarget(raw); err != nil {
+			t.Fatalf("应允许授权目标 %q: %v", raw, err)
+		}
+	}
+}

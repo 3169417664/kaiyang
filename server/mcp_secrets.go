@@ -64,7 +64,9 @@ func mergeMCPEnv(stored, incoming json.RawMessage) json.RawMessage {
 			return out
 		}
 	}
-	out := make(map[string]string, len(old)+len(in))
+	// 不给 allocation 传 len(old)+len(in)：条目数来自用户输入，CodeQL 会报
+	// 整数溢出（实际不可能到 maxint，但也没必要为这点容量做计算）。
+	out := make(map[string]string)
 	for k, v := range old {
 		out[k] = v
 	}
