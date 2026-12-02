@@ -73,10 +73,17 @@ func (s *Server) UpgradeSelf(ctx context.Context, tag, proxy string, mirrors []s
 	}
 	defer func() { _ = os.Remove(zipPath) }()
 
-	tmp := filepath.Join(dir, ".pojun-hostd.new")
+	tmp := filepath.Join(dir, ".kaiyang-hostd.new")
 	defer func() { _ = os.Remove(tmp) }()
-	if err := selfupdate.ExtractMember(zipPath, "pojun-hostd", tmp); err != nil {
-		return fmt.Errorf("发布包里没有 pojun-hostd：%w", err)
+	// KAIYANG 发布包用 kaiyang-hostd；兼容旧版/上游包的 pojun-hostd 成员名。
+	var extractErr error
+	for _, member := range []string{"kaiyang-hostd", "pojun-hostd"} {
+		if extractErr = selfupdate.ExtractMember(zipPath, member, tmp); extractErr == nil {
+			break
+		}
+	}
+	if extractErr != nil {
+		return fmt.Errorf("发布包里没有 kaiyang-hostd / pojun-hostd：%w", extractErr)
 	}
 	if err := selfupdate.SmokeTestBinary(tmp, "-version"); err != nil {
 		return fmt.Errorf("新版本无法在当前系统运行：%w", err)
