@@ -1537,6 +1537,12 @@ export const api = {
       user_agent,
     }),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
+  // 上限值由后端下发（prompt_max_runes），前端不写死数字；列表与装配链同源。
+  llmProfilesMeta: () =>
+    get<{ profiles: LLMProfile[]; prompt_max_runes?: number }>("/llm/profiles").then((r) => ({
+      profiles: arr(r.profiles),
+      promptMaxRunes: r.prompt_max_runes ?? 0,
+    })),
   // 额度卡片（上游 v0.4.124–126）：一次取全部配置的模板识别、缓存结果与本地 5h/7d 用量。
   llmQuotas: () => get<LLMQuotasResponse>("/llm/quotas"),
   saveLLMQuota: (
