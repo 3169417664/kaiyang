@@ -1130,6 +1130,16 @@ WHERE id=$1`, serverID, hash, changed, suspicious)
 	return err
 }
 
+// MCPEnv returns one server's raw env (headers for remote MCP, environment for
+// stdio). Used by the save path to preserve secrets that the UI saw masked.
+func (d *DB) MCPEnv(id int64) (json.RawMessage, error) {
+	var raw []byte
+	if err := d.QueryRow(`SELECT env FROM mcp_servers WHERE id=$1`, id).Scan(&raw); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
+}
+
 func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
 	args, env := string(m.Args), string(m.Env)
 	if args == "" {
