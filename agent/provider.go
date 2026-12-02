@@ -178,18 +178,36 @@ func sensitiveEnvKey(k string) bool {
 	}
 	up := strings.ToUpper(k)
 	switch up {
-	case "POJUN_PG_DSN", "KAIYANG_PG_DSN", "DATABASE_URL", "PGPASSWORD",
-		"POJUN_FOFA_KEY", "KAIYANG_FOFA_KEY", "FOFA_KEY", "SHODAN_API_KEY",
-		"HTTP_PROXY_PASSWORD", "HTTPS_PROXY_PASSWORD":
+	case "POJUN_PG_DSN", "KAIYANG_PG_DSN", "ARTEX_PG_DSN", "ZCODE_PG_DSN",
+		"DATABASE_URL", "PGPASSWORD",
+		"POJUN_FOFA_KEY", "KAIYANG_FOFA_KEY", "ARTEX_FOFA_KEY", "ZCODE_FOFA_KEY",
+		"FOFA_KEY", "SHODAN_API_KEY", "HTTP_PROXY_PASSWORD", "HTTPS_PROXY_PASSWORD":
 		return true
 	}
-	for _, suffix := range []string{"_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD", "_CREDENTIALS"} {
+	// 产品命名空间前缀：ARTEX_/ZCODE_/KAIYANG_ 里常带内部端点与凭据，整族从
+	// 子进程环境剔除。例外是明确的非秘密运行开关：升级验签公钥（selfupdate 在
+	// scrub 之后仍要读取，剔除会让完整性锚点静默失效）与两个行为开关。
+	switch up {
+	case "KAIYANG_UPDATE_PUBKEY", "KAIYANG_NO_FORCE_PASSWORD_CHANGE", "KAIYANG_HOSTD_ALLOW_UNVERIFIED":
+		return false
+	}
+	for _, prefix := range []string{"ARTEX_", "ZCODE_", "KAIYANG_"} {
+		if strings.HasPrefix(up, prefix) {
+			return true
+		}
+	}
+	// 缺失片段：DSN/URI/CONN/KEY/AUTH 这类命名即使不带 API_KEY/TOKEN 后缀，
+	// 也通常是可直接复用的凭据或内部地址。
+	for _, suffix := range []string{
+		"_API_KEY", "_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD",
+		"_CREDENTIALS", "_DSN", "_URI", "_CONN", "_AUTH", "_SESSION",
+	} {
 		if strings.HasSuffix(up, suffix) {
 			return true
 		}
 	}
 	// AWS_SECRET_ACCESS_KEY 这类“秘密词在中间”的命名也要覆盖。
-	for _, word := range []string{"SECRET", "PASSWORD", "CREDENTIAL"} {
+	for _, word := range []string{"SECRET", "PASSWORD", "CREDENTIAL", "PRIVATE_KEY"} {
 		if strings.Contains(up, word) {
 			return true
 		}
@@ -472,6 +490,15 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 			req.Header.Set(t.sessionHeaderKey, sid)
 		}
 	}
+	// Some OpenAI-compatible gateways (vLLM-style) reject a streaming request
+	// whose Accept is only text/event-stream with 406. AntiFox v2.1.0 appends
+	// application/json to the SSE Accept; do the same centrally here so every
+	// provider/transport benefits, including SDK-internal retries.
+	if acc := req.Header.Get("Accept"); acc == "" {
+		req.Header.Set("Accept", "application/json")
+	} else if !strings.Contains(acc, "application/json") {
+		req.Header.Set("Accept", acc+", application/json")
+	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees
 	// them: norma builds the request body internally and decodes the SSE response
@@ -482,6 +509,16 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil {
 		return resp, err
+	}
+	// Surface Retry-After to the outer retry loop. The SDK may still retry
+	// internally first; the last header we saw is the best hint available once
+	// it gives up and returns an error.
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		if hint := retryAfterHintFromContext(req.Context()); hint != nil {
+			if d, ok := parseRetryAfterHeader(resp.Header.Get("Retry-After")); ok {
+				hint.Set(d)
+			}
+		}
 	}
 	// Tee rather than read: a 200 is an SSE stream that must keep streaming. The
 	// 429 branch below reads through this wrapper, so its body lands in the

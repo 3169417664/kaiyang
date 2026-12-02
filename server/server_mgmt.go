@@ -903,7 +903,19 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	if ms == nil {
 		ms = []*db.MCPServer{}
 	}
+	// Never ship raw MCP credentials (headers / stdio env) to the UI. The save
+	// path merges the mask back from the stored row.
+	for _, m := range ms {
+		m.Env = redactMCPEnv(m.Env)
+	}
 	writeJSON(w, 200, map[string]any{"servers": ms})
+}
+
+// pgListMCPPresets 返回「添加 MCP」表单的预设模板。预设只是模板：这里
+// 不创建服务器、不写 settings、也不返回任何真实凭据；用户确认后才会走
+// POST /api/mcp 落库。
+func (s *Server) pgListMCPPresets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"presets": mcpPresetsResponse()})
 }
 
 func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
@@ -923,6 +935,14 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isNew := m.ID == 0
+	// Updates often come from a form whose env values are masked. Merge them
+	// against the stored row so an unrelated edit cannot wipe credentials;
+	// before this, env={} from a partial update overwrote the real headers.
+	if !isNew {
+		if stored, e := pg.MCPEnv(m.ID); e == nil {
+			m.Env = mergeMCPEnv(stored, m.Env)
+		}
+	}
 	id, err := pg.SaveMCP(&m)
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -1884,7 +1904,16 @@ func (s *Server) pgListProfiles(w http.ResponseWriter, r *http.Request) {
 			p.EffortOverrides = ovs[p.ID]
 		}
 	}
-	writeJSON(w, 200, map[string]any{"profiles": llmProfileDTOs(ps)})
+	// 反向引用：哪些 Agent 覆盖/关闭了本配置的默认提示词。读取失败不阻断列表。
+	if ovs, err := pg.AllAgentProfilePrompts(); err == nil {
+		for _, p := range ps {
+			p.PromptOverrides = ovs[p.ID]
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"profiles":         llmProfileDTOs(ps),
+		"prompt_max_runes": maxProfilePromptRunes,
+	})
 }
 
 func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {

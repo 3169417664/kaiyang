@@ -456,9 +456,12 @@ func (s *Server) reconcileHostdOnce() bool {
 	}
 	log.Printf("[hostd] 版本不一致（助手 %s / 主程序 %s），请求助手自我换装", got, want)
 
-	payload, _ := json.Marshal(map[string]string{
+	payload, _ := json.Marshal(map[string]any{
 		"tag":   want,
 		"proxy": s.maintenanceProxy(),
+		// 镜像前缀与主程序更新共用一份清单（hostd 侧只按 https 形态收口，
+		// 内容仍由官方 SHA256SUMS 兜底）。
+		"mirrors": s.updateMirrors(),
 	})
 	body, code, err := s.hostdCall(ctx, http.MethodPost, "/self-upgrade", payload)
 	if err != nil {

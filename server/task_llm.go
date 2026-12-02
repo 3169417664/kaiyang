@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"iter"
 	"log"
+	"math/rand/v2"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -325,6 +326,8 @@ func (r *taskLLMRuntime) Complete(ctx context.Context, req llm.CompletionRequest
 }
 
 func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest, hooks taskLLMStreamHooks) (llm.Message, string, llm.Usage, error) {
+	// Transport → retry loop 的 Retry-After 通道（见 agent/retryhint.go）。
+	ctx, retryHint := agent.WithRetryAfterHint(ctx)
 	// thinking 降级只做一次（与 streamTaskLLM 同理，见 thinking_fallback.go）。
 	// 降级是【换 provider】而不是改请求——thinking 参数在 provider 配置层。
 	downgradedProv, thinkingDowngraded := llm.Provider(nil), false
@@ -362,7 +365,7 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 			}
 			if callErr != nil && ctx.Err() == nil &&
 				attempt < retries && isRetryableStreamError(callErr) {
-				backoff := backoffOf(attempt)
+				backoff := retryBackoffWithHint(backoffOf(attempt), retryHint)
 				log.Printf("[task-llm] task %s 非流式调用失败,%v 后同 provider 重试 (%d/%d): %v",
 					taskID, backoff, attempt+1, retries, callErr)
 				if sleepCtx(ctx, backoff) {
@@ -395,6 +398,8 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 
 func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest, hooks taskLLMStreamHooks) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
+		// Transport → retry loop 的 Retry-After 通道（见 agent/retryhint.go）。
+		ctx, retryHint := agent.WithRetryAfterHint(ctx)
 		// thinking 降级只做一次：模型拒收 thinking 参数时换 provider 重试。
 		// 变量在闭包外声明，因为降级后的 provider 要贯穿整个 for 循环
 		// （换 profile 之后用的也是这一份）。
@@ -470,7 +475,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				}
 				if streamErr != nil && !committed && ctx.Err() == nil &&
 					attempt < retries && isRetryableStreamError(streamErr) {
-					backoff := backoffOf(attempt)
+					backoff := retryBackoffWithHint(backoffOf(attempt), retryHint)
 					log.Printf("[task-llm] task %s 提交前流失败,%v 后同 provider 重试 (%d/%d): %v",
 						taskID, backoff, attempt+1, retries, streamErr)
 					if sleepCtx(ctx, backoff) {
@@ -551,6 +556,33 @@ var sameProviderRetryBackoff = func(attempt int) time.Duration {
 	return min(500*time.Millisecond*(1<<attempt), 4*time.Second)
 }
 
+// maxRetryAfter caps how long a server-supplied Retry-After can hold a worker.
+// A misconfigured/hostile gateway could otherwise park a run for hours; beyond
+// two minutes it is better to give up and let profile failover take over.
+const maxRetryAfter = 2 * time.Minute
+
+// retryBackoffWithHint prefers the server's Retry-After (clamped), otherwise the
+// policy's backoff, then applies equal jitter so a fleet of workers recovering
+// from the same upstream outage does not retry in lockstep.
+func retryBackoffWithHint(base time.Duration, hint *agent.RetryAfterHint) time.Duration {
+	d := base
+	if hint != nil {
+		if ra := hint.Take(); ra > 0 {
+			d = min(ra, maxRetryAfter)
+		}
+	}
+	return jitterBackoff(d)
+}
+
+// jitterBackoff returns a duration in [d/2, d] (equal jitter). d<=0 stays 0.
+func jitterBackoff(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	half := d / 2
+	return half + time.Duration(rand.Int64N(int64(half)+1))
+}
+
 // sameProviderRetryPolicy 解析这次调用用哪套同 provider 重试参数:配置里设了次数就
 // 用配置的(负数 = 关掉这层重试),设了间隔就把指数退避换成固定间隔,两者都没设时
 // 与改可配之前逐字节一致。
@@ -564,6 +596,41 @@ func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int
 		backoff = func(int) time.Duration { return d }
 	}
 	return retries, backoff
+}
+
+// retryBackoffFor 在普通退避之上给 429/限流加下限。
+//
+// 供应商的 429 大多不是「瞬时抖动」，而是并发槽位已满或按窗口计费的配额头；
+// 几百毫秒后必然还是满的——本地靶场 10 任务实测：同一时刻 30 条流打 deepseek，
+// 工作区并发上限 20，同 provider 重试 0.3~1s 内 100% 再次 429，只是白烧配额。
+// 这里对限流错误按 2s/4s/8s/16s 退避（上限 30s），给槽位腾出释放时间。
+func retryBackoffFor(err error, attempt int, base func(int) time.Duration) time.Duration {
+	d := base(attempt)
+	if err == nil || !isRateLimitedError(err) {
+		return d
+	}
+	if attempt > 3 {
+		attempt = 3
+	}
+	floor := 2 * time.Second << attempt
+	if floor > 30*time.Second {
+		floor = 30 * time.Second
+	}
+	if floor > d {
+		return floor
+	}
+	return d
+}
+
+// isRateLimitedError 识别限流类错误：HTTP 429、rate_limit、并发槽位已满。
+func isRateLimitedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "status 429") ||
+		strings.Contains(s, "rate_limit") || strings.Contains(s, "rate limit") ||
+		strings.Contains(s, "too many requests") || strings.Contains(s, "concurrency limit")
 }
 
 // isRetryableStreamError 判断「提交前的流失败」是否值得在同一 provider 上重放。

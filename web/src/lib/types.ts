@@ -24,6 +24,7 @@ export interface Task {
   queued?: boolean;
   active?: boolean;
   in_flight?: number;
+  open_intents?: number; // 排队中的意图数（state=open）
   findings?: { critical: number; high: number; medium: number; low: number }; // 已登记漏洞数(按严重度分档)
   last_activity?: string;
   stalled?: boolean;
@@ -647,7 +648,8 @@ export type ActivityKind =
   | "usage" // live cumulative token usage (per model turn); not rendered
   | "llm_switch" // automatic/manual task-level LLM switch
   | "llm_failover" // task-level provider switch / chain exhaustion audit event
-  | "intercept_request"; // user-approval request from the intercept layer
+  | "intercept_request" // user-approval request from the intercept layer
+  | "plan_change"; // plan-review control action (priority/pause/resume) on the task timeline
 
 // ChatAttachment 是一次上传的文件:path 相对该会话/任务工作目录(即 agent 的 CWD)。
 export interface ChatAttachment {
@@ -793,10 +795,46 @@ export interface Conversation {
   agent_key: string;
   title: string;
   llm_profile_id?: number;
+  task_id?: number; // 非 nil = 任务绑定会话（规划纠偏等）
+  origin?: string; // 发起来源（plan_review / expert_manual / …）
   pinned?: boolean;
   pinned_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** AI 环境修复（/api/hostenv/fix）：全局 hostfix 会话的幂等状态。 */
+export interface HostFixState {
+  conversation: Conversation | null;
+  busy?: boolean;
+  /** 仅 POST 返回：组装好的首条消息（前端发到会话消息链路）。 */
+  first_message?: string;
+}
+
+// 规划纠偏（S2）：任务绑定的规划会话 + 当前计划快照。
+export interface PlanReviewIntent {
+  id: number;
+  summary: string;
+  state: string;
+  priority: number;
+  origin?: string;
+}
+export interface PlanReviewGoal {
+  id: number;
+  text: string;
+  state: string;
+  priority: number;
+}
+export interface PlanReviewSnapshot {
+  task_id: number;
+  goal?: string;
+  goals: PlanReviewGoal[];
+  intents: PlanReviewIntent[];
+}
+export interface PlanReviewState {
+  conversation: Conversation | null;
+  snapshot: PlanReviewSnapshot;
+  busy?: boolean;
 }
 
 // ---- Backend logs (/logs page) ----
@@ -1100,6 +1138,11 @@ export interface TrafficHost {
 // ---- App settings (runtime toggles) ----
 export interface Settings {
   traffic_capture: boolean;
+  peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务
+  peak_start?: string; // 高峰开始时间 HH:MM（默认 22:00）
+  peak_end?: string; // 高峰结束时间 HH:MM（默认 06:00）
+  peak_timezone?: string; // IANA 时区（空=系统时区）
+  auto_resume_on_restart?: boolean; // 重启后自动恢复运行中任务（默认 true）
   agent_traffic_binding: boolean; // Agent 自动绑定流量证据，默认关闭；不影响人工绑定
   llm_record: boolean; // LLM 录制开关（默认关）；关闭时不记录任何 LLM 调用
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored
@@ -1299,6 +1342,8 @@ export interface LLMProfile {
   prompt_apply_inherited?: boolean;
   // 反向引用：哪些 Agent 覆盖了本配置的思考强度（只读）。
   effort_overrides?: { agent_key: string; reasoning_effort: string; updated_at: string }[];
+  // 反向引用：哪些 Agent 用 (Agent × 本配置) 覆盖/关闭了默认提示词（只读）。
+  prompt_overrides?: { agent_key: string; prompt_mode: string; prompt_chars: number; updated_at: string }[];
 }
 
 // ---- Agent × LLM 思考强度覆盖 ----
@@ -1367,6 +1412,73 @@ export interface LLMPoolMember {
   in_chain?: boolean;
   last_error?: string;
   last_at?: string;
+}
+
+// ─── LLM 额度卡片（上游 v0.4.124–126）───
+export interface LLMQuotaWindow {
+  key: string;
+  label: string;
+  // 已用百分比（0–100）；卡片按「剩余 = 100 - utilization」展示。
+  utilization: number;
+  resets_at?: string;
+  used_value_usd?: number;
+  limit_value_usd?: number;
+}
+
+export interface LLMQuotaBalance {
+  remaining?: number;
+  used?: number;
+  total?: number;
+  unit?: string;
+}
+
+export interface LLMQuotaSnapshot {
+  plan?: string;
+  windows?: LLMQuotaWindow[];
+  balance?: LLMQuotaBalance;
+}
+
+export interface LLMQuotaLocalWindow {
+  calls: number;
+  tokens: number;
+  cost_usd: number;
+  cost_known: boolean;
+}
+
+export interface LLMQuotaView {
+  profile_id: number;
+  profile_name: string;
+  template: string;
+  detected_template: string;
+  template_explicit: boolean;
+  enabled: boolean;
+  interval_minutes: number;
+  account_id?: string;
+  credential_hint?: string;
+  status: "" | "ok" | "error" | "no_plan" | "disabled";
+  error?: string;
+  snapshot?: LLMQuotaSnapshot | null;
+  fetched_at?: string;
+  local_5h: LLMQuotaLocalWindow;
+  local_7d: LLMQuotaLocalWindow;
+}
+
+export interface LLMQuotaTemplateMeta {
+  id: string;
+  label: string;
+  needs_credential: boolean;
+  credential_label?: string;
+  needs_account_id: boolean;
+  account_id_label?: string;
+  auto_detect: boolean;
+  show_balance: boolean;
+  uses_profile_api_key: boolean;
+  credential_required: boolean;
+}
+
+export interface LLMQuotasResponse {
+  quotas: LLMQuotaView[];
+  templates: LLMQuotaTemplateMeta[];
 }
 
 export interface LLMPoolStatus {
@@ -1459,10 +1571,16 @@ export interface PromptChainLLM {
   format: string;
   source: string;
   source_label: string;
+  /** agent_override | agent_disabled | profile_default | profile_default_inactive | none */
+  prompt_scope?: string;
   prompt_mode: string;
   prompt_chars: number;
+  /** 生效提示词原文（覆盖或默认），链页覆盖编辑器的起点。 */
+  prompt_text?: string;
   prompt_apply_inherited: boolean;
   prompt_active: boolean;
+  default_prompt_mode?: string;
+  default_prompt_chars?: number;
   effort?: string;
   effort_source?: "override" | "profile" | "unset";
 }
@@ -1508,6 +1626,8 @@ export interface PromptChainSkill {
   name: string;
   description: string;
   in_index: boolean;
+  /** described（有描述）/ name_only（只留名称）/ absent（不在速查块）。 */
+  index_state?: "described" | "name_only" | "absent";
   mcp_gated: string[];
 }
 
@@ -1522,6 +1642,8 @@ export interface AgentPromptChain {
   totals: { segments: number; chars: number; est_tokens: number };
   warnings: string[];
   static_only: boolean;
+  /** 独立提示词上限，由后端下发（65535）。 */
+  prompt_max_runes?: number;
 }
 
 // ---- LLM 路由投影（只读） ----
@@ -1681,6 +1803,21 @@ export interface MCPServer {
 export interface MCPTool {
   name: string;
   description: string;
+}
+
+// MCPPreset 是后端 GET /api/mcp/presets 返回的表单模板。它没有 id/enabled：
+// 预设不落库、不代表任何启用状态，用户确认保存后才成为 MCPServer。
+export interface MCPPreset {
+  name: string;
+  title: string;
+  description: string;
+  transport: "stdio" | "http" | "sse";
+  command?: string;
+  args?: string;
+  url?: string;
+  requires?: string; // 运行前提提示
+  env?: string; // KEY=VALUE 每行一条；只含占位符
+  tools?: string[]; // 官方 server 工具清单（连接后以实际发现为准）
 }
 
 // ---- Skills ----
@@ -2806,4 +2943,163 @@ export interface ResourceStatus {
     container: boolean;
   };
   generated_at?: string;
+}
+
+// ---- WebShell 台账（上游 v0.4.124）----
+// 请求模板加密存保险库：API 只返回 has_template，永不回显 secret。
+export interface WebShellRow {
+  id: number;
+  task_id: number;
+  asset_id?: number;
+  name: string;
+  url: string;
+  method: string;
+  encoding: string;
+  kind?: string;
+  host?: string;
+  os?: string;
+  privilege?: string;
+  path?: string;
+  note?: string;
+  finding_id?: number;
+  source?: string;
+  authorized: boolean;
+  has_template: boolean;
+  created_at?: string;
+  updated_at?: string;
+  last_used_at?: string;
+  last_checked_at?: string;
+  last_error?: string;
+  last_status?: number;
+}
+
+export interface WebShellStats {
+  alive: number;
+  dead: number;
+  unchecked: number;
+  by_task: Record<string, number>;
+}
+
+export interface WebShellAuditEntry {
+  id: number;
+  webshell_id: number;
+  task_id: number;
+  actor: string;
+  command: string;
+  status: number;
+  method?: string;
+  url?: string;
+  response_preview?: string;
+  error?: string;
+  duration_ms?: number;
+  at: string;
+}
+
+// ─── Payload Lab（上游 v0.4.124）─────────────────────────────────────
+/** 模板（GET /api/payload-lab/templates 行）。 */
+export interface PayloadTemplate {
+  id: string;
+  name: string;
+  language: string;
+  ext: string;
+  description: string;
+  params: string[];
+}
+
+/** 自检发现（level: info | warn | high）。 */
+export interface PayloadFinding {
+  level: string;
+  rule: string;
+  message: string;
+  line?: number;
+}
+
+export interface PayloadScanResult {
+  findings: PayloadFinding[];
+  clean: boolean;
+}
+
+/** 构建结果（POST /api/payload-lab/build 的 result）。 */
+export interface PayloadBuildResult {
+  source: string;
+  sha256: string;
+  size: number;
+  template: string;
+  language: string;
+  ext: string;
+  encoders: string[];
+  scan: PayloadScanResult;
+  params: Record<string, string>;
+}
+
+/** 构建历史行（GET /api/payload-lab/builds 行）。 */
+export interface PayloadBuildRow {
+  id: number;
+  task_id: number;
+  template: string;
+  language: string;
+  encoders?: string[];
+  sha256: string;
+  size: number;
+  path: string;
+  created_by: string;
+  created_at: string;
+}
+
+// ─── 原生 C2（脚本植入体，上游 v0.4.124）────────────────────────────
+/** 监听器（GET /api/c2n/listeners 行）。path_token 只在创建响应里出现。 */
+export interface C2NativeListener {
+  id: number;
+  task_id: number;
+  name: string;
+  kind: string;
+  bind_host: string;
+  port: number;
+  path_token?: string;
+  base_url: string;
+  status: string; // running / stopped / error
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** 会话（GET /api/c2n/sessions 行）。pending=待审批，rejected=终态。 */
+export interface C2NativeSession {
+  id: number;
+  listener_id: number;
+  session_id: string;
+  host: string;
+  username: string;
+  os: string;
+  arch: string;
+  pid: number;
+  remote_addr: string;
+  status: "pending" | "online" | "offline" | "rejected" | string;
+  first_seen: string;
+  last_seen: string;
+}
+
+/** 任务（GET /api/c2n/sessions/{id}/tasks 行）。 */
+export interface C2NativeTask {
+  id: number;
+  session_id: number;
+  command: string;
+  status: "pending" | "delivered" | "running" | "done" | "failed" | "cancelled" | string;
+  approval_status: "approved" | "required" | "rejected" | string;
+  output?: string;
+  output_truncated?: boolean;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+/** 事件（GET /api/c2n/events 行）。 */
+export interface C2NativeEvent {
+  id: number;
+  listener_id?: number;
+  session_id?: number;
+  level: string;
+  category: string;
+  message: string;
+  created_at: string;
 }

@@ -50,6 +50,7 @@ import { api } from "@/lib/api";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { LLMQuotaPanel } from "./_components/quota";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
 
 // 思考开关(thinking.type)与思考强度(reasoning_effort)是两个【互相独立】的字段，
@@ -432,11 +433,14 @@ function ProfileSheet({
   open,
   onOpenChange,
   onSaved,
+  promptMaxRunes = 0,
 }: {
   profile: LLMProfile | null; // null = 新建
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
+  // 独立提示词上限，由后端经 /llm/profiles 下发；0 = 未知（不做客户端预校验）。
+  promptMaxRunes?: number;
 }) {
   const isNew = !profile;
   const [name, setName] = React.useState("");
@@ -1001,7 +1005,7 @@ function ProfileSheet({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               rows={10}
-              maxLength={8000}
+              maxLength={promptMaxRunes > 0 ? promptMaxRunes : undefined}
               placeholder="例如：本配置只做只读侦察，禁止发起任何写操作或漏洞利用。"
               className="font-mono text-xs"
             />
@@ -1034,7 +1038,10 @@ function ProfileSheet({
               </div>
               <Switch checked={promptApplyInherited} onCheckedChange={setPromptApplyInherited} />
             </div>
-            <p className="text-muted-foreground text-xs">{prompt.length} / 8000</p>
+            <p className="text-muted-foreground text-xs">
+              {prompt.length}
+              {promptMaxRunes > 0 ? ` / ${promptMaxRunes}` : ""} 字符
+            </p>
           </div>
 
           <ProfileRetryFields value={retry} onChange={setRetry} />
@@ -1060,6 +1067,8 @@ function ProfileSheet({
 
 export default function LLMPage() {
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
+  // 独立提示词上限由后端下发；0 = 未知（不预校验，保存时以后端文案为准）。
+  const [promptMaxRunes, setPromptMaxRunes] = React.useState(0);
   const [pool, setPool] = React.useState<LLMPoolStatus | null>(null);
   const [poolOpen, setPoolOpen] = React.useState(false);
   // 抽屉的开关和内容分开存：关闭时 editing 保持不变，否则关闭动画期间标题会从
@@ -1084,7 +1093,9 @@ export default function LLMPage() {
 
   const load = React.useCallback(async () => {
     try {
-      setProfiles(await api.llmProfiles());
+      const meta = await api.llmProfilesMeta();
+      setProfiles(meta.profiles);
+      setPromptMaxRunes(meta.promptMaxRunes);
     } catch {
       /* ignore */
     }
@@ -1160,6 +1171,7 @@ export default function LLMPage() {
         <TabsList>
           <TabsTrigger value="profiles">模型配置</TabsTrigger>
           <TabsTrigger value="retry">重试与退避</TabsTrigger>
+          <TabsTrigger value="quota">额度</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profiles" className="mt-4">
@@ -1261,9 +1273,19 @@ export default function LLMPage() {
         <TabsContent value="retry" className="mt-4">
           <RetryPolicyPanel />
         </TabsContent>
+
+        <TabsContent value="quota" className="mt-4">
+          <LLMQuotaPanel profiles={profiles} />
+        </TabsContent>
       </Tabs>
 
-      <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      <ProfileSheet
+        profile={editing}
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        onSaved={() => void load()}
+        promptMaxRunes={promptMaxRunes}
+      />
       <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
 
       {/* ── 删除二次确认 ── */}

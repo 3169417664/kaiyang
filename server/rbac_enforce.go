@@ -79,6 +79,25 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if strings.HasPrefix(p, "/tasks/") && strings.Contains(p, "/llm") {
 		return crudPerm(method, "llm"), true
 	}
+	// 侧栏态势（S2）：只读计数，归仪表盘读权限（operator/viewer 均可）。
+	if p == "/sidebar-status" {
+		return "dashboard:read", true
+	}
+	// 规划纠偏（S2）：读快照跟随 task:read，创建/发送纠偏会话跟随 task:write。
+	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/plan-review") {
+		if method == http.MethodGet || method == http.MethodHead {
+			return "task:read", true
+		}
+		return "task:write", true
+	}
+	// 批量建任务（S2）：创建任务，operator+（task:write）。
+	if p == "/tasks/batch" {
+		return "task:write", true
+	}
+	// 超时任务重启（issue #110）：显式一等操作，operator+（task:write）。
+	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/restart") {
+		return "task:write", true
+	}
 	// 任务级多角色凭据池 / SRC 众测 profile：跟随 task 读写权限。
 	// 凭据秘密只在 DB 与 agent 解析层使用，接口只回 DTO（无 secret 字段）。
 	if strings.HasPrefix(p, "/tasks/") && (strings.Contains(p, "/credentials") || strings.Contains(p, "/program-profile")) {
@@ -99,6 +118,11 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 
 	// 高危能力：admin-only 模块
 	switch {
+	// 原生 C2 / Payload Lab：显式映射到 c2 权限（operator/viewer 均未授予，
+	// 因此等价 admin-only）。必须放在 /c2 前缀之前，否则 /c2n 会被 /c2 规则
+	// 吞掉——语义上虽然同为 c2 模块，但显式映射让默认拒绝可被测试断言。
+	case strings.HasPrefix(p, "/c2n"), strings.HasPrefix(p, "/payload-lab"):
+		return crudPerm(method, "c2"), true
 	case strings.HasPrefix(p, "/update"):
 		return crudPerm(method, "config"), true
 	case strings.HasPrefix(p, "/hostenv"), p == "/tools/inventory":
@@ -112,6 +136,15 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	case strings.HasPrefix(p, "/cleanup"):
 		// 删除后清理队列是运维控制面：读列表可给 config:read，重试/消费仅 admin。
 		return crudPerm(method, "config"), true
+	case strings.HasPrefix(p, "/llm/quotas"):
+		// 额度读取可给 llm:read；刷新（POST）是管理动作，固定 llm:write。
+		if method == http.MethodGet || method == http.MethodHead {
+			return "llm:read", true
+		}
+		return "llm:write", true
+	case strings.HasPrefix(p, "/llm/profiles/") && strings.Contains(p, "/quota"):
+		// 保存额度设置 / 立即刷新都是 admin-only（llm:* 不在 operator/viewer 集合）。
+		return crudPerm(method, "llm"), true
 	case strings.HasPrefix(p, "/llm"):
 		return crudPerm(method, "llm"), true
 	case strings.HasPrefix(p, "/agents"), strings.HasPrefix(p, "/triggers"),
@@ -155,6 +188,21 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 			return "traffic:delete", true
 		}
 		return "traffic:read", true
+	case strings.HasPrefix(p, "/webshells"):
+		// WebShell 台账：列表/详情只读（operator+viewer）；登记/编辑/执行/探活/
+		// 资产关联 operator+；执行审计 admin/operator；删除沿用高危规则仅 admin。
+		// 执行接口会真实向目标发命令，因此不能借用只读权限。
+		if (method == http.MethodGet || method == http.MethodHead) && strings.HasSuffix(p, "/audit") {
+			return "webshell:audit", true
+		}
+		switch method {
+		case http.MethodGet, http.MethodHead:
+			return "webshell:read", true
+		case http.MethodDelete:
+			return "webshell:delete", true
+		default:
+			return "webshell:write", true
+		}
 	case strings.HasPrefix(p, "/credentials"):
 		return "credential:read", true
 	case strings.HasPrefix(p, "/assets"), strings.HasPrefix(p, "/companies"), strings.HasPrefix(p, "/sync"):

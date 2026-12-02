@@ -2086,3 +2086,241 @@ ALTER TABLE agent_profile_effort_overrides
 ALTER TABLE agent_profile_effort_overrides
     ADD CONSTRAINT agent_profile_effort_overrides_effort_check
     CHECK (reasoning_effort IN ('low','medium','high','xhigh','max'));
+
+-- ── §FUSION-UPSTREAM-WEBSHELL  WebShell 台账（上游 v0.4.124）──────────────
+-- 移植自 Pojun v0.4.124：手工登记 / 执行 / 探活 / 资产关联的统一台账。
+-- 请求模板加密存 credentials（credential_id），本表 body_template 只保留空串兼容列；
+-- API 永不回显 secret。每次执行（手工/探活）写 webshell_audit，保留请求/响应证据。
+-- 任务绑定不建外键：任务删除后审计仍需保留；写入端显式校验任务存在。
+CREATE TABLE IF NOT EXISTS webshells (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT NOT NULL,
+    asset_id        BIGINT NOT NULL DEFAULT 0,
+    name            TEXT NOT NULL DEFAULT '',
+    url             TEXT NOT NULL,
+    method          TEXT NOT NULL DEFAULT 'POST',
+    credential_id   BIGINT NOT NULL DEFAULT 0,
+    body_template   TEXT NOT NULL DEFAULT '',
+    encoding        TEXT NOT NULL DEFAULT 'raw',
+    authorized      BOOLEAN NOT NULL DEFAULT false,
+    kind            TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    os              TEXT NOT NULL DEFAULT '',
+    privilege       TEXT NOT NULL DEFAULT '',
+    path            TEXT NOT NULL DEFAULT '',
+    note            TEXT NOT NULL DEFAULT '',
+    finding_id      BIGINT NOT NULL DEFAULT 0,
+    source          TEXT NOT NULL DEFAULT 'manual',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at    TIMESTAMPTZ,
+    last_status     INTEGER,
+    last_checked_at TIMESTAMPTZ,
+    last_error      TEXT NOT NULL DEFAULT '',
+    CONSTRAINT ck_webshell_method CHECK (method IN ('GET','POST')),
+    CONSTRAINT ck_webshell_encoding CHECK (encoding IN ('raw','base64'))
+);
+CREATE INDEX IF NOT EXISTS idx_webshells_task ON webshells(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_webshells_checked ON webshells(last_checked_at DESC);
+
+-- 每次执行（手工/探活）的审计流水：谁在什么时候对哪条 shell 发了什么命令。
+-- 不建 webshell 外键：删除台账记录后审计流水仍保留。请求/响应证据按长度截断。
+CREATE TABLE IF NOT EXISTS webshell_audit (
+    id               BIGSERIAL PRIMARY KEY,
+    webshell_id      BIGINT NOT NULL,
+    task_id          BIGINT NOT NULL DEFAULT 0,
+    actor            TEXT NOT NULL DEFAULT '',
+    command          TEXT NOT NULL,
+    status           INTEGER NOT NULL DEFAULT 0,
+    method           TEXT NOT NULL DEFAULT '',
+    url              TEXT NOT NULL DEFAULT '',
+    response_preview TEXT NOT NULL DEFAULT '',
+    error            TEXT NOT NULL DEFAULT '',
+    duration_ms      INTEGER NOT NULL DEFAULT 0,
+    at               TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit ON webshell_audit(webshell_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit_task ON webshell_audit(task_id);
+-- 兼容早期部分落库（只建过基础列）的实例，逐列幂等补齐。
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS method TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS url TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS response_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS error TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS duration_ms INTEGER NOT NULL DEFAULT 0;
+
+-- ── §FUSION-UPSTREAM-TASK  上游 v0.4.124 任务运维能力 ─────────────────────
+-- 只追加：任务运维（超时重启 / 峰谷调度 / 规划纠偏）所需列，全部幂等。
+
+-- 峰谷价调度：系统级暂停标记，独立于用户 paused。peak_hold=true 时引擎不跑，
+-- 但用户 Resume 只清 paused 不清 peak_hold（还在高峰期就继续等）。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS peak_hold BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS peak_hold_at TIMESTAMPTZ;
+
+-- 任务绑定会话（规划纠偏）：task_id 置空=普通对话页会话；origin 区分发起来源，
+-- UI 据此做会话复用（同 task+agent+origin 只开一条线程）。
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS task_id BIGINT REFERENCES tasks(id) ON DELETE CASCADE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_conversations_task ON conversations(task_id, id DESC) WHERE task_id IS NOT NULL;
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-LLM  LLM 额度卡片（上游 Pojun v0.4.124–v0.4.126）
+-- 只追加；所有语句幂等。令牌本身不进这张表，只存 vault credential_id + 掩码。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS llm_profile_quotas (
+    profile_id       BIGINT PRIMARY KEY REFERENCES llm_profiles(id) ON DELETE CASCADE,
+    template         TEXT NOT NULL DEFAULT '',
+    enabled          BOOLEAN NOT NULL DEFAULT false,
+    interval_minutes INTEGER NOT NULL DEFAULT 30,
+    account_id       TEXT NOT NULL DEFAULT '',
+    credential_id    BIGINT NOT NULL DEFAULT 0,
+    credential_hint  TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL DEFAULT '',
+    error            TEXT NOT NULL DEFAULT '',
+    snapshot         JSONB,
+    fetched_at       TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_llm_quota_enabled ON llm_profile_quotas(enabled) WHERE enabled;
+
+-- ── §FUSION-UPSTREAM-LLM  Agent × LLM 配置的独立提示词覆盖（上游 v0.4.126）──
+-- 三态：无行=继承配置默认；行+空正文=本 Agent 显式不注入；行+非空=覆盖默认。
+-- 覆盖永远生效，不受 llm_profiles.prompt_apply_inherited 限制。
+CREATE TABLE IF NOT EXISTS agent_profile_prompts (
+    agent_key   TEXT   NOT NULL REFERENCES agents(key) ON DELETE CASCADE,
+    profile_id  BIGINT NOT NULL REFERENCES llm_profiles(id) ON DELETE CASCADE,
+    prompt      TEXT   NOT NULL DEFAULT '',
+    prompt_mode TEXT   NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_key, profile_id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_prompt_profile ON agent_profile_prompts(profile_id);
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_mode_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_mode_check
+    CHECK (prompt_mode IN ('','prepend','append','replace'));
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_shape_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_shape_check
+    CHECK ((prompt = '') = (prompt_mode = ''));
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_len_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_len_check
+    CHECK (char_length(prompt) <= 65535);
+
+-- 配置默认提示词上限从 8000 提升到 65535（与 Agent 覆盖同一口径）。
+ALTER TABLE llm_profiles DROP CONSTRAINT IF EXISTS llm_profiles_prompt_len_check;
+ALTER TABLE llm_profiles ADD CONSTRAINT llm_profiles_prompt_len_check
+    CHECK (char_length(prompt) <= 65535);
+
+-- ── §FUSION-UPSTREAM-PAYLOAD  Payload Lab 构建历史（上游 v0.4.124）──────
+-- 只追加、幂等。产物文件落在 <data>/payloads/<YYYYMMDD>/<sha256>.<ext>，
+-- path 存相对 data 目录的路径；平台只生成文件，不执行、不自动投递。
+-- 自检闸门（平台标识/私钥等 high 级发现拒绝落盘）在 server/payload_lab.go，
+-- 明文与编码产物都扫。
+CREATE TABLE IF NOT EXISTS payload_builds (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL DEFAULT 0,
+    template    TEXT NOT NULL,
+    language    TEXT NOT NULL DEFAULT '',
+    encoders    JSONB NOT NULL DEFAULT '[]',
+    params      JSONB NOT NULL DEFAULT '{}',
+    sha256      TEXT NOT NULL,
+    size        INT  NOT NULL DEFAULT 0,
+    path        TEXT NOT NULL DEFAULT '',
+    created_by  TEXT NOT NULL DEFAULT 'admin',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_task ON payload_builds(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_hash ON payload_builds(sha256);
+
+-- ── §FUSION-UPSTREAM-C2  原生 C2（脚本植入体，上游 v0.4.124）─────────────
+-- 只追加、幂等；与既有 listeners/回连接收器（内存态）增量共存，不覆盖旧表。
+-- 安全边界：植入体注册落 pending，管理员批准（c2_session_approve / C2 页）
+-- 才 online；拒绝是终态。会话密钥只在内存，心跳过期自动置离线。
+CREATE TABLE IF NOT EXISTS c2_listeners (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('http','tcp')),
+    bind_host   TEXT NOT NULL DEFAULT '127.0.0.1',
+    port        INT  NOT NULL,
+    path_token  TEXT NOT NULL,
+    base_url    TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'stopped',
+    config      JSONB NOT NULL DEFAULT '{}',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    stopped_at  TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_listeners_path ON c2_listeners(path_token);
+CREATE INDEX IF NOT EXISTS idx_c2_listeners_task ON c2_listeners(task_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS c2_payloads (
+    id            BIGSERIAL PRIMARY KEY,
+    listener_id   BIGINT NOT NULL REFERENCES c2_listeners(id) ON DELETE CASCADE,
+    token_hash    TEXT NOT NULL,
+    secret_ref    BIGINT NOT NULL DEFAULT 0, -- 保险库凭据 id（bootstrap secret），不落明文
+    os            TEXT NOT NULL DEFAULT '',
+    format        TEXT NOT NULL DEFAULT 'script',
+    created_by    TEXT NOT NULL DEFAULT 'admin',
+    expires_at    TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_payloads_token ON c2_payloads(token_hash);
+CREATE INDEX IF NOT EXISTS idx_c2_payloads_listener ON c2_payloads(listener_id);
+
+CREATE TABLE IF NOT EXISTS c2_sessions (
+    id            BIGSERIAL PRIMARY KEY,
+    listener_id   BIGINT NOT NULL REFERENCES c2_listeners(id) ON DELETE CASCADE,
+    session_id    TEXT NOT NULL,
+    host          TEXT NOT NULL DEFAULT '',
+    username      TEXT NOT NULL DEFAULT '',
+    os            TEXT NOT NULL DEFAULT '',
+    arch          TEXT NOT NULL DEFAULT '',
+    pid           INT  NOT NULL DEFAULT 0,
+    remote_addr   TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'pending', -- pending/online/offline/rejected
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    meta          JSONB NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_c2_sessions_sid ON c2_sessions(session_id);
+CREATE INDEX IF NOT EXISTS idx_c2_sessions_listener ON c2_sessions(listener_id, last_seen DESC);
+
+CREATE TABLE IF NOT EXISTS c2_tasks (
+    id                BIGSERIAL PRIMARY KEY,
+    session_id        BIGINT NOT NULL REFERENCES c2_sessions(id) ON DELETE CASCADE,
+    command           TEXT NOT NULL,
+    status            TEXT NOT NULL DEFAULT 'pending', -- pending/delivered/running/done/failed/cancelled
+    approval_status   TEXT NOT NULL DEFAULT 'approved', -- approved/required/rejected
+    output            TEXT NOT NULL DEFAULT '',
+    output_truncated  BOOLEAN NOT NULL DEFAULT false,
+    error             TEXT NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at        TIMESTAMPTZ,
+    finished_at       TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_c2_tasks_session ON c2_tasks(session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_c2_tasks_pending ON c2_tasks(session_id, status) WHERE status='pending';
+
+CREATE TABLE IF NOT EXISTS c2_events (
+    id           BIGSERIAL PRIMARY KEY,
+    listener_id  BIGINT NOT NULL DEFAULT 0,
+    session_id   BIGINT NOT NULL DEFAULT 0,
+    level        TEXT NOT NULL DEFAULT 'info',
+    category     TEXT NOT NULL DEFAULT '',
+    message      TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_c2_events_listener ON c2_events(listener_id, id DESC);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-HOSTFIX  AI 环境修复（上游 Pojun v0.4.126）
+-- hostfix 会话是全局单线程：task 无关 + origin=hostenv 幂等复用。
+-- ══════════════════════════════════════════════════════════════════════════
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_conversations_origin ON conversations(agent_key, origin) WHERE origin <> '';

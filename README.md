@@ -18,7 +18,7 @@
 
 </div>
 
-> 来源与许可：本项目基于 Pojun 0.4.82（ARTEX 0.3.15 血脉）缝合 artex-ld 与 AntiFox 的增强能力。完整归属见 [NOTICE](NOTICE)，许可证为 AGPL-3.0。
+> 来源与许可：本项目基于 Pojun 0.4.82（ARTEX 0.3.15 血脉）缝合 artex-ld 与 AntiFox 的增强能力，并持续跟进 Pojun v0.4.126。完整归属见 [NOTICE](NOTICE)，许可证为 AGPL-3.0。
 
 ---
 
@@ -36,13 +36,17 @@ KAIYANG 已完成 Phase 1–8 的主体缝合，`main` 为最新可运行版本�
 | Phase 6 | ✅ | 全局+任务双层知识库、pgvector 守卫、关键词降级、Agent 检索工具 |
 | Phase 7 | ✅ | 资产凭据模型、内网凭据 API、任务拓扑 API 与基础节点管理 |
 | Phase 8 | ✅ | 实施状态文档、README、`main`/`develop` 发布同步 |
+| Phase 9 | ✅ | Pojun v0.4.124–v0.4.126 同步：任务运维、WebShell 台账、原生 C2/Payload Lab、LLM 额度、hostfix、技能与 MCP 预设 |
 
-详细状态与已知缺口：[docs/stitch/implementation-status.md](docs/stitch/implementation-status.md)。
+详细状态与已知缺口：[docs/stitch/implementation-status.md](docs/stitch/implementation-status.md)；
+本轮上游同步明细：[docs/upstream-v0.4.126-sync-plan.md](docs/upstream-v0.4.126-sync-plan.md)。
 
 ### 尚未完成（按优先级）
 
+- 全链路页重构、应用内 ConfirmProvider、静态产物 BuildGuard 等纯前端体验项
+- ACME hostd 防火墙租约（需真机权限回归）
 - 报告模板的完整多语言正文翻译（模板 locale 已存储，正文仍以中文为主）
-- 新模块的端到端测试、空库/旧库迁移回归脚本、Docker Compose 冒烟
+- 新模块的真库端到端测试、空库/旧库迁移回归脚本、Docker Compose 冒烟
 - 15 个 Dependabot 依赖升级 PR 仍 open
 
 ---
@@ -68,6 +72,20 @@ planner 是唯一意图生成者，worker 领取意图执行并写回双图（�
 - Finding 派发：`dispatch_finding_to_agent` + `finding_agent_invocations`
 - 内网派发：`task_dispatch_targets`、`check_internal_asset_task`、`append_finding_to_task`
 - 痕迹清理：`trace_cleaner` 按 `[投放]` 事实工作，保留人工确认
+
+### 任务运维与控制面
+
+- 超时任务重新启动：保留探索图与发现，旧预算/轮数写入 planner 上下文
+- 批量建任务（每行「描述 | 目标」，≤50）与侧栏实时态势
+- 峰谷价调度与重启自动恢复（默认关闭 / 默认开启，可配置）
+- 规划纠偏 Plan Review：任务级只读态势 + 优先级/暂停/恢复/纠偏/提案，规划者仍是唯一意图写者
+
+### 攻防资产运营
+
+- WebShell 台账：登记、执行、探活、审计、资产关联；模板加密存 vault，统一走平台出口
+- 原生 C2：HTTP Beacon + 脚本植入体，注册 pending 人工批准，HMAC/AES-GCM，默认关闭
+- Payload Lab：模板/编码/哈希/静态自检，只生成文件，不执行不投递
+- LLM 额度卡片：14 个官方/常见网关模板，令牌只进 vault，失败保留上次快照
 
 ### 证据与交付
 
@@ -122,7 +140,7 @@ skills/             内置技能库
 ## 快速开始
 
 > 依赖 **PostgreSQL 16+**；探索需配置 LLM（Anthropic / OpenAI / 兼容网关）。
-> 已发布 **v0.3.0**（上游 Pojun v0.4.90–v0.4.123 能力同步版，Linux / macOS，含 `install.sh` 与 SHA256SUMS）。
+> 已发布 **v0.4.0**（上游 Pojun v0.4.124–v0.4.126 能力同步版，Linux / macOS，含 `install.sh` 与 SHA256SUMS）。
 
 ### 一键安装（Linux）
 
@@ -213,6 +231,10 @@ KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系
   仅有签名密钥无法伪造管理员。
 - **流量删除、拦截规则、工具门控、LLM judge、MCP/ScopeSentry 数据源**为管理面，
   operator 只能审批待办，不能修改安全控制本身。
+- **原生 C2 / Payload Lab 仅 admin**；C2 注册默认 pending，必须人工批准，
+  未配置时不开端口、不起后台协程；Payload Lab 只生成文件，不执行、不投递。
+- **WebShell 执行/登记仅 operator+**，模板只存 vault，列表不回显 secret；
+  hostfix 宿主安装工具只绑 hostfix agent 且仅管理员可触发。
 - 2026-11-18 审计修复与残余风险见 [docs/security/2026-11-18-审计修复记录.md](docs/security/2026-11-18-审计修复记录.md)。
 
 ---

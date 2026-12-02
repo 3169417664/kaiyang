@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
-import type { MCPServer, MCPTool, Agent } from "@/lib/types";
+import type { MCPPreset, MCPServer, MCPTool, Agent } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -53,110 +53,8 @@ const emptyForm: FormState = {
   insecure: false,
 };
 
-// 常用 MCP 预设目录（v0.4.56）：一键填充表单，不用手记包名与启动参数。
-// 只收录公开可用的官方/主流实现；依赖缺失时对话框里会提示（如 uvx 需先装 uv）。
-type MCPPreset = {
-  name: string;
-  title: string;
-  description: string;
-  transport: Transport;
-  command?: string;
-  args?: string;
-  url?: string;
-  requires?: string; // 运行前提提示
-};
-
-const mcpPresets: MCPPreset[] = [
-  {
-    name: "playwright",
-    title: "Playwright 浏览器",
-    description: "浏览器自动化：真实渲染页面、截图、读取 DOM、填表单。",
-    transport: "stdio",
-    command: "npx",
-    args: "@playwright/mcp@latest --headless --no-sandbox",
-    requires: "镜像已内置；裸机需 node ≥ 20",
-  },
-  {
-    name: "chrome-devtools",
-    title: "Chrome DevTools",
-    description: "Chrome 原生调试协议：性能追踪、网络请求、控制台与 DOM 检查。",
-    transport: "stdio",
-    command: "npx",
-    args: "chrome-devtools-mcp@latest --headless",
-    requires: "需本机 Chrome/Chromium",
-  },
-  {
-    name: "burp",
-    title: "Burp Suite MCP",
-    description: "接 Burp 的代理历史与扫描能力（官方 MCP 扩展）。",
-    transport: "sse",
-    url: "http://127.0.0.1:9876/sse",
-    requires: "需 Burp 安装 MCP 扩展并开启 9876 端口",
-  },
-  {
-    name: "fetch",
-    title: "Fetch 网页抓取",
-    description: "抓取网页并把正文转成 Markdown 供分析（外部资料、文档）。",
-    transport: "stdio",
-    command: "uvx",
-    args: "mcp-server-fetch",
-    requires: "需 uv（pip install uv）",
-  },
-  {
-    name: "sequential-thinking",
-    title: "Sequential Thinking",
-    description: "分步推理草稿板：把复杂问题拆成可回退的思考链。",
-    transport: "stdio",
-    command: "npx",
-    args: "@modelcontextprotocol/server-sequential-thinking",
-    requires: "需 node ≥ 18",
-  },
-  {
-    name: "memory",
-    title: "Memory 知识库",
-    description: "跨会话持久化的实体/关系记忆（本地 JSON）。",
-    transport: "stdio",
-    command: "npx",
-    args: "@modelcontextprotocol/server-memory",
-    requires: "需 node ≥ 18",
-  },
-  {
-    name: "filesystem",
-    title: "Filesystem 文件访问",
-    description: "读写指定目录下的文件（默认限定任务数据目录）。",
-    transport: "stdio",
-    command: "npx",
-    args: "@modelcontextprotocol/server-filesystem /opt/pojun/data",
-    requires: "需 node ≥ 18；路径按需修改",
-  },
-  {
-    name: "hexstrike",
-    title: "HexStrike 工具桥",
-    description: "桥接 150+ 安全工具（nmap/sqlmap/metasploit/nuclei/ghidra…），AI 统一调度。",
-    transport: "stdio",
-    command: "python3",
-    args: "mcp-servers/hexstrike-ai/hexstrike_mcp.py --server http://127.0.0.1:5000",
-    requires: "先把 hexstrike-ai 克隆到 mcp-servers/ 并启动 hexstrike_server.py（:5000）",
-  },
-  {
-    name: "fofa",
-    title: "FOFA 资产测绘",
-    description: "按域名/证书/端口/指纹搜资产（内置 one-fox 通道与多账号轮换）。",
-    transport: "stdio",
-    command: "uv",
-    args: "--directory mcp-servers/fofa run python fofa.py",
-    requires: "需 uv（--with-tools 已装）；环境变量填 FOFA_EMAIL/FOFA_KEY",
-  },
-  {
-    name: "context7",
-    title: "Context7 文档检索",
-    description: "按库名检索最新官方文档与用法（写 PoC 时查 API）。",
-    transport: "stdio",
-    command: "npx",
-    args: "@upstash/context7-mcp",
-    requires: "需 node ≥ 18；高频使用可在环境变量填 API_KEY",
-  },
-];
+// 常用 MCP 预设由后端 GET /api/mcp/presets 提供（单一事实源）：只收录公开
+// 可用的官方/主流实现；预设只是表单模板，不落库、不自动启用、不覆盖已有配置。
 
 // 旧库/未检查的服可能只有 mcp_tools_cache 没有 tool_count，两者取大值。
 function mcpToolCount(server: MCPServer): number {
@@ -220,6 +118,10 @@ export default function MCPPage() {
   const [servers, setServers] = React.useState<MCPServer[]>([]);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [visibility, setVisibility] = React.useState<Record<number, string[]>>({});
+  // 预设是后端模板，不落库；点选只填表单。
+  const [presets, setPresets] = React.useState<MCPPreset[]>([]);
+  // 由预设打开的表单：保存后默认停用，需用户显式开启（避免误连接/误计费）。
+  const [fromPreset, setFromPreset] = React.useState(false);
 
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<MCPServer | null>(null); // null = add mode
@@ -235,6 +137,7 @@ export default function MCPPage() {
 
   const load = React.useCallback(() => {
     api.agents().then(setAgents).catch(() => {});
+    api.mcpPresets().then(setPresets).catch(() => {});
     api
       .mcpServers()
       .then((ss) => {
@@ -277,6 +180,7 @@ export default function MCPPage() {
 
   function openAdd() {
     setEditing(null);
+    setFromPreset(false);
     setForm(emptyForm);
     setTools([]);
     setTab("config");
@@ -285,13 +189,14 @@ export default function MCPPage() {
 
   function openPreset(p: MCPPreset) {
     setEditing(null);
+    setFromPreset(true);
     setForm({
       name: p.name,
       transport: p.transport,
       command: p.command ?? "",
       args: p.args ?? "",
       url: p.url ?? "",
-      env: "",
+      env: p.env ?? "", // 只预填 KEY= 模板，用户自己补值
       insecure: false,
     });
     setTools([]);
@@ -301,6 +206,7 @@ export default function MCPPage() {
 
   function openEdit(s: MCPServer) {
     setEditing(s);
+    setFromPreset(false);
     setForm({
       name: s.name,
       transport: s.transport,
@@ -361,7 +267,8 @@ export default function MCPPage() {
       await api.saveMcpServer({
         ...(editing ? { id: editing.id } : {}),
         name: form.name.trim(),
-        enabled: editing ? editing.enabled : true,
+        // 预设建立的新服默认停用；手动添加保持原行为（启用）。
+        enabled: editing ? editing.enabled : !fromPreset,
         ...base,
       });
       toast.success(editing ? "已保存" : "已添加 MCP 服务器");
@@ -570,7 +477,7 @@ export default function MCPPage() {
           </span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {mcpPresets.map((p) => (
+          {presets.map((p) => (
             <button
               key={p.name}
               type="button"

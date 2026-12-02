@@ -2,12 +2,22 @@ package knowledge
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
+
+// extractTimeout bounds one python-based document extraction. A malformed or
+// adversarial document can make python (or a parser library) hang; without a
+// deadline the upload goroutine would leak forever.
+const extractTimeout = 30 * time.Second
 
 // ExtractText returns the plain text of an uploaded document. Text formats are
 // read raw; .docx/.pdf go through a best-effort python extractor. The python is
@@ -17,7 +27,7 @@ import (
 func ExtractText(path string, raw []byte) (string, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".md", ".markdown", ".txt", ".text", ".csv", ".json", ".log", ".yaml", ".yml", ".htm", ".html", "":
-		return string(raw), nil
+		return toUTF8(raw), nil
 	case ".docx":
 		return pythonExtract(path, docxPy, "docx", raw)
 	case ".pdf":
@@ -71,10 +81,15 @@ func pythonExtract(path, script, requireMod string, raw []byte) (string, error) 
 	if py == "" {
 		return "", fmt.Errorf("未找到 python3（解析 .docx/.pdf 需 python3 + python-docx / pdfplumber）")
 	}
-	cmd := exec.Command(py, "-c", script, tmp.Name())
+	ctx, cancel := context.WithTimeout(context.Background(), extractTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, py, "-c", script, tmp.Name())
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", fmt.Errorf("解析超时（>%s）：文档过大或解析器卡死", extractTimeout)
+	}
 	if err != nil {
 		detail := strings.TrimSpace(errb.String())
 		if len(detail) > 400 {
@@ -86,6 +101,21 @@ func pythonExtract(path, script, requireMod string, raw []byte) (string, error) 
 	return string(out), nil
 }
 
+// toUTF8 converts a text upload to valid UTF-8. PostgreSQL rejects invalid UTF-8
+// outright, and Chinese documents are commonly GBK/GB18030 in the wild, so a
+// byte-preserving pass-through (the old behavior) could fail the whole insert.
+// Valid UTF-8 is returned untouched; otherwise we try GB18030 (a superset of GBK)
+// and fall back to replacing invalid bytes.
+func toUTF8(raw []byte) string {
+	if utf8.Valid(raw) {
+		return string(raw)
+	}
+	if out, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw); err == nil && utf8.Valid(out) {
+		return string(out)
+	}
+	return strings.ToValidUTF8(string(raw), "�")
+}
+
 // findPythonWith returns the first candidate python3 that can import requireMod.
 // If none can, it returns the first python found anyway so the caller surfaces the
 // real python stderr (missing-module message) instead of a generic "no python".
@@ -95,7 +125,10 @@ func findPythonWith(requireMod string) string {
 		if first == "" {
 			first = py
 		}
-		if exec.Command(py, "-c", "import "+requireMod).Run() == nil {
+		probeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := exec.CommandContext(probeCtx, py, "-c", "import "+requireMod).Run()
+		cancel()
+		if err == nil {
 			return py
 		}
 	}

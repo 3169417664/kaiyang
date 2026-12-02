@@ -80,6 +80,9 @@ type LLMProfile struct {
 	// EffortOverrides 是只读的反向引用（哪些 Agent 覆盖了本配置的强度），由列表
 	// 处理器一次查询后附加；不在 profileCols 中，也不参与保存。
 	EffortOverrides []AgentEffortRef `json:"-"`
+	// PromptOverrides 是只读的反向引用（哪些 Agent 覆盖/关闭了本配置的默认
+	// 提示词），由列表处理器一次查询后附加；不参与保存。
+	PromptOverrides []AgentPromptRef `json:"-"`
 	// Retry overrides this profile's share of the retry ladder. Zero value =
 	// inherit the global policy (LLMRetryPolicy), so an untouched profile behaves
 	// exactly as before. See RetryOverride.
@@ -1125,6 +1128,16 @@ func (d *DB) SaveMCPToolsFingerprint(serverID int64, hash string, suspicious int
 SET tools_hash=$2, tools_hash_at=now(), tools_changed=$3, tools_suspicious=$4
 WHERE id=$1`, serverID, hash, changed, suspicious)
 	return err
+}
+
+// MCPEnv returns one server's raw env (headers for remote MCP, environment for
+// stdio). Used by the save path to preserve secrets that the UI saw masked.
+func (d *DB) MCPEnv(id int64) (json.RawMessage, error) {
+	var raw []byte
+	if err := d.QueryRow(`SELECT env FROM mcp_servers WHERE id=$1`, id).Scan(&raw); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(raw), nil
 }
 
 func (d *DB) SaveMCP(m *MCPServer) (int64, error) {

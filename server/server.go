@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/3169417664/kaiyang/agent"
+	c2native "github.com/3169417664/kaiyang/c2/native"
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/egress"
 	"github.com/3169417664/kaiyang/hostd"
@@ -89,6 +90,10 @@ type Server struct {
 	listeners *listener.Manager
 	// vault 是凭据保险库（加密存储 SSH 跳板密码/私钥等）。
 	vault *vault.Store
+	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
+	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
+	// 所有 C2 API/工具返回「未启用」）。
+	c2native *c2native.Manager
 	// egress 是 SSH 跳板管理器：本地 SOCKS5 → 跳板机出网。
 	egress *egress.Manager
 
@@ -249,6 +254,16 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		} else {
 			s.vault = vs
 		}
+		// Payload Lab 只依赖 PG（产物落 data/payloads，不碰 vault、不开端口）。
+		agent.SetPayloadLabStore(s)
+		// 原生 C2：监听器/会话/任务依赖 PG，bootstrap secret 加密存储依赖 vault。
+		// 任一不可用则保持 nil——不开端口、不起 goroutine，所有 C2 API/工具
+		// 返回「未启用」。ResumeRunning 只恢复显式配置过的监听器。
+		if s.vault != nil {
+			s.c2native = c2native.New(m.pg, s.c2SecretResolver)
+			agent.SetNativeC2Store(s)
+			go s.c2native.ResumeRunning(s.ctx)
+		}
 	}
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
@@ -322,7 +337,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools)        // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		agent.SetCweSkillIndex(BuildCweSkillIndex(s.skillDir)) // CWE→方法论 skill 联动（漏洞情报工具输出 related_skills）
-		domainReg := buildDomainReg(m.Assets())
+		domainReg := buildDomainReg(m.Assets(), s.hostEnvCallbacks())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
@@ -366,6 +381,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// 运行时行为）。放在恢复任务运行时之前，保证恢复的任务看到的是最终 plan。
 	s.applyResourcePlan()
 	s.restoreTaskRuntimes()
+	s.startPeakValleyScheduler(ctx)
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	// 让特权安装助手跟上主程序版本：它装在 root 拥有的 /usr/local/bin，
@@ -376,6 +392,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	go s.resourceLoop(ctx)
 	// OpenTelemetry（上游 v0.4.118 P2-3）：从设置读取；默认关闭 = 全局 no-op。
 	s.applyTelemetry(ctx)
+	// LLM 额度卡片：按各配置自己的 interval 定时查询（0=只手动，永不自动）。
+	go s.llmQuotaLoop()
 	return s
 }
 
@@ -384,6 +402,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 func (s *Server) Close() {
 	if s == nil {
 		return
+	}
+	// 原生 C2 监听器随进程优雅退出（StopAll 幂等；未启用时 nil）。
+	if s.c2native != nil {
+		s.c2native.StopAll()
 	}
 	// Flush buffered traces before the process exits; no-op when tracing is off.
 	telemetry.Disable()
@@ -402,7 +424,7 @@ func (s *Server) restoreTaskRuntimes() {
 		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.ID, n)
 		}
-		if lifecycle.Paused {
+		if lifecycle.Paused || lifecycle.PeakHold {
 			s.engine.Pause(t.ID, agent.AbortPausedOnReload)
 		}
 		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
@@ -411,15 +433,26 @@ func (s *Server) restoreTaskRuntimes() {
 			s.engine.startDeadlineCoordinator(s.ctx, t)
 		}
 	}
+	// #99：重启后自动恢复运行中任务（auto_resume_on_restart，默认 true）。
+	s.autoResumeRunningTasks()
 	// Restore every task that had already been admitted before shutdown. Starting
 	// only the active UI task left other non-queued tasks counted as concurrency
 	// occupants without live loops, which could permanently block the persistent
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
+	//
+	// auto_resume_on_restart=false 时不自动拉起「重启前处于 running」的任务：
+	// 它们保持 running 但无循环，等用户先暂停再恢复（走 control 的 resuming
+	// 准入路径）后继续，避免关掉开关后仍被这里重新点火。
+	autoResume := s.autoResumeRestart()
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
-		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
-			s.engine.Run(s.ctx, t)
+		if lifecycle.Queued || isTerminalStatus(lifecycle.Status) {
+			continue
 		}
+		if !autoResume && lifecycle.Status == "running" && !lifecycle.Paused && !lifecycle.PeakHold {
+			continue
+		}
+		s.engine.Run(s.ctx, t)
 	}
 }
 
@@ -857,6 +890,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)
+	// 侧栏实时态势（S2）：15s 低频轮询的运行任务数/可用出口数。
+	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
 	mux.HandleFunc("GET /api/logs", s.getLogs)
 	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
@@ -870,6 +905,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
+	// 批量建任务（S2）：每行「描述 | 目标」，逐条创建；单条失败不影响其他条目。
+	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
 	mux.HandleFunc("GET /api/task-categories", s.pgListTaskCategories)
 	mux.HandleFunc("POST /api/task-categories", s.pgCreateTaskCategory)
 	mux.HandleFunc("PATCH /api/task-categories/{id}", s.pgRenameTaskCategory)
@@ -905,6 +942,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/topology/notes", s.addTopologyNote)
 	mux.HandleFunc("PATCH /api/tasks/{id}/topology/notes/{nid}", s.patchTopologyNote)
 	mux.HandleFunc("DELETE /api/tasks/{id}/topology/notes/{nid}", s.deleteTopologyNote)
+	// 规划纠偏（S2）：任务绑定会话（幂等复用同一条线程）+ 当前计划快照。
+	mux.HandleFunc("GET /api/tasks/{id}/plan-review", s.planReviewGet)
+	mux.HandleFunc("POST /api/tasks/{id}/plan-review", s.planReviewCreate)
 	mux.HandleFunc("GET /api/tasks/{id}/review/proposed", s.reviewListProposed)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/approve", s.reviewApprove)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/reject", s.reviewReject)
@@ -926,6 +966,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", s.taskInterceptDeleteRule)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
+	// 超时任务重启（issue #110）：timeout → running 续跑，图谱/发现保留。
+	mux.HandleFunc("POST /api/tasks/{id}/restart", s.restartTask)
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
 	mux.HandleFunc("GET /api/task-archives/{id}", s.getTaskArchive)
 	mux.HandleFunc("POST /api/tasks/{id}/archive", s.queueTaskArchive)
@@ -1104,6 +1146,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.handleDiagnosticsExport)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
 	mux.HandleFunc("GET /api/credentials/intranet", s.getIntranetCredentials)
+	// WebShell 台账（上游 v0.4.124）：登记 / 列表 / 详情 / 编辑 / 删除 / 执行 /
+	// 探活 / 资产关联 / 审计。执行统一走 Manager 出口链。
+	mux.HandleFunc("GET /api/webshells", s.listWebshells)
+	mux.HandleFunc("POST /api/webshells", s.createWebshell)
+	mux.HandleFunc("POST /api/webshells/probe-all", s.probeAllWebshells)
+	mux.HandleFunc("GET /api/webshells/{id}", s.getWebshell)
+	mux.HandleFunc("PUT /api/webshells/{id}", s.updateWebshell)
+	mux.HandleFunc("DELETE /api/webshells/{id}", s.deleteWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/exec", s.execWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/probe", s.probeWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/register-asset", s.registerWebshellAsset)
+	mux.HandleFunc("GET /api/webshells/{id}/audit", s.webshellAudit)
 	mux.HandleFunc("GET /api/knowledge", s.listKnowledge)
 	mux.HandleFunc("POST /api/knowledge", s.createKnowledge)
 	mux.HandleFunc("POST /api/knowledge/upload", s.uploadKnowledge)
@@ -1143,6 +1197,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hostenv/status", s.hostenvStatus)
 	mux.HandleFunc("GET /api/c2/config", s.c2ConfigGet)
 	mux.HandleFunc("PUT /api/c2/config", s.c2ConfigPut)
+	// Payload Lab（模板/编码/哈希/自检；admin-only，映射见 rbac_enforce.go）。
+	mux.HandleFunc("GET /api/payload-lab/templates", s.payloadLabTemplates)
+	mux.HandleFunc("POST /api/payload-lab/build", s.payloadLabBuild)
+	mux.HandleFunc("GET /api/payload-lab/builds", s.payloadLabBuilds)
+	mux.HandleFunc("GET /api/payload-lab/builds/{id}/download", s.payloadLabDownload)
+	mux.HandleFunc("POST /api/payload-lab/scan", s.payloadLabScan)
+	// 原生 C2（HTTP Beacon / 脚本植入体；admin-only，映射见 rbac_enforce.go）。
+	// 公网 beacon 端点在监听器自己的端口上，不经过 requireAuth；这里全部是
+	// 管理员 JWT 接口。注册只落 pending，必须 approve 才上线。
+	mux.HandleFunc("GET /api/c2n/listeners", s.c2ListListeners)
+	mux.HandleFunc("POST /api/c2n/listeners", s.c2CreateListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/start", s.c2StartListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/stop", s.c2StopListener)
+	mux.HandleFunc("DELETE /api/c2n/listeners/{id}", s.c2DeleteListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/payload", s.c2GeneratePayload)
+	mux.HandleFunc("GET /api/c2n/sessions", s.c2ListSessions)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/approve", s.c2SessionApprove)
+	mux.HandleFunc("GET /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/approve", s.c2TaskApprove)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/cancel", s.c2TaskCancel)
+	mux.HandleFunc("GET /api/c2n/events", s.c2ListEvents)
 	mux.HandleFunc("GET /api/listeners", s.listenerList)
 	mux.HandleFunc("POST /api/listeners", s.listenerStart)
 	mux.HandleFunc("GET /api/listeners/{name}", s.listenerSessions)
@@ -1153,6 +1229,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hostenv/jobs/{id}", s.hostenvJob)
 	mux.HandleFunc("POST /api/hostenv/jobs/{id}/cancel", s.hostenvCancel)
 	mux.HandleFunc("POST /api/hostenv/proxy-check", s.hostenvProxyCheck)
+	// AI 环境修复：全局 hostfix 会话的幂等入口；消息发送复用既有会话链路。
+	mux.HandleFunc("GET /api/hostenv/fix", s.hostFixGet)
+	mux.HandleFunc("POST /api/hostenv/fix", s.hostFixCreate)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
 	mux.HandleFunc("POST /api/chat/upload", s.chatUpload) // 方式1 文件上传:落到会话/任务工作目录 uploads/
@@ -1200,6 +1279,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/agents/{key}/llm-effort-overrides/{profile_id}", s.pgSaveAgentEffortOverride)
 	mux.HandleFunc("DELETE /api/agents/{key}/llm-effort-overrides/{profile_id}", s.pgDeleteAgentEffortOverride)
 	mux.HandleFunc("GET /api/agents/{key}/llm-route", s.pgAgentLLMRoute)
+	// (Agent × LLM 配置) 独立提示词覆盖：无行=继承；空正文=本 Agent 不注入；
+	// 非空=覆盖默认。覆盖不受 prompt_apply_inherited 限制。
+	mux.HandleFunc("GET /api/agents/{key}/llm-prompt-overrides", s.pgAgentPromptOverrides)
+	mux.HandleFunc("PUT /api/agents/{key}/llm-prompt-overrides/{profile_id}", s.pgSaveAgentPromptOverride)
+	mux.HandleFunc("DELETE /api/agents/{key}/llm-prompt-overrides/{profile_id}", s.pgDeleteAgentPromptOverride)
 	mux.HandleFunc("GET /api/agents/{key}/prompt/chain", s.pgAgentPromptChain)
 	// 内置工具目录（描述/参数默认值可改、按 agent 绑定；key 与 handler 在代码层）
 	mux.HandleFunc("GET /api/tools", s.pgListTools)
@@ -1212,6 +1296,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tools/{key}/reset", s.pgResetTool)
 	// MCP CRUD
 	mux.HandleFunc("GET /api/mcp", s.pgListMCP)
+	mux.HandleFunc("GET /api/mcp/presets", s.pgListMCPPresets) // 表单模板，不落库
 	mux.HandleFunc("POST /api/mcp", s.pgSaveMCP)
 	mux.HandleFunc("DELETE /api/mcp/{id}", s.pgDeleteMCP)
 	mux.HandleFunc("GET /api/mcp/{id}/tools", s.pgMCPTools)
@@ -1252,6 +1337,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
 	mux.HandleFunc("POST /api/llm/pool/reset", s.pgLLMPoolReset)
 	mux.HandleFunc("POST /api/llm/models", s.pgListModels)
+	// LLM 额度卡片（上游 v0.4.124–126）：只读展示，查询失败不影响模型路由。
+	mux.HandleFunc("GET /api/llm/quotas", s.listLLMQuotas)
+	mux.HandleFunc("POST /api/llm/quotas/refresh", s.refreshAllLLMQuotas)
+	mux.HandleFunc("POST /api/llm/profiles/{id}/quota", s.saveLLMQuota)
+	mux.HandleFunc("POST /api/llm/profiles/{id}/quota/refresh", s.refreshLLMQuotaHandler)
 
 	// 拦截规则管理
 	mux.HandleFunc("GET /api/intercept/rules", s.interceptListRules)
@@ -1414,6 +1504,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		dto.GoalsTotal = metric.Goals.Total
 		dto.GoalsMet = metric.Goals.Met
 		dto.InFlight = metric.RunningIntents
+		dto.OpenIntents = metric.OpenIntents
 		dto.Findings = FindingSeverityDTO{
 			Critical: metric.Findings.Critical,
 			High:     metric.Findings.High,
@@ -1858,6 +1949,19 @@ func truncateReply(s string) string {
 	return string(r[:max]) + "…"
 }
 
+// maxTaskTextLen 限制任务描述/目标的长度。两者都会进入 planner/worker 的提示前缀，
+// 任务列表接口也原样返回；没有上限时 1 MiB 的描述能直接入库（本地靶场实测
+// POST /api/tasks 返回 201，随后每一轮都按这个长度烧 token）。
+const maxTaskTextLen = 64 << 10
+
+// validateTaskText 校验描述/目标长度，字段名用于错误文案。
+func validateTaskText(field, v string) error {
+	if len(v) > maxTaskTextLen {
+		return fmt.Errorf("%s 过长（最多 %d 字节）", field, maxTaskTextLen)
+	}
+	return nil
+}
+
 type createTaskReq struct {
 	Name                 string   `json:"name,omitempty"` // 可选任务名称;省略/空=未命名
 	CategoryID           *int64   `json:"category_id,omitempty"`
@@ -1893,6 +1997,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req createTaskReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	if err := validateTaskText("description", req.Description); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := validateTaskText("goal", req.Goal); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	if strings.TrimSpace(req.Description) == "" {
@@ -2019,6 +2131,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
+	// 峰谷调度：高峰期创建的任务自动标记 peak_hold（等低谷再启动）。
+	s.applyPeakHoldToNewTask(t.ID)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
@@ -2250,6 +2364,25 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	dto := taskDTO(t, s.resolvedTaskStatus(t))
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	applyTaskArchiveBlocker(&dto, archiveBlockers)
+	// 详情接口原来不填聚合字段（漏洞数/token/意图数/最近活动），与列表页对不上：
+	// 列表里有 N 个漏洞，点进去详情全是 0。列表怎么算，这里就怎么算（同源同口径）。
+	if m, ok, err := s.m.PG().TaskListMetrics(t.ExpID); err == nil && ok {
+		dto.Tokens = tokenTotalDTO(m.Tokens)
+		dto.LastActivity = m.LastActivity
+		if live := s.engine.LastActivity(t.ID); live > dto.LastActivity {
+			dto.LastActivity = live
+		}
+		dto.GoalsTotal = m.Goals.Total
+		dto.GoalsMet = m.Goals.Met
+		dto.InFlight = m.RunningIntents
+		dto.OpenIntents = m.OpenIntents
+		dto.Findings = FindingSeverityDTO{
+			Critical: m.Findings.Critical,
+			High:     m.Findings.High,
+			Medium:   m.Findings.Medium,
+			Low:      m.Findings.Low,
+		}
+	}
 	writeJSON(w, 200, dto)
 }
 
@@ -3917,6 +4050,11 @@ func (s *Server) settingsPayload() map[string]any {
 	otelOn, otelEndpoint, otelRatio := otelSettingsEcho(s.m.pg)
 	return map[string]any{
 		"traffic_capture":               s.m.TrafficEnabled(),
+		"peak_valley_enabled":           s.m.pg.GetBool(settingPeakValleyEnabled, false),
+		"peak_start":                    s.peakSettingStr(settingPeakStart, "22:00"),
+		"peak_end":                      s.peakSettingStr(settingPeakEnd, "06:00"),
+		"peak_timezone":                 s.peakSettingStr(settingPeakTimezone, ""),
+		"auto_resume_on_restart":        s.m.pg.GetBool(settingAutoResumeRestart, true),
 		"traffic_mode":                  s.m.TrafficMode(),
 		"traffic_retention_days":        s.trafficRetentionDays(),
 		"traffic_evidence_window_hours": s.trafficEvidenceHours(),
@@ -4051,6 +4189,11 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture       *bool   `json:"traffic_capture"`
+		PeakValleyEnabled    *bool   `json:"peak_valley_enabled"`
+		PeakStart            *string `json:"peak_start"`
+		PeakEnd              *string `json:"peak_end"`
+		PeakTimezone         *string `json:"peak_timezone"`
+		AutoResumeRestart    *bool   `json:"auto_resume_on_restart"`
 		TrafficMode          *string `json:"traffic_mode"` // off/evidence/full；优先于 traffic_capture
 		TrafficRetentionDays *int    `json:"traffic_retention_days"`
 		TrafficEvidenceHours *int    `json:"traffic_evidence_window_hours"`
@@ -4067,6 +4210,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		TavilyKey        *string `json:"tavily_search_api_key"`
 		WebSearchProxy   *string `json:"web_search_proxy"`   // 独立出口代理(http/https/socks5)；null=不改，""=清空
 		GlobalProxy      *string `json:"global_proxy"`       // 全局出口代理(http/https/socks5)；null=不改，""=清空(直连)
+		UpdateMirrors    *string `json:"update_mirrors"`     // 更新镜像前缀候选（逗号/换行分隔）；null=不改，""=清空只用内置探测表
 		InstallProxy     *string `json:"install_proxy"`      // 装机代理：宿主工具安装用；null=不改，""=清空(直连)。不触发 agent 重建
 		PythonInterp     *string `json:"python_interpreter"` // 自定义脚本工具的 python 解释器路径
 		Workers          *int    `json:"workers"`            // 并发工作 agent 数(>0)；对之后启动的任务生效
@@ -4538,6 +4682,51 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// built under the OLD switch state — drop them so they pick up the new one.
 		s.invalidateProfileAgents()
 	}
+	if req.PeakValleyEnabled != nil {
+		if err := s.m.pg.SetBool(settingPeakValleyEnabled, *req.PeakValleyEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakStart != nil {
+		if _, _, err := parseHHMM(*req.PeakStart); err != nil {
+			writeErr(w, 400, "peak_start 格式错误："+err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPeakStart, strings.TrimSpace(*req.PeakStart)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakEnd != nil {
+		if _, _, err := parseHHMM(*req.PeakEnd); err != nil {
+			writeErr(w, 400, "peak_end 格式错误："+err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPeakEnd, strings.TrimSpace(*req.PeakEnd)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakTimezone != nil {
+		tz := strings.TrimSpace(*req.PeakTimezone)
+		if tz != "" {
+			if _, lErr := time.LoadLocation(tz); lErr != nil {
+				writeErr(w, 400, "peak_timezone 无效："+lErr.Error())
+				return
+			}
+		}
+		if err := s.m.pg.SetSetting(settingPeakTimezone, tz); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.AutoResumeRestart != nil {
+		if err := s.m.pg.SetBool(settingAutoResumeRestart, *req.AutoResumeRestart); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.m.pg.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
 			writeErr(w, 500, err.Error())
@@ -4593,12 +4782,23 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.GlobalProxy != nil {
+		if s.proxyLoopsToRecorder(*req.GlobalProxy) {
+			writeErr(w, 400, "全局出口代理不能指向录制代理自身（会形成请求回环，表现为 502/录不到流量）")
+			return
+		}
 		// Validation failure (bad scheme/host) is a client error, not a 500.
 		if err := s.m.SetGlobalProxy(*req.GlobalProxy); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
 		changed = true // capture-off egress is baked into agents at build time → rebuild
+	}
+	if req.UpdateMirrors != nil {
+		if err := s.saveUpdateMirrors(*req.UpdateMirrors); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		// 缓存已在 saveUpdateMirrors 里失效；不动 agent（与目标流量无关）。
 	}
 	if req.InstallProxy != nil {
 		raw := strings.TrimSpace(*req.InstallProxy)

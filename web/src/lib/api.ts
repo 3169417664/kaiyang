@@ -33,6 +33,7 @@ import type {
   CompanyScopeRule,
   Conversation,
   ConvTokenSummary,
+  PlanReviewState,
   CoverageAssetRefs,
   CoverageGraphData,
   DailyTokenBucket,
@@ -47,6 +48,7 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
+  HostFixState,
   HostInstallSources,
   LocalProxyCandidate,
   MihomoStatus,
@@ -80,6 +82,9 @@ import type {
   TopologyEdge,
   TopologyGroup,
   TopologyNote,
+  WebShellAuditEntry,
+  WebShellRow,
+  WebShellStats,
   IntranetCredential,
   IntentAsset,
   InterceptApprovalFilter,
@@ -91,11 +96,14 @@ import type {
   JudgeUsage,
   LLMPoolStatus,
   LLMProfile,
+  LLMQuotasResponse,
+  LLMQuotaView,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
   LLMRetryPolicy,
   LLMTask,
+  MCPPreset,
   MCPServer,
   MCPTool,
   MissingSkill,
@@ -153,10 +161,17 @@ import type {
   ProxyPoolState,
   C2Config,
   C2ConfigPatch,
+  C2NativeEvent,
+  C2NativeListener,
+  C2NativeSession,
+  C2NativeTask,
   ConnectBack,
   ListenerSession,
   ListenerStartResp,
   ListenerView,
+  PayloadBuildResult,
+  PayloadBuildRow,
+  PayloadTemplate,
   UpdateCheck,
   UsageStats,
   VulnIntelConfigPatch,
@@ -460,6 +475,23 @@ export const api = {
       planner_prompt: input.plannerPrompt,
       worker_prompt: input.workerPrompt,
     }),
+  // 批量建任务（S2）：每行一个目标（描述 | 目标），逐条创建；单条失败不影响其他条目。
+  createTasksBatch: (payload: {
+    items: { description: string; goal?: string; name?: string }[];
+    shared_goal?: string;
+    llm_profile_id?: number;
+    autopilot?: boolean;
+    timeout_seconds?: number;
+  }) =>
+    post<{ items: { index: number; id?: string; error?: string }[]; created: number; total: number }>(
+      "/tasks/batch",
+      payload,
+    ),
+  // 侧栏态势（S2）：低频轮询计数。
+  sidebarStatus: () => get<{ tasks_running: number; c2_online: number; proxy_usable: number }>("/sidebar-status"),
+  // 规划纠偏（S2）：任务绑定会话（幂等复用同一条线程）+ 当前计划快照。
+  getTaskPlanReview: (taskId: string) => get<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`),
+  startTaskPlanReview: (taskId: string) => post<PlanReviewState>(`/tasks/${encodeURIComponent(taskId)}/plan-review`, {}),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
@@ -499,6 +531,12 @@ export const api = {
   deleteTask: (id: string, options: DeleteTaskOptions) => del<DeleteTaskResult>(`/tasks/${id}`, options),
   controlTask: (id: string, action: "pause" | "resume") =>
     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
+  // 超时任务重启（issue #110）：仅 timeout 状态可重启，重置为 running 续跑（图谱/发现保留）。
+  restartTask: (id: string) =>
+    post<{ id: string; status: string; queued: boolean; reset_intents: number; timeout_seconds: number }>(
+      `/tasks/${encodeURIComponent(id)}/restart`,
+      {},
+    ),
   setTaskAutopilot: (id: string, enabled: boolean, resume: boolean) =>
     post<{ ok: boolean; autopilot: boolean; resumed: boolean; status: string }>(`/tasks/${id}/autopilot`, { enabled, resume }),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>
@@ -1267,6 +1305,9 @@ export const api = {
   hostenvInstallBatch: (ids: string[]) => post<InstallBatchResult>(`/hostenv/install-batch`, { ids }),
   hostenvJob: (jobId: string) => get<InstallJob>(`/hostenv/jobs/${jobId}`),
   hostenvCancel: (jobId: string) => post<{ ok: boolean }>(`/hostenv/jobs/${jobId}/cancel`, {}),
+  // AI 环境修复：幂等打开全局 hostfix 会话；POST 会带回组装好的首条消息。
+  hostFixStart: () => post<HostFixState>(`/hostenv/fix`, {}),
+  hostFixState: () => get<HostFixState>(`/hostenv/fix`),
   // 代理自测：proxy 传空串 + use_current=true 则测当前生效的代理
   hostenvProxyCheck: (proxy?: string, useCurrent?: boolean) =>
     post<ProxyCheckResult>(`/hostenv/proxy-check`, {
@@ -1531,6 +1572,35 @@ export const api = {
       user_agent,
     }),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
+  // 上限值由后端下发（prompt_max_runes），前端不写死数字；列表与装配链同源。
+  llmProfilesMeta: () =>
+    get<{ profiles: LLMProfile[]; prompt_max_runes?: number }>("/llm/profiles").then((r) => ({
+      profiles: arr(r.profiles),
+      promptMaxRunes: r.prompt_max_runes ?? 0,
+    })),
+  // 额度卡片（上游 v0.4.124–126）：一次取全部配置的模板识别、缓存结果与本地 5h/7d 用量。
+  llmQuotas: () => get<LLMQuotasResponse>("/llm/quotas"),
+  saveLLMQuota: (
+    profileId: number,
+    p: {
+      template?: string;
+      enabled?: boolean;
+      interval_minutes?: number;
+      account_id?: string;
+      credential?: string;
+      clear_credential?: boolean;
+    },
+  ) => post<{ ok: boolean }>(`/llm/profiles/${profileId}/quota`, p),
+  refreshLLMQuota: (profileId: number) =>
+    post<{ ok: boolean; error?: string; quota: LLMQuotaView }>(
+      `/llm/profiles/${profileId}/quota/refresh`,
+      {},
+    ),
+  refreshAllLLMQuotas: () =>
+    post<{ ok: boolean; refreshed: number; failed: number; quotas: LLMQuotaView[] }>(
+      "/llm/quotas/refresh",
+      {},
+    ),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile
     name: string;
@@ -1565,6 +1635,20 @@ export const api = {
     }),
   deleteAgentEffortOverride: (key: string, profileId: number) =>
     del<void>(`/agents/${encodeURIComponent(key)}/llm-effort-overrides/${profileId}`),
+  // (Agent × LLM 配置) 的独立提示词覆盖：无行=继承配置默认；prompt=""=本 Agent
+  // 不注入；非空=覆盖默认。覆盖不受配置的 prompt_apply_inherited 限制。
+  agentPromptOverrides: (key: string) =>
+    get<{
+      agent_key: string;
+      overrides: { profile_id: number; prompt: string; prompt_mode: string; updated_at?: string }[];
+    }>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides`),
+  setAgentPromptOverride: (key: string, profileId: number, prompt: string, mode: string) =>
+    put<void>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides/${profileId}`, {
+      prompt,
+      prompt_mode: mode,
+    }),
+  deleteAgentPromptOverride: (key: string, profileId: number) =>
+    del<void>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides/${profileId}`),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
   // 轮询链的实际顺序 + 各配置的熔断状态。
@@ -1707,6 +1791,7 @@ export const api = {
 
   // ---- mcp ----
   mcpServers: () => get<{ servers: MCPServer[] }>("/mcp").then((r) => arr(r.servers)),
+  mcpPresets: () => get<{ presets: MCPPreset[] }>("/mcp/presets").then((r) => arr(r.presets)),
   saveMcpServer: (m: Partial<MCPServer>) => post<{ id: number }>("/mcp", m),
   deleteMcpServer: (id: number) => del<{ deleted: number }>(`/mcp/${id}`),
   mcpTools: (id: number) => get<{ tools: MCPTool[] }>(`/mcp/${id}/tools`).then((r) => arr(r.tools)),
@@ -1931,4 +2016,104 @@ export const api = {
     post<{ stopped: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}/stop`),
   listenerSessions: (name: string) =>
     get<{ name: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}`),
+
+  // ---- WebShell 台账（上游 v0.4.124）----
+  // 请求模板加密存保险库：创建/编辑可传 body_template，读取永不回显（只有 has_template）。
+  webshells: (p?: { q?: string; status?: "alive" | "dead" | "unchecked"; task_id?: number }) => {
+    const q = new URLSearchParams();
+    if (p?.q) q.set("q", p.q);
+    if (p?.status) q.set("status", p.status);
+    if (p?.task_id) q.set("task_id", String(p.task_id));
+    const s = q.toString();
+    return get<{ webshells: WebShellRow[]; stats?: WebShellStats }>(`/webshells${s ? `?${s}` : ""}`);
+  },
+  getWebshell: (id: number) => get<{ webshell: WebShellRow }>(`/webshells/${id}`),
+  createWebshell: (payload: {
+    task_id: number;
+    asset_id?: number;
+    name: string;
+    url: string;
+    method?: string;
+    body_template: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+    finding_id?: number;
+    authorized: boolean;
+  }) => post<{ id: number }>(`/webshells`, payload),
+  updateWebshell: (id: number, payload: {
+    name?: string;
+    url?: string;
+    method?: string;
+    body_template?: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+  }) => put<{ ok: boolean }>(`/webshells/${id}`, payload),
+  deleteWebshell: (id: number) => del<{ ok: boolean }>(`/webshells/${id}`),
+  execWebshell: (id: number, command: string) =>
+    post<{ status: number; body: string; note?: string }>(`/webshells/${id}/exec`, { command }),
+  probeWebshell: (id: number) =>
+    post<{ id: number; alive: boolean; status: number; error?: string; checked_at?: string }>(`/webshells/${id}/probe`, {}),
+  probeAllWebshells: () =>
+    post<{ items: { id: number; alive: boolean; status?: number; error?: string }[] }>(`/webshells/probe-all`, {}),
+  registerWebshellAsset: (id: number, asset_id: number) =>
+    post<{ ok: boolean; asset_id: number }>(`/webshells/${id}/register-asset`, { asset_id }),
+  webshellAudit: (id: number) => get<{ audit: WebShellAuditEntry[] }>(`/webshells/${id}/audit`),
+
+  // ---- Payload Lab（模板/编码/哈希/自检；admin-only）----
+  // 只生成文件，不执行、不自动投递；自检 high 级发现时后端拒绝落盘。
+  payloadTemplates: () =>
+    get<{ templates: PayloadTemplate[] }>("/payload-lab/templates").then((r) => ({ templates: arr(r.templates) })),
+  payloadBuild: (payload: { task_id?: number; template: string; params: Record<string, string>; encoders?: string[] }) =>
+    post<{ build: PayloadBuildRow; result: PayloadBuildResult }>("/payload-lab/build", payload),
+  payloadBuilds: (task_id?: number) =>
+    get<{ builds: PayloadBuildRow[] }>(`/payload-lab/builds${task_id ? `?task_id=${task_id}` : ""}`).then((r) => ({ builds: arr(r.builds) })),
+  payloadDownloadUrl: (id: number) => `/api/payload-lab/builds/${id}/download`,
+  payloadScan: (source: string) =>
+    post<{ findings: { level: string; rule: string; message: string; line?: number }[]; clean: boolean }>("/payload-lab/scan", { source }),
+
+  // ---- 原生 C2（脚本植入体；admin-only）----
+  // 植入体注册是 pending，必须经 sessions approve 放行；拒绝是终态。
+  c2NativeListeners: (task_id?: number) =>
+    get<{ listeners: C2NativeListener[] }>(`/c2n/listeners${task_id ? `?task_id=${task_id}` : ""}`).then((r) => ({ listeners: arr(r.listeners) })),
+  c2NativeCreateListener: (payload: {
+    task_id: number;
+    name?: string;
+    kind?: string;
+    bind_host?: string;
+    port: number;
+    base_url: string;
+  }) => post<{ listener: C2NativeListener }>("/c2n/listeners", payload),
+  c2NativeStart: (id: number) => post<{ ok: boolean }>(`/c2n/listeners/${id}/start`, {}),
+  c2NativeStop: (id: number) => post<{ ok: boolean }>(`/c2n/listeners/${id}/stop`, {}),
+  c2NativeDelete: (id: number) => del<{ ok: boolean }>(`/c2n/listeners/${id}`),
+  c2NativePayload: (id: number, payload: { os: string; format?: string; ttl_minutes?: number }) =>
+    post<{ payload_id: number; script: string; expires_at: string; note?: string }>(`/c2n/listeners/${id}/payload`, payload),
+  c2NativeSessions: (p?: { task_id?: number; listener_id?: number }) => {
+    const s = new URLSearchParams();
+    if (p?.task_id) s.set("task_id", String(p.task_id));
+    if (p?.listener_id) s.set("listener_id", String(p.listener_id));
+    const q = s.toString();
+    return get<{ sessions: C2NativeSession[] }>(`/c2n/sessions${q ? `?${q}` : ""}`).then((r) => ({ sessions: arr(r.sessions) }));
+  },
+  c2NativeApproveSession: (id: number, approve: boolean) =>
+    post<{ ok: boolean; status: string }>(`/c2n/sessions/${id}/approve`, { approve }),
+  c2NativeTasks: (sessionId: number) =>
+    get<{ tasks: C2NativeTask[] }>(`/c2n/sessions/${sessionId}/tasks`).then((r) => ({ tasks: arr(r.tasks) })),
+  c2NativeRun: (sessionId: number, command: string, require_approval = false) =>
+    post<{ task_id: number; approval_status: string }>(`/c2n/sessions/${sessionId}/tasks`, { command, require_approval }),
+  c2NativeApprove: (taskId: number, approve: boolean) =>
+    post<{ ok: boolean; approval_status?: string; status?: string }>(`/c2n/tasks/${taskId}/approve`, { approve }),
+  c2NativeCancel: (taskId: number) => post<{ ok: boolean }>(`/c2n/tasks/${taskId}/cancel`, {}),
+  c2NativeEvents: (listener_id?: number) =>
+    get<{ events: C2NativeEvent[] }>(`/c2n/events${listener_id ? `?listener_id=${listener_id}` : ""}`).then((r) => ({ events: arr(r.events) })),
 };

@@ -46,6 +46,13 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// pentest（独立渗透 agent）默认绑：查资产 / 插资产 / 报漏洞 / 查漏洞 / 查企业。
 		// 新库由此 seed 写入；老库由 seedPentestDefaultBindings 迁移。
 		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.evidenceCheck(), ts.miniappAudit()},
+		// hostfix（AI 环境修复）默认绑宿主环境三件；hostenv 页一键显式触发。
+		// 任务/主对话 agent 的 seed 里没有它们——范围收敛代替审批门。
+		"hostfix": ts.HostEnvTools(),
+		// planreview（规划纠偏，上游 v0.4.124）默认只绑任务会话控制面工具：
+		// 只读态势 + 优先级/暂停恢复/纠偏终止/提案。刻意不给 planner/worker，
+		// 规划者仍是唯一意图写者。运行时 ChatInTask 直接使用该集合，不受绑定过滤。
+		"planreview": ts.PlanReviewTools(),
 	}
 }
 
@@ -59,11 +66,26 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 // 是主因)。误判兜底:goal_met 的 reason 有提示词约束,人工可从归档/已修复再发起复测翻案。
 var defaultUnbound = map[string]bool{}
 
+// mainAgentOnly：这些工具必须出现在三个执行 agent 的代码清单里（否则
+// BuiltinToolSeeds 构造不出 desc/schema，等于「实现了没注册」），但默认
+// **只绑定 mainagent**。它们属于管理员人机控制面（开端口、生成载荷、
+// 审批植入体），planner/worker 不应自主调用；用户仍可在工具页手动改绑。
+// 运行时由 ToolResolve 按 DB 绑定过滤，worker/planner 拿不到。
+var mainAgentOnly = map[string]bool{
+	// Payload Lab（上游 v0.4.124）
+	"payload_list": true, "payload_generate": true, "payload_scan": true,
+	// 原生 C2（上游 v0.4.124）：监听器/载荷/会话/审批/任务/事件
+	"c2_listener_create": true, "c2_listener_start": true, "c2_listener_stop": true,
+	"c2_payload": true, "c2_sessions": true, "c2_session_approve": true,
+	"c2_task": true, "c2_tasks": true, "c2_task_approve": true, "c2_task_cancel": true,
+	"c2_events": true,
+}
+
 // BuiltinToolSeeds 把各 agent 的内置工具集去重合并成 seed 列表：同名工具（如 list_assets
 // 多个 agent 都有）合成一条，Agents 取并集；defaultUnbound 里的工具则强制绑定为空。
 func BuiltinToolSeeds() []ToolSeed {
 	byAgent := builtinToolsByAgent()
-	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest"}
+	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "hostfix", "planreview"}
 
 	type acc struct {
 		tool   actool.CoreTool
@@ -87,7 +109,9 @@ func BuiltinToolSeeds() []ToolSeed {
 	for _, k := range keys {
 		a := m[k]
 		agents := a.agents
-		if defaultUnbound[k] {
+		if mainAgentOnly[k] {
+			agents = []string{"mainagent"} // 入目录但默认只给主 agent（见 mainAgentOnly 注释）
+		} else if defaultUnbound[k] {
 			agents = []string{} // 入目录、可手动绑，但默认不给任何 agent（存 [] 而非 null，与其它工具一致）
 		}
 		out = append(out, ToolSeed{

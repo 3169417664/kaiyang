@@ -1,0 +1,37 @@
+name: codeql
+
+# 使用 advanced setup，而不是仓库级 default setup：
+#   - default setup 不识别 `// codeql[query-id]` 行内抑制，会把授权红队能力
+#     （WebShell 自签证书、镜像下载 URL）误报为必须修复的 PR 失败；
+#   - advanced setup 支持行内抑制与自定义 config，且与 CI 同一套构建。
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: "23 3 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, go, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+      - uses: github/codeql-action/autobuild@v3
+        if: matrix.language == 'go'
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

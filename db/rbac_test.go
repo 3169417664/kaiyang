@@ -33,6 +33,35 @@ func TestOperatorCannotManagePlatform(t *testing.T) {
 	}
 }
 
+// WebShell 台账权限边界：读下放 viewer；执行/登记/编辑/探活给 operator；
+// 执行审计只给 admin/operator；删除仅 admin。
+func TestWebshellPermissionBoundaries(t *testing.T) {
+	has := func(list []string, key string) bool {
+		for _, k := range list {
+			if k == key {
+				return true
+			}
+		}
+		return false
+	}
+	for _, key := range []string{"webshell:read", "webshell:write", "webshell:audit"} {
+		if !has(operatorPermissions, key) {
+			t.Fatalf("operator 应拥有 %q", key)
+		}
+	}
+	if has(operatorPermissions, "webshell:delete") {
+		t.Fatal("operator 不应拥有 webshell:delete（删除仅 admin）")
+	}
+	if !has(viewerPermissions, "webshell:read") {
+		t.Fatal("viewer 应拥有 webshell:read")
+	}
+	for _, key := range []string{"webshell:write", "webshell:audit", "webshell:delete"} {
+		if has(viewerPermissions, key) {
+			t.Fatalf("viewer 不应拥有 %q", key)
+		}
+	}
+}
+
 func TestViewerIsReadOnlyAndCannotSeeAuditOrCredentials(t *testing.T) {
 	set := map[string]bool{}
 	for _, k := range viewerPermissions {

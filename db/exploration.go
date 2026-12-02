@@ -474,6 +474,28 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state=$4`, state, id, s.
 	return n == 1, err
 }
 
+// SetIntentPriority re-ranks one live (open/running/paused) intent. Used by the
+// plan-review conversation; the frontier lease query orders by priority so the
+// change takes effect on the next claim without touching execution state.
+// Returns false when the intent is not in a re-rankable state.
+func (s *ExplorationStore) SetIntentPriority(id int64, priority int) (bool, error) {
+	if priority < 0 {
+		priority = 0
+	}
+	if priority > 10 {
+		priority = 10
+	}
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET priority=$1, content_version=content_version+1, updated_at=now()
+WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state IN ('open','running','paused')`,
+		priority, id, s.expID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // IntentCleanup summarizes the blackboard records removed when a user cancels
 // one worker intent. Global assets and traffic are deliberately not part of this
 // operation; exploration anchors disappear only because their owning nodes do.
@@ -1584,13 +1606,30 @@ type TaskListMetrics struct {
 	LastActivity   int64
 	Goals          GoalCounts
 	RunningIntents int                   // kind='intent' 且 state='running' 的条数，即运行中 Worker 数
+	OpenIntents    int                   // kind='intent' 且 state='open' 的条数（排队量）
 	Findings       FindingSeverityCounts // findings 表里该任务的漏洞数（按严重度分档）
+}
+
+// TaskListMetrics returns the same aggregates for one task. The detail endpoint
+// used to leave Findings/Tokens/intent counters at zero because taskDTO never
+// filled them — 列表显示 N 个漏洞，点进详情全是 0。列表怎么算，这里就怎么算。
+func (d *DB) TaskListMetrics(expID int64) (TaskListMetrics, bool, error) {
+	m, err := d.taskListMetrics(`WHERE task.deleted_at IS NULL AND task.exploration_id=$1`, expID)
+	if err != nil {
+		return TaskListMetrics{}, false, err
+	}
+	v, ok := m[expID]
+	return v, ok, nil
 }
 
 // TaskListMetricsAll returns list aggregates for every live task in one query.
 // The lateral lookups use the per-exploration indexes instead of grouping the
 // complete activity history on every poll.
 func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
+	return d.taskListMetrics("WHERE task.deleted_at IS NULL")
+}
+
+func (d *DB) taskListMetrics(where string, args ...any) (map[int64]TaskListMetrics, error) {
 	rows, err := d.Query(`
 		SELECT task.exploration_id,
 		       COALESCE(token_metrics.input_tokens,0),
@@ -1601,6 +1640,7 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 		       COALESCE(goal_metrics.total,0),
 		       COALESCE(goal_metrics.met,0),
 		       COALESCE(intent_metrics.running,0),
+		       COALESCE(intent_metrics.open,0),
 		       COALESCE(finding_metrics.critical,0),
 		       COALESCE(finding_metrics.high,0),
 		       COALESCE(finding_metrics.medium,0),
@@ -1628,9 +1668,10 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 			WHERE exploration_id=task.exploration_id AND kind='goal'
 		) goal_metrics ON true
 		LEFT JOIN LATERAL (
-			SELECT COUNT(*) AS running
+			SELECT COUNT(*) FILTER (WHERE state='running') AS running,
+			       COUNT(*) FILTER (WHERE state='open')    AS open
 			FROM exploration_nodes
-			WHERE exploration_id=task.exploration_id AND kind='intent' AND state='running'
+			WHERE exploration_id=task.exploration_id AND kind='intent'
 		) intent_metrics ON true
 		LEFT JOIN LATERAL (
 			SELECT COUNT(*) FILTER (WHERE severity='critical') AS critical,
@@ -1640,7 +1681,7 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 			FROM findings
 			WHERE task_id=task.id
 		) finding_metrics ON true
-		WHERE task.deleted_at IS NULL`)
+		       `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1659,6 +1700,7 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 			&metrics.Goals.Total,
 			&metrics.Goals.Met,
 			&metrics.RunningIntents,
+			&metrics.OpenIntents,
 			&metrics.Findings.Critical,
 			&metrics.Findings.High,
 			&metrics.Findings.Medium,

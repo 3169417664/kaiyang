@@ -51,6 +51,7 @@ type TaskDTO struct {
 	GoalsTotal         int                `json:"goals_total"`
 	GoalsMet           int                `json:"goals_met"`
 	InFlight           int                `json:"in_flight"`                // 运行中 Worker 数（state=running 的意图）
+	OpenIntents        int                `json:"open_intents"`             // 排队中的意图数（state=open）
 	Findings           FindingSeverityDTO `json:"findings"`                 // 该任务已登记的漏洞数（findings 表，按严重度分档）
 	LLMProfileID       *int64             `json:"llm_profile_id,omitempty"` // LLM profile used for this task; nil = default
 	LLMProfileIDs      []int64            `json:"llm_profile_ids"`
@@ -641,35 +642,39 @@ type LLMProfileDTO struct {
 	PromptApplyInherited bool   `json:"prompt_apply_inherited"`
 	// 反向引用：哪些 Agent 覆盖了本配置的思考强度（只读，来自 effort 覆盖表）。
 	EffortOverrides []db.AgentEffortRef `json:"effort_overrides,omitempty"`
+	// 反向引用：哪些 Agent 用 (Agent × 本配置) 覆盖/关闭了本配置的默认提示词
+	// （只读，来自 agent_profile_prompts）。
+	PromptOverrides []db.AgentPromptRef `json:"prompt_overrides,omitempty"`
 }
 
 func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 	return LLMProfileDTO{
-		ID:               i64s(p.ID),
-		Name:             p.Name,
-		Format:           p.Format,
-		BaseURL:          p.BaseURL,
-		Proxy:            p.Proxy,
-		Model:            p.Model,
-		APIKeyHint:       p.APIKeyHint,
-		RatePerSecond:    p.RatePerSecond,
-		RatePerMinute:    p.RatePerMinute,
-		ContextWindowK:   p.ContextWindowK,
-		ThinkingType:     p.ThinkingType,
-		ReasoningEffort:  p.ReasoningEffort,
-		IsDefault:        p.IsDefault,
-		Priority:         p.Priority,
-		PoolExclude:      p.PoolExclude,
-		Streaming:        p.Streaming,
-		MaxTokens:        p.MaxTokens,
-		MaxTokensField:   p.MaxTokensField,
-		SessionHeaderKey: p.SessionHeaderKey,
+		ID:                   i64s(p.ID),
+		Name:                 p.Name,
+		Format:               p.Format,
+		BaseURL:              p.BaseURL,
+		Proxy:                p.Proxy,
+		Model:                p.Model,
+		APIKeyHint:           p.APIKeyHint,
+		RatePerSecond:        p.RatePerSecond,
+		RatePerMinute:        p.RatePerMinute,
+		ContextWindowK:       p.ContextWindowK,
+		ThinkingType:         p.ThinkingType,
+		ReasoningEffort:      p.ReasoningEffort,
+		IsDefault:            p.IsDefault,
+		Priority:             p.Priority,
+		PoolExclude:          p.PoolExclude,
+		Streaming:            p.Streaming,
+		MaxTokens:            p.MaxTokens,
+		MaxTokensField:       p.MaxTokensField,
+		SessionHeaderKey:     p.SessionHeaderKey,
 		UserAgent:            p.UserAgent,
 		Retry:                p.Retry,
 		Prompt:               p.Prompt,
 		PromptMode:           p.PromptMode,
 		PromptApplyInherited: p.PromptApplyInherited,
 		EffortOverrides:      p.EffortOverrides,
+		PromptOverrides:      p.PromptOverrides,
 	}
 }
 

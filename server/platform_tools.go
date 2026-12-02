@@ -8,9 +8,25 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/3169417664/kaiyang/agent"
 	"github.com/3169417664/kaiyang/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
+
+// platformHostExecAllowed gates tools that execute host commands (shell/command/
+// script custom tools and stdio MCP). An admin HTTP request is allowed; a
+// background run must carry an explicit admin marker (task creator is admin).
+// An unknown context is denied — unlike agent.RunAdminFrom, whose default is
+// true for legacy internal runs, privilege checks must fail closed.
+func platformHostExecAllowed(ctx context.Context) bool {
+	if ctxIsAdmin(ctx) {
+		return true
+	}
+	if admin, ok := agent.RunAdminExplicit(ctx); ok {
+		return admin
+	}
+	return false
+}
 
 // 平台操作工具(给内置 Auto agent 用):建/改 skill、自定义工具、MCP。都是 host 工具,
 // seed 进 tools 表、默认绑定 auto,经 hostTools 注入。复用现有 db/文件系统逻辑。
@@ -197,7 +213,7 @@ func toDBTool(a customToolToolInput) *db.Tool {
 func (s *Server) toolCreateCustomTool() actool.CoreTool {
 	return wrTool("create_custom_tool", "【重要】当安装一些平台没有的工具时，调用该工具将安装的工具放入平台中，让平台可以调用！创建一个自定义工具(shell/command/script/http)。shell=bash 环境声明，只需 key+description+agents，无需 exec/schema。",
 		customToolSchema("工具 key(小写字母开头，字母/数字/下划线)"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a customToolToolInput
 			_ = json.Unmarshal(in, &a)
 			a.Key = strings.TrimSpace(a.Key)
@@ -206,6 +222,11 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 			}
 			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
+			}
+			// command/script/shell 会在宿主执行任意命令：只有管理员会话的
+			// 自动 Agent 才能创建，操作员不能借 Auto Agent 绕过 RBAC。
+			if hostExecToolKind(a.Kind) && !platformHostExecAllowed(ctx) {
+				return actool.Errorf("仅管理员可创建 command/script/shell 类工具"), nil
 			}
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
@@ -223,7 +244,7 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 	return wrTool("update_custom_tool", "修改一个已有的自定义工具(按 key)。",
 		customToolSchema("要修改的自定义工具 key"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a customToolToolInput
 			_ = json.Unmarshal(in, &a)
 			existing, _ := s.m.pg.GetTool(a.Key)
@@ -232,6 +253,9 @@ func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 			}
 			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
+			}
+			if hostExecToolKind(a.Kind) && !platformHostExecAllowed(ctx) {
+				return actool.Errorf("仅管理员可修改为 command/script/shell 类工具"), nil
 			}
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
@@ -294,12 +318,16 @@ func (a mcpToolInput) toDB() *db.MCPServer {
 func (s *Server) toolCreateMCP() actool.CoreTool {
 	return wrTool("create_mcp", "创建一个 MCP 服务器(stdio/http/sse)。创建后其工具需按 agent 可见性授权。",
 		mcpSchema(false),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a mcpToolInput
 			_ = json.Unmarshal(in, &a)
 			a.ID = 0
 			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
 				return actool.Errorf("name / transport 必填"), nil
+			}
+			// stdio MCP 会用本机命令拉起子进程，等价于宿主命令执行。
+			if a.Transport == "stdio" && !platformHostExecAllowed(ctx) {
+				return actool.Errorf("仅管理员可创建 stdio MCP 服务器（会在宿主执行命令）"), nil
 			}
 			id, err := s.m.pg.SaveMCP(a.toDB())
 			if err != nil {
@@ -312,11 +340,14 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 func (s *Server) toolUpdateMCP() actool.CoreTool {
 	return wrTool("update_mcp", "修改一个已有的 MCP 服务器(按 id)。",
 		mcpSchema(true),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a mcpToolInput
 			_ = json.Unmarshal(in, &a)
 			if a.ID == 0 {
 				return actool.Errorf("id 必填"), nil
+			}
+			if a.Transport == "stdio" && !platformHostExecAllowed(ctx) {
+				return actool.Errorf("仅管理员可修改为 stdio MCP 服务器（会在宿主执行命令）"), nil
 			}
 			if _, err := s.m.pg.SaveMCP(a.toDB()); err != nil {
 				return actool.Errorf(err.Error()), nil
