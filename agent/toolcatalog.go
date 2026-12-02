@@ -46,6 +46,10 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// pentest（独立渗透 agent）默认绑：查资产 / 插资产 / 报漏洞 / 查漏洞 / 查企业。
 		// 新库由此 seed 写入；老库由 seedPentestDefaultBindings 迁移。
 		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.evidenceCheck(), ts.miniappAudit()},
+		// planreview（规划纠偏，上游 v0.4.124）默认只绑任务会话控制面工具：
+		// 只读态势 + 优先级/暂停恢复/纠偏终止/提案。刻意不给 planner/worker，
+		// 规划者仍是唯一意图写者。运行时 ChatInTask 直接使用该集合，不受绑定过滤。
+		"planreview": ts.PlanReviewTools(),
 	}
 }
 
@@ -63,7 +67,7 @@ var defaultUnbound = map[string]bool{}
 // 多个 agent 都有）合成一条，Agents 取并集；defaultUnbound 里的工具则强制绑定为空。
 func BuiltinToolSeeds() []ToolSeed {
 	byAgent := builtinToolsByAgent()
-	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest"}
+	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "planreview"}
 
 	type acc struct {
 		tool   actool.CoreTool
