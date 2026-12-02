@@ -1683,6 +1683,21 @@ export interface MCPTool {
   description: string;
 }
 
+// MCPPreset 是后端 GET /api/mcp/presets 返回的表单模板。它没有 id/enabled：
+// 预设不落库、不代表任何启用状态，用户确认保存后才成为 MCPServer。
+export interface MCPPreset {
+  name: string;
+  title: string;
+  description: string;
+  transport: "stdio" | "http" | "sse";
+  command?: string;
+  args?: string;
+  url?: string;
+  requires?: string; // 运行前提提示
+  env?: string; // KEY=VALUE 每行一条；只含占位符
+  tools?: string[]; // 官方 server 工具清单（连接后以实际发现为准）
+}
+
 // ---- Skills ----
 // Fields align with the agentskills.io open specification.
 // description covers both "what the skill does" and "when to use it".
