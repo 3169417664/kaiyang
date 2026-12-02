@@ -870,6 +870,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
+	// 批量建任务（S2）：每行「描述 | 目标」，逐条创建；单条失败不影响其他条目。
+	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
 	mux.HandleFunc("GET /api/task-categories", s.pgListTaskCategories)
 	mux.HandleFunc("POST /api/task-categories", s.pgCreateTaskCategory)
 	mux.HandleFunc("PATCH /api/task-categories/{id}", s.pgRenameTaskCategory)

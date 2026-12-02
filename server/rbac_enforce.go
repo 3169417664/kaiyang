@@ -79,6 +79,10 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if strings.HasPrefix(p, "/tasks/") && strings.Contains(p, "/llm") {
 		return crudPerm(method, "llm"), true
 	}
+	// 批量建任务（S2）：创建任务，operator+（task:write）。
+	if p == "/tasks/batch" {
+		return "task:write", true
+	}
 	// 超时任务重启（issue #110）：显式一等操作，operator+（task:write）。
 	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/restart") {
 		return "task:write", true
