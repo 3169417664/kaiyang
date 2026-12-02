@@ -80,8 +80,9 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 			results = append(results, itemResult{Index: i, Error: msg})
 			continue
 		}
-		// 与单任务创建同一条建后链：launchTask（seed + 后台目标分解 + 引擎排队）
-		// → 可选立即开启自主推进。
+		// 与单任务创建同一条建后链：峰谷高峰期自动 peak_hold → launchTask
+		// （seed + 后台目标分解 + 引擎排队）→ 可选立即开启自主推进。
+		s.applyPeakHoldToNewTask(t.ID)
 		s.launchTask(t, desc+" "+goal, false)
 		if req.Autopilot != nil && *req.Autopilot {
 			if _, err := s.m.SetTaskAutopilot(t.ID, true); err != nil {
