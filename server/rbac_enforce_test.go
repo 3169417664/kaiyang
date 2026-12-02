@@ -33,6 +33,13 @@ func TestPermissionForRequestMapsCoreRoutes(t *testing.T) {
 		{http.MethodGet, "/api/audit/logs", "log:read", true},
 		{http.MethodGet, "/api/hostenv", "hostenv:read", true},
 		{http.MethodGet, "/api/listeners", "c2:read", true},
+		// 原生 C2 / Payload Lab：显式映射到 c2（operator/viewer 未授予 = admin-only）。
+		{http.MethodGet, "/api/c2n/listeners", "c2:read", true},
+		{http.MethodPost, "/api/c2n/listeners", "c2:write", true},
+		{http.MethodPost, "/api/c2n/sessions/3/approve", "c2:write", true},
+		{http.MethodGet, "/api/payload-lab/templates", "c2:read", true},
+		{http.MethodPost, "/api/payload-lab/build", "c2:write", true},
+		{http.MethodGet, "/api/payload-lab/builds/9/download", "c2:read", true},
 		{http.MethodGet, "/api/reports", "report:read", true},
 		{http.MethodGet, "/api/knowledge/search", "knowledge:read", true},
 		{http.MethodGet, "/api/credentials/intranet", "credential:read", true},

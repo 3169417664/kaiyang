@@ -736,6 +736,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.searchVulns(), t.getVuln(), t.getPoc(), t.scanWithNuclei(), t.netContext(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		// Payload Lab：模板/编码/哈希/自检（admin-only + 默认只绑主 agent）。
+		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
 		// http_probe（v0.4.27）：批量探活领域工具——替代逐条手写 curl（任务 5 实测
 		// Bash 占 tool_use 57%、curl 2750 次），一次往返拿整批紧凑摘要。
 		t.httpProbe(),
@@ -810,6 +812,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.miniappAudit(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		// Payload Lab：模板/编码/哈希/自检（admin-only + 默认只绑主 agent）。
+		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),

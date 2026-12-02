@@ -157,6 +157,9 @@ import type {
   ListenerSession,
   ListenerStartResp,
   ListenerView,
+  PayloadBuildResult,
+  PayloadBuildRow,
+  PayloadTemplate,
   UpdateCheck,
   UsageStats,
   VulnIntelConfigPatch,
@@ -1931,4 +1934,16 @@ export const api = {
     post<{ stopped: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}/stop`),
   listenerSessions: (name: string) =>
     get<{ name: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}`),
+
+  // ---- Payload Lab（模板/编码/哈希/自检；admin-only）----
+  // 只生成文件，不执行、不自动投递；自检 high 级发现时后端拒绝落盘。
+  payloadTemplates: () =>
+    get<{ templates: PayloadTemplate[] }>("/payload-lab/templates").then((r) => ({ templates: arr(r.templates) })),
+  payloadBuild: (payload: { task_id?: number; template: string; params: Record<string, string>; encoders?: string[] }) =>
+    post<{ build: PayloadBuildRow; result: PayloadBuildResult }>("/payload-lab/build", payload),
+  payloadBuilds: (task_id?: number) =>
+    get<{ builds: PayloadBuildRow[] }>(`/payload-lab/builds${task_id ? `?task_id=${task_id}` : ""}`).then((r) => ({ builds: arr(r.builds) })),
+  payloadDownloadUrl: (id: number) => `/api/payload-lab/builds/${id}/download`,
+  payloadScan: (source: string) =>
+    post<{ findings: { level: string; rule: string; message: string; line?: number }[]; clean: boolean }>("/payload-lab/scan", { source }),
 };

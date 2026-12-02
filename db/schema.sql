@@ -2086,3 +2086,24 @@ ALTER TABLE agent_profile_effort_overrides
 ALTER TABLE agent_profile_effort_overrides
     ADD CONSTRAINT agent_profile_effort_overrides_effort_check
     CHECK (reasoning_effort IN ('low','medium','high','xhigh','max'));
+
+-- ── §FUSION-UPSTREAM-PAYLOAD  Payload Lab 构建历史（上游 v0.4.124）──────
+-- 只追加、幂等。产物文件落在 <data>/payloads/<YYYYMMDD>/<sha256>.<ext>，
+-- path 存相对 data 目录的路径；平台只生成文件，不执行、不自动投递。
+-- 自检闸门（平台标识/私钥等 high 级发现拒绝落盘）在 server/payload_lab.go，
+-- 明文与编码产物都扫。
+CREATE TABLE IF NOT EXISTS payload_builds (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL DEFAULT 0,
+    template    TEXT NOT NULL,
+    language    TEXT NOT NULL DEFAULT '',
+    encoders    JSONB NOT NULL DEFAULT '[]',
+    params      JSONB NOT NULL DEFAULT '{}',
+    sha256      TEXT NOT NULL,
+    size        INT  NOT NULL DEFAULT 0,
+    path        TEXT NOT NULL DEFAULT '',
+    created_by  TEXT NOT NULL DEFAULT 'admin',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_task ON payload_builds(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_payload_builds_hash ON payload_builds(sha256);

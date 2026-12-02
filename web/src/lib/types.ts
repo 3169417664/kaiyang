@@ -2807,3 +2807,54 @@ export interface ResourceStatus {
   };
   generated_at?: string;
 }
+
+// ─── Payload Lab（上游 v0.4.124）─────────────────────────────────────
+/** 模板（GET /api/payload-lab/templates 行）。 */
+export interface PayloadTemplate {
+  id: string;
+  name: string;
+  language: string;
+  ext: string;
+  description: string;
+  params: string[];
+}
+
+/** 自检发现（level: info | warn | high）。 */
+export interface PayloadFinding {
+  level: string;
+  rule: string;
+  message: string;
+  line?: number;
+}
+
+export interface PayloadScanResult {
+  findings: PayloadFinding[];
+  clean: boolean;
+}
+
+/** 构建结果（POST /api/payload-lab/build 的 result）。 */
+export interface PayloadBuildResult {
+  source: string;
+  sha256: string;
+  size: number;
+  template: string;
+  language: string;
+  ext: string;
+  encoders: string[];
+  scan: PayloadScanResult;
+  params: Record<string, string>;
+}
+
+/** 构建历史行（GET /api/payload-lab/builds 行）。 */
+export interface PayloadBuildRow {
+  id: number;
+  task_id: number;
+  template: string;
+  language: string;
+  encoders?: string[];
+  sha256: string;
+  size: number;
+  path: string;
+  created_by: string;
+  created_at: string;
+}

@@ -59,6 +59,16 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 // 是主因)。误判兜底:goal_met 的 reason 有提示词约束,人工可从归档/已修复再发起复测翻案。
 var defaultUnbound = map[string]bool{}
 
+// mainAgentOnly：这些工具必须出现在三个执行 agent 的代码清单里（否则
+// BuiltinToolSeeds 构造不出 desc/schema，等于「实现了没注册」），但默认
+// **只绑定 mainagent**。它们属于管理员人机控制面（开端口、生成载荷、
+// 审批植入体），planner/worker 不应自主调用；用户仍可在工具页手动改绑。
+// 运行时由 ToolResolve 按 DB 绑定过滤，worker/planner 拿不到。
+var mainAgentOnly = map[string]bool{
+	// Payload Lab（上游 v0.4.124）
+	"payload_list": true, "payload_generate": true, "payload_scan": true,
+}
+
 // BuiltinToolSeeds 把各 agent 的内置工具集去重合并成 seed 列表：同名工具（如 list_assets
 // 多个 agent 都有）合成一条，Agents 取并集；defaultUnbound 里的工具则强制绑定为空。
 func BuiltinToolSeeds() []ToolSeed {
@@ -87,7 +97,9 @@ func BuiltinToolSeeds() []ToolSeed {
 	for _, k := range keys {
 		a := m[k]
 		agents := a.agents
-		if defaultUnbound[k] {
+		if mainAgentOnly[k] {
+			agents = []string{"mainagent"} // 入目录但默认只给主 agent（见 mainAgentOnly 注释）
+		} else if defaultUnbound[k] {
 			agents = []string{} // 入目录、可手动绑，但默认不给任何 agent（存 [] 而非 null，与其它工具一致）
 		}
 		out = append(out, ToolSeed{
