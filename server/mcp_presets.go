@@ -89,7 +89,7 @@ var mcpPresetCatalog = []MCPPreset{
 		Description: "读写指定目录下的文件（默认限定任务数据目录）。",
 		Transport:   "stdio",
 		Command:     "npx",
-		Args:        "@modelcontextprotocol/server-filesystem /opt/pojun/data",
+		Args:        "@modelcontextprotocol/server-filesystem /opt/kaiyang/data",
 		Requires:    "需 node ≥ 18；路径按需修改",
 	},
 	{

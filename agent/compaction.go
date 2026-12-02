@@ -19,6 +19,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -54,6 +55,19 @@ type Compactor struct {
 	// (3084 prompt token)即使给 32768 也会把预算烧光、跑 211 秒不出正文。
 	// 所以超大连通块必须切分,让每次请求的规模落在模型能处理住的范围内。
 	maxBlockMembers int
+	// 输出预算阶梯（截断重试）：首次用 outTokens，命中 max_tokens/length 时
+	// 升到 retryMaxTokens，仍截断再升到 finalMaxTokens。0 = 用默认值。
+	//
+	// 为什么需要阶梯：输入已按 6 节点切分，但单个子块仍可能因思考型模型把
+	// 65536 烧光而截断。以前只会在冷却后原样重试同一预算，通常复现失败；
+	// 实测 norma 也明确把 max_tokens 截断留给 harness 升级处理。
+	retryMaxTokens int
+	finalMaxTokens int
+	// blockTimeout / retryBlockTimeout 是**单次**压缩调用的墙钟上限。
+	// 批次总上限仍是 maxDur；逐次超时用于避免一个卡死的上游调用吃满整个批次。
+	// 0 = 用默认值。
+	blockTimeout      time.Duration
+	retryBlockTimeout time.Duration
 
 	mu      sync.Mutex
 	running map[int64]bool
@@ -102,6 +116,20 @@ const defaultCompactionMaxMembers = 6
 // 4 是「不撞墙钟」与「不打爆上游」之间的平衡点。
 const compactionSubConcurrency = 4
 
+// 截断重试的默认预算阶梯与单次超时。
+//
+// 阶梯从已校准的 65536 起步（见 defaultCompactionTokens），向上翻倍；
+// 不用 artex 的 1500 起步——KAIYANG 实测 1500/2048/4096/8192 全部只思考
+// 不出正文，低预算首跑纯属浪费调用。
+const (
+	defaultCompactionRetryTokens = 131072
+	defaultCompactionFinalTokens = 262144
+	// 实测 9 节点单块最长 324s；10 分钟留足余量，同时保证批次上限内
+	// 至少能完成一次升预算重试。
+	defaultCompactionBlockTimeout      = 10 * time.Minute
+	defaultCompactionRetryBlockTimeout = 10 * time.Minute
+)
+
 // NewCompactor builds a compactor. prov/model are used for the §4 body LLM call
 // (same model the agent runs on, per §4). A nil Compactor is a safe no-op.
 func NewCompactor(prov llm.Provider, model string) *Compactor {
@@ -115,10 +143,14 @@ func NewCompactor(prov llm.Provider, model string) *Compactor {
 		maxDur:    defaultCompactionDuration,
 		outTokens: defaultCompactionTokens,
 		// maxBlockMembers 默认切分：超大连通块会让思考型模型陷进超长思考。
-		maxBlockMembers: defaultCompactionMaxMembers,
-		running:         map[int64]bool{},
-		lastRun:         map[int64]time.Time{},
-		consecFails:     map[int64]int{},
+		maxBlockMembers:   defaultCompactionMaxMembers,
+		retryMaxTokens:    defaultCompactionRetryTokens,
+		finalMaxTokens:    defaultCompactionFinalTokens,
+		blockTimeout:      defaultCompactionBlockTimeout,
+		retryBlockTimeout: defaultCompactionRetryBlockTimeout,
+		running:           map[int64]bool{},
+		lastRun:           map[int64]time.Time{},
+		consecFails:       map[int64]int{},
 	}
 }
 
@@ -156,6 +188,65 @@ func (c *Compactor) SetMaxBlockMembers(n int) {
 		n = defaultCompactionMaxMembers
 	}
 	c.maxBlockMembers = n
+}
+
+// SetRetryBudgets 设置截断重试的预算阶梯（第二/第三档）。<=0 = 恢复默认；
+// 第二档不大于首档、第三档不大于第二档时，按首档翻倍兜底，保证严格递增。
+func (c *Compactor) SetRetryBudgets(retry, final int) {
+	if c == nil {
+		return
+	}
+	c.retryMaxTokens = retry
+	c.finalMaxTokens = final
+}
+
+// SetBlockTimeout 设置单次压缩调用的墙钟上限。<=0 = 恢复默认。
+func (c *Compactor) SetBlockTimeout(base, retry time.Duration) {
+	if c == nil {
+		return
+	}
+	c.blockTimeout = base
+	c.retryBlockTimeout = retry
+}
+
+// budgetLadder 返回严格递增的三档输出预算。
+func (c *Compactor) budgetLadder() []int {
+	base := c.outTokens
+	if base <= 0 {
+		base = defaultCompactionTokens
+	}
+	retry := c.retryMaxTokens
+	if retry <= base {
+		retry = base * 2
+	}
+	final := c.finalMaxTokens
+	if final <= retry {
+		final = retry * 2
+	}
+	return []int{base, retry, final}
+}
+
+// timeoutLadder 返回与预算阶梯一一对应的单次调用超时。<=0 = 用默认。
+func (c *Compactor) timeoutLadder() []time.Duration {
+	base := c.blockTimeout
+	if base <= 0 {
+		base = defaultCompactionBlockTimeout
+	}
+	retry := c.retryBlockTimeout
+	if retry <= 0 {
+		retry = defaultCompactionRetryBlockTimeout
+	}
+	return []time.Duration{base, retry, retry}
+}
+
+// truncatedStop 判断 stop reason 是否表示输出被预算截断。不同 provider
+// 用 max_tokens 或 length，两者都按截断处理。
+func truncatedStop(stop string) bool {
+	switch strings.ToLower(strings.TrimSpace(stop)) {
+	case "max_tokens", "max_tokens_exceeded", "length":
+		return true
+	}
+	return false
 }
 
 // OnPlannerRound is the single entry the planner calls each wake-up. It bumps the
@@ -277,6 +368,12 @@ func (c *Compactor) minor(ctx context.Context, ts *db.ExplorationStore) {
 	}
 	allOK := true
 	for _, b := range blocks {
+		// 批次墙钟已到：剩余块再起只会瞬间失败（每个子块都要等 expired ctx），
+		// 与 artex 的 43 块/秒失败事故同形。直接收手，交给下一轮退避重试。
+		if ctx.Err() != nil {
+			allOK = false
+			break
+		}
 		if !c.foldBlock(ctx, ts, g, b, nodeByID, cvers, c.generationFor(b, nil)) {
 			allOK = false
 		}
@@ -347,6 +444,10 @@ func (c *Compactor) major(ctx context.Context, ts *db.ExplorationStore) {
 	}
 	allOK := true
 	for _, b := range toCreate {
+		if ctx.Err() != nil {
+			allOK = false
+			break
+		}
 		if !c.foldBlock(ctx, ts, g, b, nodeByID, cvers, c.generationFor(b, active)) {
 			allOK = false
 		}
@@ -687,33 +788,90 @@ func buildCompressionInput(g *coldGraph, b block, nodeByID map[int64]*db.Node) s
 // but MiniMax-M3.1 等**强制 adaptive thinking** 的模型会拒绝显式的
 // thinking.type=disabled，所以这里不发该字段）。
 func (c *Compactor) compress(ctx context.Context, g *coldGraph, b block, nodeByID map[int64]*db.Node) (string, error) {
-	tokens := c.outTokens
-	if tokens <= 0 {
-		tokens = defaultCompactionTokens
+	budgets := c.budgetLadder()
+	timeouts := c.timeoutLadder()
+	input := buildCompressionInput(g, b, nodeByID)
+
+	var (
+		bestBody string
+		lastErr  error
+		lastStop string
+		lastMsg  llm.Message
+		lastUse  llm.Usage
+		lastBud  int
+	)
+	for i, tokens := range budgets {
+		if ctx.Err() != nil {
+			if lastErr != nil {
+				return "", lastErr
+			}
+			return "", ctx.Err()
+		}
+		attemptCtx := ctx
+		cancel := func() {}
+		if timeouts[i] > 0 {
+			attemptCtx, cancel = context.WithTimeout(ctx, timeouts[i])
+		}
+		req := llm.CompletionRequest{
+			System: []string{compressionSystemPrompt},
+			// MaxTokens 是思考+正文共用的预算,给小了模型会一直想、正文轮不到(见
+			// outTokens 字段的注释)。这里给足冗余。
+			Messages:  []llm.Message{llm.UserText(input)},
+			MaxTokens: tokens,
+		}
+		msg, stop, usage, err := c.prov.Complete(attemptCtx, req)
+		cancel()
+
+		body := strings.TrimSpace(msg.Text())
+		// 已有正文时，即使这次调用报错也保留它——半截摘要比整块重试更有价值。
+		if err != nil {
+			if body != "" {
+				return body, nil
+			}
+			// 只对「单次超时」升预算重试；400/401/取消等错误立即上抛，
+			// 避免白烧配额。父 ctx 已取消时也不再重试。
+			if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				lastErr = err
+				lastStop, lastMsg, lastUse, lastBud = stop, msg, usage, tokens
+				continue
+			}
+			return "", err
+		}
+
+		if body == "" {
+			lastErr = fmt.Errorf("empty body from model (stop=%q blocks=%d in=%d out=%d thinking=%d budget=%d)",
+				stop, len(msg.Content), usage.InputTokens, usage.OutputTokens, countThinking(msg), tokens)
+			lastStop, lastMsg, lastUse, lastBud = stop, msg, usage, tokens
+			if truncatedStop(stop) {
+				continue // 截断导致空正文 → 升预算再试
+			}
+			// 正常 stop 却空正文：norma 已在同预算内重试过，继续升预算没有依据。
+			return "", lastErr
+		}
+
+		if !truncatedStop(stop) {
+			return body, nil
+		}
+		// 非空但被截断：存半截摘要比整块重试更糟。保留最长的一段，升预算重试；
+		// 最后一档仍截断时返回最长正文，避免整块工作白费。
+		if len(body) > len(bestBody) {
+			bestBody = body
+		}
+		lastErr = fmt.Errorf("truncated body from model (stop=%q body_len=%d budget=%d)",
+			stop, len(body), tokens)
+		lastStop, lastMsg, lastUse, lastBud = stop, msg, usage, tokens
 	}
-	req := llm.CompletionRequest{
-		System: []string{compressionSystemPrompt},
-		// MaxTokens 是思考+正文共用的预算,给小了模型会一直想、正文轮不到(见
-		// outTokens 字段的注释)。这里给足冗余。
-		Messages:  []llm.Message{llm.UserText(buildCompressionInput(g, b, nodeByID))},
-		MaxTokens: tokens,
+	if bestBody != "" {
+		log.Printf("[compaction] 预算阶梯用尽仍被截断，保留最长正文（%d bytes, stop=%q, last_budget=%d）",
+			len(bestBody), lastStop, lastBud)
+		return bestBody, nil
 	}
-	msg, stop, usage, err := c.prov.Complete(ctx, req)
-	if err != nil {
-		return "", err
+	if lastErr != nil {
+		return "", lastErr
 	}
-	body := strings.TrimSpace(msg.Text())
-	if body == "" {
-		// 空正文必须把诊断信息带出来，否则只有一句「empty body from model」
-		// 完全无法定位。以前这里丢掉了 stop reason 与 usage，排查时只能靠猜。
-		// 实测过的两类根因：
-		//   - stop="length"：输出被 max_tokens 截断（adaptive thinking 模型
-		//     会先烧一大段思考，正文没轮到最后就撞上限）。
-		//   - 只有 thinking 块没有 text 块：模型确实在思考，但正文为空。
-		return "", fmt.Errorf("empty body from model (stop=%q blocks=%d in=%d out=%d thinking=%d)",
-			stop, len(msg.Content), usage.InputTokens, usage.OutputTokens, countThinking(msg))
-	}
-	return body, nil
+	// 阶梯为空（配置异常）时至少把诊断信息带上。
+	return "", fmt.Errorf("empty body from model (stop=%q blocks=%d in=%d out=%d thinking=%d budget=%d)",
+		lastStop, len(lastMsg.Content), lastUse.InputTokens, lastUse.OutputTokens, countThinking(lastMsg), lastBud)
 }
 
 // compressChunked 压缩一个块，但把过大的块先切成若干子块、逐个压缩。
