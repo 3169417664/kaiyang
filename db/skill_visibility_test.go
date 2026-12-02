@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -177,6 +178,157 @@ func TestEveryShippedSkillIsBoundOrExplicitlyOptOut(t *testing.T) {
 	for name := range builtinSkillVisibility {
 		if _, err := os.Stat(filepath.Join("..", "skills", name, "SKILL.md")); err != nil {
 			t.Errorf("可见性绑定的 skill %q 不存在于 skills/ 目录", name)
+		}
+	}
+}
+
+// 垂直场景技能（v0.4.124 同步）的 references/ 必须随包分发——SKILL.md 里
+// 按需打开的索引文件缺了，模型点开就是死链，方法论等于没写。
+func TestScenarioSkillsShipReferences(t *testing.T) {
+	want := map[string][]string{
+		"blackgray-hunting": {
+			"references/object-types.md", "references/overseas-gambling.md",
+			"references/infra.md", "references/weakness.md",
+			"references/evidence.md", "references/scope-authorization.md",
+		},
+		"business-fraud-testing": {
+			"references/ecosystem.md", "references/evidence.md",
+			"references/scenarios.md", "references/signals.md", "references/sources.md",
+		},
+		"network-service-enumeration": {
+			"references/auth-lockout.md", "references/deception-signals.md",
+			"references/services.md",
+		},
+	}
+	for skill, files := range want {
+		for _, f := range files {
+			p := filepath.Join("..", "skills", skill, f)
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Errorf("%s 缺少文件 %s: %v", skill, f, err)
+				continue
+			}
+			if info.Size() < 100 {
+				t.Errorf("%s/%s 为空或过小（%d bytes）", skill, f, info.Size())
+			}
+		}
+	}
+}
+
+// blackgray-hunting 的 12 个 KB 包必须结构完整：manifest 能被解析、
+// entry_count 与实际条目数一致。包随 skills 树分发，结构错了播种/人工取用都会失败。
+func TestBlackgrayHuntingKBPacksAreShippable(t *testing.T) {
+	base := filepath.Join("..", "skills", "blackgray-hunting", "kb-packs")
+	dirs, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatalf("kb-packs 目录缺失: %v", err)
+	}
+	type manifest struct {
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		Version      string `json:"version"`
+		Schema       int    `json:"schema"`
+		ReviewStatus string `json:"review_status"`
+		EntryCount   int    `json:"entry_count"`
+	}
+	packs := 0
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		packs++
+		dir := filepath.Join(base, d.Name())
+		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if err != nil {
+			t.Errorf("%s/manifest.json 读取失败: %v", d.Name(), err)
+			continue
+		}
+		var m manifest
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Errorf("%s/manifest.json 解析失败: %v", d.Name(), err)
+			continue
+		}
+		if m.ID == "" || m.Version == "" || m.Name == "" {
+			t.Errorf("%s manifest 缺少 id/name/version", d.Name())
+		}
+		if m.Schema != 1 && m.Schema != 2 {
+			t.Errorf("%s manifest schema=%d（只支持 1/2）", d.Name(), m.Schema)
+		}
+		switch m.ReviewStatus {
+		case "", "draft", "approved":
+		default:
+			t.Errorf("%s manifest review_status=%q", d.Name(), m.ReviewStatus)
+		}
+		if m.EntryCount <= 0 {
+			t.Errorf("%s manifest entry_count=%d", d.Name(), m.EntryCount)
+		}
+		// entries.json 是数组（也允许单对象），entries.jsonl 一行一条。
+		n := 0
+		if b, err := os.ReadFile(filepath.Join(dir, "entries.jsonl")); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.TrimSpace(line) != "" {
+					n++
+				}
+			}
+		} else if b, err := os.ReadFile(filepath.Join(dir, "entries.json")); err == nil {
+			var arr []json.RawMessage
+			if err := json.Unmarshal(b, &arr); err == nil {
+				n = len(arr)
+			} else {
+				var one json.RawMessage
+				if err := json.Unmarshal(b, &one); err != nil {
+					t.Errorf("%s/entries.json 解析失败: %v", d.Name(), err)
+					continue
+				}
+				n = 1
+			}
+		} else {
+			t.Errorf("%s 缺少 entries.json/entries.jsonl", d.Name())
+			continue
+		}
+		if n != m.EntryCount {
+			t.Errorf("%s 条目数 %d 与 manifest entry_count=%d 不一致", d.Name(), n, m.EntryCount)
+		}
+	}
+	if packs != 12 {
+		t.Fatalf("blackgray-hunting KB 包数量 %d，应为 12（分发不完整）", packs)
+	}
+}
+
+// 同步的技能必须是纯方法论：不能残留上游内部/专有工具名，否则模型会调用
+// KAIYANG 里不存在的工具。知识检索统一走 search_knowledge。
+func TestScenarioSkillsAvoidProprietaryToolRefs(t *testing.T) {
+	skills := []string{
+		"blackgray-hunting", "business-fraud-testing", "cloud-k8s-hunting",
+		"cn-oa-hunting", "java-middleware-hunting",
+		"network-service-enumeration", "payment-security",
+	}
+	forbidden := []string{"kb_search", "get_alerts_onefox", "pojun_", "Pojun", "破军"}
+	for _, skill := range skills {
+		root := filepath.Join("..", "skills", skill)
+		err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".md", ".json", ".jsonl":
+			default:
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			text := string(b)
+			for _, bad := range forbidden {
+				if strings.Contains(text, bad) {
+					t.Errorf("%s 残留专有/不存在工具引用 %q: %s", skill, bad, path)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Errorf("%s 扫描失败: %v", skill, err)
 		}
 	}
 }

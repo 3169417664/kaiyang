@@ -424,6 +424,15 @@ var builtinSkillVisibility = map[string][]string{
 	"apk-reverse":    {"pentest", "worker"},
 	// 微信小程序：包在 uploads，先解包再静态/动态测试；执行面绑 worker/pentest。
 	"mini-program": {"pentest", "worker"},
+	// 垂直场景专项（v0.4.124 同步）：黑灰产打击与业务欺诈需要规划者先判断
+	// 目标性质/是否值得投入，再交给执行面；其余为指纹命中后的执行方法论。
+	"blackgray-hunting":           {"planner", "pentest", "worker"},
+	"business-fraud-testing":      {"planner", "pentest", "worker"},
+	"cloud-k8s-hunting":           {"pentest", "worker"},
+	"cn-oa-hunting":               {"planner", "pentest", "worker"},
+	"java-middleware-hunting":     {"planner", "pentest", "worker"},
+	"network-service-enumeration": {"pentest", "worker"},
+	"payment-security":            {"planner", "pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
