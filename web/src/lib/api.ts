@@ -91,6 +91,8 @@ import type {
   JudgeUsage,
   LLMPoolStatus,
   LLMProfile,
+  LLMQuotasResponse,
+  LLMQuotaView,
   LLMRecordDetail,
   LLMRecordItem,
   LLMRetryOverride,
@@ -1531,6 +1533,29 @@ export const api = {
       user_agent,
     }),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
+  // 额度卡片（上游 v0.4.124–126）：一次取全部配置的模板识别、缓存结果与本地 5h/7d 用量。
+  llmQuotas: () => get<LLMQuotasResponse>("/llm/quotas"),
+  saveLLMQuota: (
+    profileId: number,
+    p: {
+      template?: string;
+      enabled?: boolean;
+      interval_minutes?: number;
+      account_id?: string;
+      credential?: string;
+      clear_credential?: boolean;
+    },
+  ) => post<{ ok: boolean }>(`/llm/profiles/${profileId}/quota`, p),
+  refreshLLMQuota: (profileId: number) =>
+    post<{ ok: boolean; error?: string; quota: LLMQuotaView }>(
+      `/llm/profiles/${profileId}/quota/refresh`,
+      {},
+    ),
+  refreshAllLLMQuotas: () =>
+    post<{ ok: boolean; refreshed: number; failed: number; quotas: LLMQuotaView[] }>(
+      "/llm/quotas/refresh",
+      {},
+    ),
   saveLLMProfile: (p: {
     id?: number; // omit/0 = create; set = update that profile
     name: string;

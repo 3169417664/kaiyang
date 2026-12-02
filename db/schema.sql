@@ -2086,3 +2086,23 @@ ALTER TABLE agent_profile_effort_overrides
 ALTER TABLE agent_profile_effort_overrides
     ADD CONSTRAINT agent_profile_effort_overrides_effort_check
     CHECK (reasoning_effort IN ('low','medium','high','xhigh','max'));
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-LLM  LLM 额度卡片（上游 Pojun v0.4.124–v0.4.126）
+-- 只追加；所有语句幂等。令牌本身不进这张表，只存 vault credential_id + 掩码。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS llm_profile_quotas (
+    profile_id       BIGINT PRIMARY KEY REFERENCES llm_profiles(id) ON DELETE CASCADE,
+    template         TEXT NOT NULL DEFAULT '',
+    enabled          BOOLEAN NOT NULL DEFAULT false,
+    interval_minutes INTEGER NOT NULL DEFAULT 30,
+    account_id       TEXT NOT NULL DEFAULT '',
+    credential_id    BIGINT NOT NULL DEFAULT 0,
+    credential_hint  TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL DEFAULT '',
+    error            TEXT NOT NULL DEFAULT '',
+    snapshot         JSONB,
+    fetched_at       TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_llm_quota_enabled ON llm_profile_quotas(enabled) WHERE enabled;
