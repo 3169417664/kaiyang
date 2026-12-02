@@ -2086,3 +2086,64 @@ ALTER TABLE agent_profile_effort_overrides
 ALTER TABLE agent_profile_effort_overrides
     ADD CONSTRAINT agent_profile_effort_overrides_effort_check
     CHECK (reasoning_effort IN ('low','medium','high','xhigh','max'));
+
+-- ── §FUSION-UPSTREAM-WEBSHELL  WebShell 台账（上游 v0.4.124）──────────────
+-- 移植自 Pojun v0.4.124：手工登记 / 执行 / 探活 / 资产关联的统一台账。
+-- 请求模板加密存 credentials（credential_id），本表 body_template 只保留空串兼容列；
+-- API 永不回显 secret。每次执行（手工/探活）写 webshell_audit，保留请求/响应证据。
+-- 任务绑定不建外键：任务删除后审计仍需保留；写入端显式校验任务存在。
+CREATE TABLE IF NOT EXISTS webshells (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT NOT NULL,
+    asset_id        BIGINT NOT NULL DEFAULT 0,
+    name            TEXT NOT NULL DEFAULT '',
+    url             TEXT NOT NULL,
+    method          TEXT NOT NULL DEFAULT 'POST',
+    credential_id   BIGINT NOT NULL DEFAULT 0,
+    body_template   TEXT NOT NULL DEFAULT '',
+    encoding        TEXT NOT NULL DEFAULT 'raw',
+    authorized      BOOLEAN NOT NULL DEFAULT false,
+    kind            TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    os              TEXT NOT NULL DEFAULT '',
+    privilege       TEXT NOT NULL DEFAULT '',
+    path            TEXT NOT NULL DEFAULT '',
+    note            TEXT NOT NULL DEFAULT '',
+    finding_id      BIGINT NOT NULL DEFAULT 0,
+    source          TEXT NOT NULL DEFAULT 'manual',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at    TIMESTAMPTZ,
+    last_status     INTEGER,
+    last_checked_at TIMESTAMPTZ,
+    last_error      TEXT NOT NULL DEFAULT '',
+    CONSTRAINT ck_webshell_method CHECK (method IN ('GET','POST')),
+    CONSTRAINT ck_webshell_encoding CHECK (encoding IN ('raw','base64'))
+);
+CREATE INDEX IF NOT EXISTS idx_webshells_task ON webshells(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_webshells_checked ON webshells(last_checked_at DESC);
+
+-- 每次执行（手工/探活）的审计流水：谁在什么时候对哪条 shell 发了什么命令。
+-- 不建 webshell 外键：删除台账记录后审计流水仍保留。请求/响应证据按长度截断。
+CREATE TABLE IF NOT EXISTS webshell_audit (
+    id               BIGSERIAL PRIMARY KEY,
+    webshell_id      BIGINT NOT NULL,
+    task_id          BIGINT NOT NULL DEFAULT 0,
+    actor            TEXT NOT NULL DEFAULT '',
+    command          TEXT NOT NULL,
+    status           INTEGER NOT NULL DEFAULT 0,
+    method           TEXT NOT NULL DEFAULT '',
+    url              TEXT NOT NULL DEFAULT '',
+    response_preview TEXT NOT NULL DEFAULT '',
+    error            TEXT NOT NULL DEFAULT '',
+    duration_ms      INTEGER NOT NULL DEFAULT 0,
+    at               TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit ON webshell_audit(webshell_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_webshell_audit_task ON webshell_audit(task_id);
+-- 兼容早期部分落库（只建过基础列）的实例，逐列幂等补齐。
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS method TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS url TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS response_preview TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS error TEXT NOT NULL DEFAULT '';
+ALTER TABLE webshell_audit ADD COLUMN IF NOT EXISTS duration_ms INTEGER NOT NULL DEFAULT 0;

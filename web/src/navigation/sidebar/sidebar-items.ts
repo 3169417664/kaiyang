@@ -29,6 +29,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  TerminalSquare,
   UsersRound,
   Wrench,
 } from "lucide-react";
@@ -110,6 +111,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "egress", title: "SSH 跳板", url: "/system/egress", icon: Network, perm: "config:read" },
       { id: "hostenv", title: "宿主环境", url: "/system/hostenv", icon: MonitorCog, perm: "hostenv:read" },
       { id: "c2", title: "监听器 / C2", url: "/system/c2", icon: RadioTower, perm: "c2:read" },
+      { id: "webshells", title: "WebShell 台账", url: "/system/webshells", icon: TerminalSquare, perm: "webshell:read" },
       { id: "intercept", title: "拦截规则", url: "/system/intercept", icon: ShieldAlert, perm: "intercept:read" },
       { id: "asset-intercept", title: "资产拦截", url: "/system/intercept/assets", icon: Ban, perm: "intercept:read" },
       { id: "approvals", title: "拦截审批", url: "/system/intercept/approvals", icon: ClipboardList, perm: "intercept:read" },

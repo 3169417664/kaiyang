@@ -80,6 +80,9 @@ import type {
   TopologyEdge,
   TopologyGroup,
   TopologyNote,
+  WebShellAuditEntry,
+  WebShellRow,
+  WebShellStats,
   IntranetCredential,
   IntentAsset,
   InterceptApprovalFilter,
@@ -1931,4 +1934,56 @@ export const api = {
     post<{ stopped: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}/stop`),
   listenerSessions: (name: string) =>
     get<{ name: string; sessions: ListenerSession[] }>(`/listeners/${encodeURIComponent(name)}`),
+
+  // ---- WebShell 台账（上游 v0.4.124）----
+  // 请求模板加密存保险库：创建/编辑可传 body_template，读取永不回显（只有 has_template）。
+  webshells: (p?: { q?: string; status?: "alive" | "dead" | "unchecked"; task_id?: number }) => {
+    const q = new URLSearchParams();
+    if (p?.q) q.set("q", p.q);
+    if (p?.status) q.set("status", p.status);
+    if (p?.task_id) q.set("task_id", String(p.task_id));
+    const s = q.toString();
+    return get<{ webshells: WebShellRow[]; stats?: WebShellStats }>(`/webshells${s ? `?${s}` : ""}`);
+  },
+  getWebshell: (id: number) => get<{ webshell: WebShellRow }>(`/webshells/${id}`),
+  createWebshell: (payload: {
+    task_id: number;
+    asset_id?: number;
+    name: string;
+    url: string;
+    method?: string;
+    body_template: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+    finding_id?: number;
+    authorized: boolean;
+  }) => post<{ id: number }>(`/webshells`, payload),
+  updateWebshell: (id: number, payload: {
+    name?: string;
+    url?: string;
+    method?: string;
+    body_template?: string;
+    encoding?: "raw" | "base64";
+    kind?: string;
+    host?: string;
+    os?: string;
+    privilege?: string;
+    path?: string;
+    note?: string;
+  }) => put<{ ok: boolean }>(`/webshells/${id}`, payload),
+  deleteWebshell: (id: number) => del<{ ok: boolean }>(`/webshells/${id}`),
+  execWebshell: (id: number, command: string) =>
+    post<{ status: number; body: string; note?: string }>(`/webshells/${id}/exec`, { command }),
+  probeWebshell: (id: number) =>
+    post<{ id: number; alive: boolean; status: number; error?: string; checked_at?: string }>(`/webshells/${id}/probe`, {}),
+  probeAllWebshells: () =>
+    post<{ items: { id: number; alive: boolean; status?: number; error?: string }[] }>(`/webshells/probe-all`, {}),
+  registerWebshellAsset: (id: number, asset_id: number) =>
+    post<{ ok: boolean; asset_id: number }>(`/webshells/${id}/register-asset`, { asset_id }),
+  webshellAudit: (id: number) => get<{ audit: WebShellAuditEntry[] }>(`/webshells/${id}/audit`),
 };

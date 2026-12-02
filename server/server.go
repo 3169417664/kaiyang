@@ -1104,6 +1104,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/diagnostics/export", s.handleDiagnosticsExport)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
 	mux.HandleFunc("GET /api/credentials/intranet", s.getIntranetCredentials)
+	// WebShell 台账（上游 v0.4.124）：登记 / 列表 / 详情 / 编辑 / 删除 / 执行 /
+	// 探活 / 资产关联 / 审计。执行统一走 Manager 出口链。
+	mux.HandleFunc("GET /api/webshells", s.listWebshells)
+	mux.HandleFunc("POST /api/webshells", s.createWebshell)
+	mux.HandleFunc("POST /api/webshells/probe-all", s.probeAllWebshells)
+	mux.HandleFunc("GET /api/webshells/{id}", s.getWebshell)
+	mux.HandleFunc("PUT /api/webshells/{id}", s.updateWebshell)
+	mux.HandleFunc("DELETE /api/webshells/{id}", s.deleteWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/exec", s.execWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/probe", s.probeWebshell)
+	mux.HandleFunc("POST /api/webshells/{id}/register-asset", s.registerWebshellAsset)
+	mux.HandleFunc("GET /api/webshells/{id}/audit", s.webshellAudit)
 	mux.HandleFunc("GET /api/knowledge", s.listKnowledge)
 	mux.HandleFunc("POST /api/knowledge", s.createKnowledge)
 	mux.HandleFunc("POST /api/knowledge/upload", s.uploadKnowledge)

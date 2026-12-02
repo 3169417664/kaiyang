@@ -155,6 +155,21 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 			return "traffic:delete", true
 		}
 		return "traffic:read", true
+	case strings.HasPrefix(p, "/webshells"):
+		// WebShell 台账：列表/详情只读（operator+viewer）；登记/编辑/执行/探活/
+		// 资产关联 operator+；执行审计 admin/operator；删除沿用高危规则仅 admin。
+		// 执行接口会真实向目标发命令，因此不能借用只读权限。
+		if (method == http.MethodGet || method == http.MethodHead) && strings.HasSuffix(p, "/audit") {
+			return "webshell:audit", true
+		}
+		switch method {
+		case http.MethodGet, http.MethodHead:
+			return "webshell:read", true
+		case http.MethodDelete:
+			return "webshell:delete", true
+		default:
+			return "webshell:write", true
+		}
 	case strings.HasPrefix(p, "/credentials"):
 		return "credential:read", true
 	case strings.HasPrefix(p, "/assets"), strings.HasPrefix(p, "/companies"), strings.HasPrefix(p, "/sync"):

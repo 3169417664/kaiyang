@@ -2807,3 +2807,53 @@ export interface ResourceStatus {
   };
   generated_at?: string;
 }
+
+// ---- WebShell 台账（上游 v0.4.124）----
+// 请求模板加密存保险库：API 只返回 has_template，永不回显 secret。
+export interface WebShellRow {
+  id: number;
+  task_id: number;
+  asset_id?: number;
+  name: string;
+  url: string;
+  method: string;
+  encoding: string;
+  kind?: string;
+  host?: string;
+  os?: string;
+  privilege?: string;
+  path?: string;
+  note?: string;
+  finding_id?: number;
+  source?: string;
+  authorized: boolean;
+  has_template: boolean;
+  created_at?: string;
+  updated_at?: string;
+  last_used_at?: string;
+  last_checked_at?: string;
+  last_error?: string;
+  last_status?: number;
+}
+
+export interface WebShellStats {
+  alive: number;
+  dead: number;
+  unchecked: number;
+  by_task: Record<string, number>;
+}
+
+export interface WebShellAuditEntry {
+  id: number;
+  webshell_id: number;
+  task_id: number;
+  actor: string;
+  command: string;
+  status: number;
+  method?: string;
+  url?: string;
+  response_preview?: string;
+  error?: string;
+  duration_ms?: number;
+  at: string;
+}
