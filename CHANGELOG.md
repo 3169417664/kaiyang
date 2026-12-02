@@ -4,6 +4,48 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### 上游同步（Pojun v0.4.124–v0.4.126 为主）
+
+- **任务运维**：超时任务重启（`POST /api/tasks/{id}/restart`，原子守卫/保留图谱/旧预算写入上下文）；批量建任务（每行「描述 | 目标」，≤50）；侧栏实时态势；任务详情补齐漏洞/token/目标/意图聚合；峰谷价调度与重启自动恢复（默认关闭/开启按上游语义）；规划纠偏 Plan Review（planreview 通道 + 优先级/暂停/恢复/纠偏/提案）。
+- **WebShell 台账**：登记/执行/探活/编辑/删除/审计/资产关联；请求模板加密存 vault，探活要求随机标记命中；执行统一走录制代理→池→全局→直连出口。
+- **原生 C2**：HTTP Beacon + PowerShell/Python 植入体；HMAC 注册、AES-256-GCM 会话信封、nonce/seq 防重放；注册 pending 必须人工批准；bootstrap secret 只进 vault。默认关闭。
+- **Payload Lab**：7 类模板、base64/hex/xor 单层编码、SHA-256、本地静态自检；high 级发现拒绝落盘；只生成文件，不执行/不投递。
+- **LLM**：额度卡片（14 模板、vault 掩码、单飞刷新、60s 到期刷新）；Agent×配置独立提示词三态与 65535 上限；429/限流按 Retry-After + 2/4/8/16s 退避；流式 Accept 兼容 `application/json`。
+- **宿主环境**：hostfix 内置 agent 与 `hostenv_inventory/install/job` 三工具（仅 hostfix 绑定、无 shell/文件/联网）；hostd 进程组取消/WaitDelay/装后复检。
+- **资产测绘 MCP 预设**：Quake / Censys / ZoomEye 官方托管模板，只填表单不落库、默认不启用。
+- **技能**：7 个场景技能（黑灰产、业务欺诈、云/K8s、国产 OA、Java 中间件、网络服务枚举、支付安全）+ 12 个 KB 包。
+- **帮助页**：`/help` 四步上手、授权边界、功能地图、FAQ。
+
+### 安全与 OPSEC
+
+- **工具特征统一（OPSEC P0）**：sqlmap/ffuf/gobuster/nuclei/dalfox 显式使用平台统一 UA；sqlmap 单线程慢扫、gobuster 字典乱序、nuclei 出口代理提示。
+- **PoC 载荷卫生**：SSRF 骨架禁用 webhook.site/interact.sh/oast.* 公共回连域；默认脚本名随机段；输出路径脱敏纪律。
+- **平台密钥保护**：工作区删除拦截 `jwt.key`/`vault.key` 与 `data/tls` 私钥。
+- **MCP 凭据**：列表 Env 掩码；更新时合并保留未提交的 Authorization/X-QuakeToken 等；shell/command/script 自定义工具与 stdio MCP 仅管理员可建（未知上下文 fail-closed）。
+- **子进程环境**：新增 `ARTEX_`/`ZCODE_`/`KAIYANG_` 前缀与敏感片段过滤；`ScrubSensitiveEnv` 之外再兜一层。
+- **范围与抓取**：`WebFetch`/`fetch` URL 纳入统一拦截；自动登记沿用 `autoScopeAllowed` 基线/归属闸门。
+- **升级链**：镜像只加速 zip，SHA256SUMS 恒走官方源；镜像 URL 过官方域名白名单；Range 续传、5 次退避、429 Retry-After、GitHub token 复用、失败缓存强刷。
+- **输入上限**：任务/目标文本 64 KiB；列表分页 clamp 500。
+
+### 修复
+
+- findings 收尾「缺少详细报告」误报：改用 `FindingsMissingReport` 专用查询（btrim 全空白、duplicate/merged 不点名）。
+- 录制代理端口占用自动顺延；启动失败后台退避重试，工具出口回退池/全局，严格出口失败关闭；拒绝池/全局/mihomo 指向录制代理自身。
+- 代理池保存原地更新保留熔断/sticky；代理 URL 规范化；验活强制直连；替换导入全失败不清空现有池。
+- mihomo 重启 StrictPort：原端口未释放时拒绝静默换端口。
+- 任务删除/重启与峰谷调度、自动恢复共存；`peak_hold` 独立于用户暂停。
+- 压缩调用截断/思考型空正文：预算阶梯 65536→131072→262144、单次超时、批次尾保护。
+- hostd 自换装兼容 `kaiyang-hostd` 成员名（回退 `pojun-hostd`）。
+- 宿主工具 PATH 补 `/usr/local/bin`、`/opt/homebrew/bin` 等。
+
+### 数据与兼容
+
+- 新表/列全部追加在 `db/schema.sql` 的 `§FUSION-UPSTREAM-*` 段，幂等迁移；未重排既有 DDL。
+- 新路由均补 `permissionForRequest`：`/c2n`、`/payload-lab`、`/webshells`、`/sidebar-status`、`/tasks/{id}/restart`、`/tasks/batch`、`/tasks/{id}/plan-review`、`/llm/quotas*`、`/hostenv/fix*`。
+- 默认行为不变：峰谷调度默认关闭、原生 C2 未配置时不开端口、MCP 预设不落库、hostfix 工具不外溢。
+
 ## [0.3.0] - 2026-11-27
 
 ### Playbook v4 与 KB 技能包（同步上游 v0.4.123）
