@@ -61,6 +61,15 @@ func RunAdminFrom(ctx context.Context) bool {
 	return v
 }
 
+// RunAdminExplicit reports the marker only when a run actually set it. Unlike
+// RunAdminFrom (which defaults true for legacy/internal runs), callers that
+// guard a privileged capability must be able to tell "explicitly admin" from
+// "nobody said anything" and deny the latter.
+func RunAdminExplicit(ctx context.Context) (admin, ok bool) {
+	v, ok := ctx.Value(runAdminKey{}).(bool)
+	return v, ok
+}
+
 type runInfoKey struct{}
 
 // WithRunInfo attaches run attribution to ctx.

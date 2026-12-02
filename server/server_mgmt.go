@@ -903,6 +903,11 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	if ms == nil {
 		ms = []*db.MCPServer{}
 	}
+	// Never ship raw MCP credentials (headers / stdio env) to the UI. The save
+	// path merges the mask back from the stored row.
+	for _, m := range ms {
+		m.Env = redactMCPEnv(m.Env)
+	}
 	writeJSON(w, 200, map[string]any{"servers": ms})
 }
 
@@ -930,6 +935,14 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isNew := m.ID == 0
+	// Updates often come from a form whose env values are masked. Merge them
+	// against the stored row so an unrelated edit cannot wipe credentials;
+	// before this, env={} from a partial update overwrote the real headers.
+	if !isNew {
+		if stored, e := pg.MCPEnv(m.ID); e == nil {
+			m.Env = mergeMCPEnv(stored, m.Env)
+		}
+	}
 	id, err := pg.SaveMCP(&m)
 	if err != nil {
 		writeErr(w, 500, err.Error())
