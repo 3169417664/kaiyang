@@ -3112,6 +3112,13 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.validateFinding(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
+		// Payload Lab：模板/编码/哈希/自检。生成走 ask 审批；工具本身 admin-only
+		// （RunAdminFrom 闸门），BuiltinToolSeeds 默认只绑主 agent。
+		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
+		// 原生 C2：监听器/载荷/会话/审批/任务/事件——admin-only + 默认只绑主 agent。
+		t.c2ListenerCreate(), t.c2ListenerStart(), t.c2ListenerStop(), t.c2Payload(),
+		t.c2Sessions(), t.c2SessionApprove(), t.c2Task(), t.c2Tasks(),
+		t.c2TaskApprove(), t.c2TaskCancel(), t.c2Events(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		// diff_responses：对比两个响应的结构性差异（越权/可枚举/状态机三类的共同基础）。

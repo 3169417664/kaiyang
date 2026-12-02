@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/3169417664/kaiyang/agent"
+	c2native "github.com/3169417664/kaiyang/c2/native"
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/egress"
 	"github.com/3169417664/kaiyang/hostd"
@@ -89,6 +90,10 @@ type Server struct {
 	listeners *listener.Manager
 	// vault 是凭据保险库（加密存储 SSH 跳板密码/私钥等）。
 	vault *vault.Store
+	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
+	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
+	// 所有 C2 API/工具返回「未启用」）。
+	c2native *c2native.Manager
 	// egress 是 SSH 跳板管理器：本地 SOCKS5 → 跳板机出网。
 	egress *egress.Manager
 
@@ -249,6 +254,16 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		} else {
 			s.vault = vs
 		}
+		// Payload Lab 只依赖 PG（产物落 data/payloads，不碰 vault、不开端口）。
+		agent.SetPayloadLabStore(s)
+		// 原生 C2：监听器/会话/任务依赖 PG，bootstrap secret 加密存储依赖 vault。
+		// 任一不可用则保持 nil——不开端口、不起 goroutine，所有 C2 API/工具
+		// 返回「未启用」。ResumeRunning 只恢复显式配置过的监听器。
+		if s.vault != nil {
+			s.c2native = c2native.New(m.pg, s.c2SecretResolver)
+			agent.SetNativeC2Store(s)
+			go s.c2native.ResumeRunning(s.ctx)
+		}
 	}
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
@@ -387,6 +402,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 func (s *Server) Close() {
 	if s == nil {
 		return
+	}
+	// 原生 C2 监听器随进程优雅退出（StopAll 幂等；未启用时 nil）。
+	if s.c2native != nil {
+		s.c2native.StopAll()
 	}
 	// Flush buffered traces before the process exits; no-op when tracing is off.
 	telemetry.Disable()
@@ -1178,6 +1197,28 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hostenv/status", s.hostenvStatus)
 	mux.HandleFunc("GET /api/c2/config", s.c2ConfigGet)
 	mux.HandleFunc("PUT /api/c2/config", s.c2ConfigPut)
+	// Payload Lab（模板/编码/哈希/自检；admin-only，映射见 rbac_enforce.go）。
+	mux.HandleFunc("GET /api/payload-lab/templates", s.payloadLabTemplates)
+	mux.HandleFunc("POST /api/payload-lab/build", s.payloadLabBuild)
+	mux.HandleFunc("GET /api/payload-lab/builds", s.payloadLabBuilds)
+	mux.HandleFunc("GET /api/payload-lab/builds/{id}/download", s.payloadLabDownload)
+	mux.HandleFunc("POST /api/payload-lab/scan", s.payloadLabScan)
+	// 原生 C2（HTTP Beacon / 脚本植入体；admin-only，映射见 rbac_enforce.go）。
+	// 公网 beacon 端点在监听器自己的端口上，不经过 requireAuth；这里全部是
+	// 管理员 JWT 接口。注册只落 pending，必须 approve 才上线。
+	mux.HandleFunc("GET /api/c2n/listeners", s.c2ListListeners)
+	mux.HandleFunc("POST /api/c2n/listeners", s.c2CreateListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/start", s.c2StartListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/stop", s.c2StopListener)
+	mux.HandleFunc("DELETE /api/c2n/listeners/{id}", s.c2DeleteListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/payload", s.c2GeneratePayload)
+	mux.HandleFunc("GET /api/c2n/sessions", s.c2ListSessions)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/approve", s.c2SessionApprove)
+	mux.HandleFunc("GET /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/approve", s.c2TaskApprove)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/cancel", s.c2TaskCancel)
+	mux.HandleFunc("GET /api/c2n/events", s.c2ListEvents)
 	mux.HandleFunc("GET /api/listeners", s.listenerList)
 	mux.HandleFunc("POST /api/listeners", s.listenerStart)
 	mux.HandleFunc("GET /api/listeners/{name}", s.listenerSessions)

@@ -118,6 +118,11 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 
 	// 高危能力：admin-only 模块
 	switch {
+	// 原生 C2 / Payload Lab：显式映射到 c2 权限（operator/viewer 均未授予，
+	// 因此等价 admin-only）。必须放在 /c2 前缀之前，否则 /c2n 会被 /c2 规则
+	// 吞掉——语义上虽然同为 c2 模块，但显式映射让默认拒绝可被测试断言。
+	case strings.HasPrefix(p, "/c2n"), strings.HasPrefix(p, "/payload-lab"):
+		return crudPerm(method, "c2"), true
 	case strings.HasPrefix(p, "/update"):
 		return crudPerm(method, "config"), true
 	case strings.HasPrefix(p, "/hostenv"), p == "/tools/inventory":

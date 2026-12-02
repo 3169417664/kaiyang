@@ -330,6 +330,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV6(); err != nil {
 		return fmt.Errorf("seed intercept rules v6: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV7(); err != nil {
+		return fmt.Errorf("seed intercept rules v7: %w", err)
+	}
 	if err := d.migrateListenerRuleTimeout(); err != nil {
 		return fmt.Errorf("migrate listener rule timeout: %w", err)
 	}
@@ -810,6 +813,61 @@ ON CONFLICT DO NOTHING`,
 	} else if ok {
 		if merged, changed := mergeEnabledInterceptTools(raw,
 			"Write", "Edit", "MultiEdit", "Delete", "delete_file", "file_delete", "remove_file"); changed {
+			if err := d.SetSetting("intercept_enabled_tools", merged); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// c2InterceptTools 是原生 C2 / Payload Lab 里「能力变更类」的工具名。它们
+// 进拦截系统的默认启用集，并由内置 ask 规则「[内置] 原生 C2 监听/载荷/任务」
+// 转人工确认；只读查询工具（c2_sessions/c2_tasks/c2_events/payload_list/
+// payload_scan）不进拦截、不走审批。
+var c2InterceptTools = []string{
+	"c2_listener_create", "c2_listener_start", "c2_listener_stop",
+	"c2_payload", "c2_session_approve",
+	"c2_task", "c2_task_approve", "c2_task_cancel",
+	"payload_generate",
+}
+
+// seedDefaultInterceptRulesV7 给原生 C2 / Payload Lab 的能力变更操作加人工
+// 确认闸门（上游 v0.4.124 的 v6 规则；KAIYANG 的 v6 已被痕迹清理占用）。
+//
+// 与 V4/V5/V6 相同的升级缺陷防护：flag 早退也可能吞掉新规则，所以按名补种；
+// 已存在的规则（可能是用户改过的）保持原样。另外把能力类工具合进已保存的
+// enabled 工具集（未保存的实例走 intercept.defaultEnabledTools）。
+func (d *DB) seedDefaultInterceptRulesV7() error {
+	if err := d.seedBuiltinInterceptRulesBatch("v7", "intercept_default_rules_v7_c2"); err != nil {
+		return err
+	}
+	for _, r := range builtinInterceptRules {
+		if r.seedBatch != "v7" {
+			continue
+		}
+		var exists bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM intercept_rules WHERE name=$1)`, r.name).Scan(&exists); err != nil {
+			return fmt.Errorf("probe v7 rule %q: %w", r.name, err)
+		}
+		if exists {
+			continue // 用户编辑过或已插入——不动
+		}
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, tool_scope, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+VALUES ($1, true, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)
+ON CONFLICT DO NOTHING`,
+			r.name, r.priority, r.target, r.typ, toolScopeJSON(r.toolScope), r.pattern, r.action, r.message,
+			r.timeoutEnabled, r.timeoutSeconds, r.timeoutAction,
+		); err != nil {
+			return fmt.Errorf("reseed v7 rule %q: %w", r.name, err)
+		}
+	}
+	// 已保存过 enabled 工具集的实例一次性补齐 C2/Payload 工具。
+	if raw, ok, err := d.GetSetting("intercept_enabled_tools"); err != nil {
+		return err
+	} else if ok {
+		if merged, changed := mergeEnabledInterceptTools(raw, c2InterceptTools...); changed {
 			if err := d.SetSetting("intercept_enabled_tools", merged); err != nil {
 				return err
 			}
