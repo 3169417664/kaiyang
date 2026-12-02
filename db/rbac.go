@@ -78,6 +78,10 @@ var RBACPermissions = map[string]string{
 	"rbac:write":        "管理用户 / 角色",
 	"c2:read":           "查看监听器 / C2",
 	"c2:write":          "启停监听器 / 管理 C2",
+	"webshell:read":     "查看 WebShell 台账",
+	"webshell:write":    "登记 / 编辑 / 执行 / 探活 WebShell",
+	"webshell:audit":    "查看 WebShell 执行审计",
+	"webshell:delete":   "删除 WebShell 记录（仅管理员）",
 	"hostenv:read":      "查看宿主环境",
 	"hostenv:write":     "安装宿主工具 / 维护宿主环境",
 	"workspace:read":    "查看 / 下载工作空间文件",
@@ -103,6 +107,9 @@ var operatorPermissions = []string{
 	"log:read",
 	"skill:read",
 	"tool:read",
+	// WebShell 台账：登记/执行/探活属操作员能力；审计只给 admin/operator；
+	// 删除按高危规则仅 admin（webshell:delete 不授予 operator）。
+	"webshell:read", "webshell:write", "webshell:audit",
 	"workspace:read", "workspace:write",
 }
 
@@ -119,6 +126,7 @@ var viewerPermissions = []string{
 	"knowledge:read",
 	"vulnintel:read",
 	"skill:read",
+	"webshell:read",
 	"workspace:read",
 }
 
