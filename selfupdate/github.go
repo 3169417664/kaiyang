@@ -19,9 +19,22 @@ import (
 // 这样改的是产物本身，不是运行期可篡改的开关。
 var Repo = "3169417664/kaiyang"
 
+// githubToken is the optional GitHub API token for update checks. Set via
+// SetGitHubToken; it only affects the JSON API (api.github.com), not the binary
+// download path (release asset URLs are public).
+var githubToken string
+
+// SetGitHubToken sets the GitHub API token used for update checks. An empty
+// string clears it (falls back to anonymous 60 req/hour).
+func SetGitHubToken(token string) {
+	githubToken = strings.TrimSpace(token)
+}
+
 func latestURL() string { return "https://api.github.com/repos/" + Repo + "/releases/latest" }
 
-func tagURL(tag string) string { return "https://api.github.com/repos/" + Repo + "/releases/tags/" + tag }
+func tagURL(tag string) string {
+	return "https://api.github.com/repos/" + Repo + "/releases/tags/" + tag
+}
 
 // allowedHosts 限定升级链路能访问的域名。配合下面的 checkRedirect，
 // 任何一跳被重定向到名单外的主机都会直接失败——这是防止 DNS 污染 / 中间人
@@ -74,7 +87,9 @@ func NewClient(proxy string) *http.Client {
 			if len(via) >= 10 {
 				return fmt.Errorf("重定向次数过多")
 			}
-			return checkURL(req.URL)
+			// 校验器随请求携带：官方链路默认白名单；镜像链路放行镜像主机、
+			// 但要求内嵌原始 GitHub 地址过白名单（见 mirror.go）。
+			return checkURLCtx(req.Context(), req.URL)
 		},
 	}
 }
@@ -123,41 +138,76 @@ func alternateTag(tag string) string {
 	return "v" + tag
 }
 
-func fetchRelease(ctx context.Context, c *http.Client, apiURL, what string) (*Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkURL(req.URL); err != nil {
-		return nil, err
-	}
+// setAPIHeaders sets the common headers for GitHub API requests. If a token is
+// configured (SetGitHubToken), it adds an Authorization header to raise the
+// rate limit from 60/hour to 5000/hour.
+func setAPIHeaders(req *http.Request) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "kaiyang-selfupdate")
+	if githubToken != "" {
+		req.Header.Set("Authorization", "Bearer "+githubToken)
+	}
+}
 
+func fetchRelease(ctx context.Context, c *http.Client, apiURL, what string) (*Release, error) {
+	var lastErr error
+	for attempt := 1; attempt <= smallAttempts; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-time.After(backoffDelay(attempt - 1)):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		rel, retry, err := fetchReleaseOnce(ctx, c, apiURL, what)
+		if err == nil {
+			return rel, nil
+		}
+		lastErr = err
+		if !retry {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+// fetchReleaseOnce 发一次 Release 查询。retry=true 表示值得再试（网络错误、5xx、
+// 限流）；其余 4xx 是确定性失败。
+func fetchReleaseOnce(ctx context.Context, c *http.Client, apiURL, what string) (*Release, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := checkURLCtx(ctx, req.URL); err != nil {
+		return nil, false, err
+	}
+	setAPIHeaders(req)
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("访问 GitHub 失败（可在系统设置里配置全局代理）: %w", err)
+		return nil, true, fmt.Errorf("访问 GitHub 失败（可在系统设置里配置全局代理）: %w", err)
 	}
 	defer resp.Body.Close()
 
 	switch {
 	case resp.StatusCode == http.StatusForbidden, resp.StatusCode == http.StatusTooManyRequests:
 		// 未认证的 GitHub API 是每 IP 每小时 60 次，共用出口 IP 时很容易撞上。
-		return nil, fmt.Errorf("GitHub 接口限流（每小时 60 次），请稍后再试")
+		return nil, false, fmt.Errorf("GitHub 接口限流（每小时 60 次），请稍后再试")
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, fmt.Errorf("仓库 %s 没有 %s", Repo, what)
+		return nil, false, fmt.Errorf("仓库 %s 没有 %s", Repo, what)
+	case resp.StatusCode >= 500:
+		return nil, true, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
 	}
 
 	var rel Release
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
-		return nil, fmt.Errorf("解析 Release 失败: %w", err)
+		return nil, false, fmt.Errorf("解析 Release 失败: %w", err)
 	}
 	if strings.TrimSpace(rel.TagName) == "" {
-		return nil, fmt.Errorf("Release 缺少 tag")
+		return nil, false, fmt.Errorf("Release 缺少 tag")
 	}
-	return &rel, nil
+	return &rel, false, nil
 }
 
 // AssetName 返回当前平台对应的发布包名，与 build.sh 的 package_binary 保持一致：

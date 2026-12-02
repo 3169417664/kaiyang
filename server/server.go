@@ -1858,6 +1858,19 @@ func truncateReply(s string) string {
 	return string(r[:max]) + "…"
 }
 
+// maxTaskTextLen 限制任务描述/目标的长度。两者都会进入 planner/worker 的提示前缀，
+// 任务列表接口也原样返回；没有上限时 1 MiB 的描述能直接入库（本地靶场实测
+// POST /api/tasks 返回 201，随后每一轮都按这个长度烧 token）。
+const maxTaskTextLen = 64 << 10
+
+// validateTaskText 校验描述/目标长度，字段名用于错误文案。
+func validateTaskText(field, v string) error {
+	if len(v) > maxTaskTextLen {
+		return fmt.Errorf("%s 过长（最多 %d 字节）", field, maxTaskTextLen)
+	}
+	return nil
+}
+
 type createTaskReq struct {
 	Name                 string   `json:"name,omitempty"` // 可选任务名称;省略/空=未命名
 	CategoryID           *int64   `json:"category_id,omitempty"`
@@ -1893,6 +1906,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req createTaskReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	if err := validateTaskText("description", req.Description); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := validateTaskText("goal", req.Goal); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	if strings.TrimSpace(req.Description) == "" {
@@ -4067,6 +4088,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		TavilyKey        *string `json:"tavily_search_api_key"`
 		WebSearchProxy   *string `json:"web_search_proxy"`   // 独立出口代理(http/https/socks5)；null=不改，""=清空
 		GlobalProxy      *string `json:"global_proxy"`       // 全局出口代理(http/https/socks5)；null=不改，""=清空(直连)
+		UpdateMirrors    *string `json:"update_mirrors"`     // 更新镜像前缀候选（逗号/换行分隔）；null=不改，""=清空只用内置探测表
 		InstallProxy     *string `json:"install_proxy"`      // 装机代理：宿主工具安装用；null=不改，""=清空(直连)。不触发 agent 重建
 		PythonInterp     *string `json:"python_interpreter"` // 自定义脚本工具的 python 解释器路径
 		Workers          *int    `json:"workers"`            // 并发工作 agent 数(>0)；对之后启动的任务生效
@@ -4603,6 +4625,13 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		changed = true // capture-off egress is baked into agents at build time → rebuild
+	}
+	if req.UpdateMirrors != nil {
+		if err := s.saveUpdateMirrors(*req.UpdateMirrors); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		// 缓存已在 saveUpdateMirrors 里失效；不动 agent（与目标流量无关）。
 	}
 	if req.InstallProxy != nil {
 		raw := strings.TrimSpace(*req.InstallProxy)
