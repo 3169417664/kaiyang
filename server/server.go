@@ -857,6 +857,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)
+	// 侧栏实时态势（S2）：15s 低频轮询的运行任务数/可用出口数。
+	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
 	mux.HandleFunc("GET /api/logs", s.getLogs)
 	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
