@@ -79,6 +79,18 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if strings.HasPrefix(p, "/tasks/") && strings.Contains(p, "/llm") {
 		return crudPerm(method, "llm"), true
 	}
+	// 侧栏态势（S2）：只读计数，归仪表盘读权限（operator/viewer 均可）。
+	if p == "/sidebar-status" {
+		return "dashboard:read", true
+	}
+	// 批量建任务（S2）：创建任务，operator+（task:write）。
+	if p == "/tasks/batch" {
+		return "task:write", true
+	}
+	// 超时任务重启（issue #110）：显式一等操作，operator+（task:write）。
+	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/restart") {
+		return "task:write", true
+	}
 	// 任务级多角色凭据池 / SRC 众测 profile：跟随 task 读写权限。
 	// 凭据秘密只在 DB 与 agent 解析层使用，接口只回 DTO（无 secret 字段）。
 	if strings.HasPrefix(p, "/tasks/") && (strings.Contains(p, "/credentials") || strings.Contains(p, "/program-profile")) {

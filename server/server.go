@@ -366,6 +366,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// 运行时行为）。放在恢复任务运行时之前，保证恢复的任务看到的是最终 plan。
 	s.applyResourcePlan()
 	s.restoreTaskRuntimes()
+	s.startPeakValleyScheduler(ctx)
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	// 让特权安装助手跟上主程序版本：它装在 root 拥有的 /usr/local/bin，
@@ -402,7 +403,7 @@ func (s *Server) restoreTaskRuntimes() {
 		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.ID, n)
 		}
-		if lifecycle.Paused {
+		if lifecycle.Paused || lifecycle.PeakHold {
 			s.engine.Pause(t.ID, agent.AbortPausedOnReload)
 		}
 		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
@@ -411,15 +412,26 @@ func (s *Server) restoreTaskRuntimes() {
 			s.engine.startDeadlineCoordinator(s.ctx, t)
 		}
 	}
+	// #99：重启后自动恢复运行中任务（auto_resume_on_restart，默认 true）。
+	s.autoResumeRunningTasks()
 	// Restore every task that had already been admitted before shutdown. Starting
 	// only the active UI task left other non-queued tasks counted as concurrency
 	// occupants without live loops, which could permanently block the persistent
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
+	//
+	// auto_resume_on_restart=false 时不自动拉起「重启前处于 running」的任务：
+	// 它们保持 running 但无循环，等用户先暂停再恢复（走 control 的 resuming
+	// 准入路径）后继续，避免关掉开关后仍被这里重新点火。
+	autoResume := s.autoResumeRestart()
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
-		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
-			s.engine.Run(s.ctx, t)
+		if lifecycle.Queued || isTerminalStatus(lifecycle.Status) {
+			continue
 		}
+		if !autoResume && lifecycle.Status == "running" && !lifecycle.Paused && !lifecycle.PeakHold {
+			continue
+		}
+		s.engine.Run(s.ctx, t)
 	}
 }
 
@@ -857,6 +869,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/stats", s.stats)
+	// 侧栏实时态势（S2）：15s 低频轮询的运行任务数/可用出口数。
+	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
 	mux.HandleFunc("GET /api/logs", s.getLogs)
 	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
@@ -870,6 +884,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
+	// 批量建任务（S2）：每行「描述 | 目标」，逐条创建；单条失败不影响其他条目。
+	mux.HandleFunc("POST /api/tasks/batch", s.createTasksBatch)
 	mux.HandleFunc("GET /api/task-categories", s.pgListTaskCategories)
 	mux.HandleFunc("POST /api/task-categories", s.pgCreateTaskCategory)
 	mux.HandleFunc("PATCH /api/task-categories/{id}", s.pgRenameTaskCategory)
@@ -926,6 +942,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", s.taskInterceptDeleteRule)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", s.taskInterceptToggleRule)
 	mux.HandleFunc("POST /api/tasks/control/batch", s.controlTasksBatch)
+	// 超时任务重启（issue #110）：timeout → running 续跑，图谱/发现保留。
+	mux.HandleFunc("POST /api/tasks/{id}/restart", s.restartTask)
 	mux.HandleFunc("GET /api/task-archives", s.listTaskArchives)
 	mux.HandleFunc("GET /api/task-archives/{id}", s.getTaskArchive)
 	mux.HandleFunc("POST /api/tasks/{id}/archive", s.queueTaskArchive)
@@ -1427,6 +1445,7 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		dto.GoalsTotal = metric.Goals.Total
 		dto.GoalsMet = metric.Goals.Met
 		dto.InFlight = metric.RunningIntents
+		dto.OpenIntents = metric.OpenIntents
 		dto.Findings = FindingSeverityDTO{
 			Critical: metric.Findings.Critical,
 			High:     metric.Findings.High,
@@ -2032,6 +2051,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
+	// 峰谷调度：高峰期创建的任务自动标记 peak_hold（等低谷再启动）。
+	s.applyPeakHoldToNewTask(t.ID)
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
@@ -2263,6 +2284,25 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	dto := taskDTO(t, s.resolvedTaskStatus(t))
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	applyTaskArchiveBlocker(&dto, archiveBlockers)
+	// 详情接口原来不填聚合字段（漏洞数/token/意图数/最近活动），与列表页对不上：
+	// 列表里有 N 个漏洞，点进去详情全是 0。列表怎么算，这里就怎么算（同源同口径）。
+	if m, ok, err := s.m.PG().TaskListMetrics(t.ExpID); err == nil && ok {
+		dto.Tokens = tokenTotalDTO(m.Tokens)
+		dto.LastActivity = m.LastActivity
+		if live := s.engine.LastActivity(t.ID); live > dto.LastActivity {
+			dto.LastActivity = live
+		}
+		dto.GoalsTotal = m.Goals.Total
+		dto.GoalsMet = m.Goals.Met
+		dto.InFlight = m.RunningIntents
+		dto.OpenIntents = m.OpenIntents
+		dto.Findings = FindingSeverityDTO{
+			Critical: m.Findings.Critical,
+			High:     m.Findings.High,
+			Medium:   m.Findings.Medium,
+			Low:      m.Findings.Low,
+		}
+	}
 	writeJSON(w, 200, dto)
 }
 
@@ -3930,6 +3970,11 @@ func (s *Server) settingsPayload() map[string]any {
 	otelOn, otelEndpoint, otelRatio := otelSettingsEcho(s.m.pg)
 	return map[string]any{
 		"traffic_capture":               s.m.TrafficEnabled(),
+		"peak_valley_enabled":           s.m.pg.GetBool(settingPeakValleyEnabled, false),
+		"peak_start":                    s.peakSettingStr(settingPeakStart, "22:00"),
+		"peak_end":                      s.peakSettingStr(settingPeakEnd, "06:00"),
+		"peak_timezone":                 s.peakSettingStr(settingPeakTimezone, ""),
+		"auto_resume_on_restart":        s.m.pg.GetBool(settingAutoResumeRestart, true),
 		"traffic_mode":                  s.m.TrafficMode(),
 		"traffic_retention_days":        s.trafficRetentionDays(),
 		"traffic_evidence_window_hours": s.trafficEvidenceHours(),
@@ -4064,6 +4109,11 @@ func (s *Server) pgDetectPython(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TrafficCapture       *bool   `json:"traffic_capture"`
+		PeakValleyEnabled    *bool   `json:"peak_valley_enabled"`
+		PeakStart            *string `json:"peak_start"`
+		PeakEnd              *string `json:"peak_end"`
+		PeakTimezone         *string `json:"peak_timezone"`
+		AutoResumeRestart    *bool   `json:"auto_resume_on_restart"`
 		TrafficMode          *string `json:"traffic_mode"` // off/evidence/full；优先于 traffic_capture
 		TrafficRetentionDays *int    `json:"traffic_retention_days"`
 		TrafficEvidenceHours *int    `json:"traffic_evidence_window_hours"`
@@ -4550,6 +4600,51 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// Pinned tasks' planner/worker and per-profile chat agents hold providers
 		// built under the OLD switch state — drop them so they pick up the new one.
 		s.invalidateProfileAgents()
+	}
+	if req.PeakValleyEnabled != nil {
+		if err := s.m.pg.SetBool(settingPeakValleyEnabled, *req.PeakValleyEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakStart != nil {
+		if _, _, err := parseHHMM(*req.PeakStart); err != nil {
+			writeErr(w, 400, "peak_start 格式错误："+err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPeakStart, strings.TrimSpace(*req.PeakStart)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakEnd != nil {
+		if _, _, err := parseHHMM(*req.PeakEnd); err != nil {
+			writeErr(w, 400, "peak_end 格式错误："+err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingPeakEnd, strings.TrimSpace(*req.PeakEnd)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.PeakTimezone != nil {
+		tz := strings.TrimSpace(*req.PeakTimezone)
+		if tz != "" {
+			if _, lErr := time.LoadLocation(tz); lErr != nil {
+				writeErr(w, 400, "peak_timezone 无效："+lErr.Error())
+				return
+			}
+		}
+		if err := s.m.pg.SetSetting(settingPeakTimezone, tz); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.AutoResumeRestart != nil {
+		if err := s.m.pg.SetBool(settingAutoResumeRestart, *req.AutoResumeRestart); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.m.pg.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
