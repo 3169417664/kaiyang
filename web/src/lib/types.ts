@@ -24,6 +24,7 @@ export interface Task {
   queued?: boolean;
   active?: boolean;
   in_flight?: number;
+  open_intents?: number; // 排队中的意图数（state=open）
   findings?: { critical: number; high: number; medium: number; low: number }; // 已登记漏洞数(按严重度分档)
   last_activity?: string;
   stalled?: boolean;
@@ -647,7 +648,8 @@ export type ActivityKind =
   | "usage" // live cumulative token usage (per model turn); not rendered
   | "llm_switch" // automatic/manual task-level LLM switch
   | "llm_failover" // task-level provider switch / chain exhaustion audit event
-  | "intercept_request"; // user-approval request from the intercept layer
+  | "intercept_request" // user-approval request from the intercept layer
+  | "plan_change"; // plan-review control action (priority/pause/resume) on the task timeline
 
 // ChatAttachment 是一次上传的文件:path 相对该会话/任务工作目录(即 agent 的 CWD)。
 export interface ChatAttachment {
@@ -793,6 +795,8 @@ export interface Conversation {
   agent_key: string;
   title: string;
   llm_profile_id?: number;
+  task_id?: number; // 非 nil = 任务绑定会话（规划纠偏等）
+  origin?: string; // 发起来源（plan_review / expert_manual / …）
   pinned?: boolean;
   pinned_at?: string | null;
   /** 发起来源（如 hostenv=宿主环境 AI 修复）；空=普通对话。 */
@@ -807,6 +811,32 @@ export interface HostFixState {
   busy?: boolean;
   /** 仅 POST 返回：组装好的首条消息（前端发到会话消息链路）。 */
   first_message?: string;
+}
+
+// 规划纠偏（S2）：任务绑定的规划会话 + 当前计划快照。
+export interface PlanReviewIntent {
+  id: number;
+  summary: string;
+  state: string;
+  priority: number;
+  origin?: string;
+}
+export interface PlanReviewGoal {
+  id: number;
+  text: string;
+  state: string;
+  priority: number;
+}
+export interface PlanReviewSnapshot {
+  task_id: number;
+  goal?: string;
+  goals: PlanReviewGoal[];
+  intents: PlanReviewIntent[];
+}
+export interface PlanReviewState {
+  conversation: Conversation | null;
+  snapshot: PlanReviewSnapshot;
+  busy?: boolean;
 }
 
 // ---- Backend logs (/logs page) ----
@@ -1110,6 +1140,11 @@ export interface TrafficHost {
 // ---- App settings (runtime toggles) ----
 export interface Settings {
   traffic_capture: boolean;
+  peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务
+  peak_start?: string; // 高峰开始时间 HH:MM（默认 22:00）
+  peak_end?: string; // 高峰结束时间 HH:MM（默认 06:00）
+  peak_timezone?: string; // IANA 时区（空=系统时区）
+  auto_resume_on_restart?: boolean; // 重启后自动恢复运行中任务（默认 true）
   agent_traffic_binding: boolean; // Agent 自动绑定流量证据，默认关闭；不影响人工绑定
   llm_record: boolean; // LLM 录制开关（默认关）；关闭时不记录任何 LLM 调用
   // Web search. brave_key_set / tavily_key_set reflect whether a key is stored

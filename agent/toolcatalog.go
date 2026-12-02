@@ -49,6 +49,10 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// hostfix（AI 环境修复）默认绑宿主环境三件；hostenv 页一键显式触发。
 		// 任务/主对话 agent 的 seed 里没有它们——范围收敛代替审批门。
 		"hostfix": ts.HostEnvTools(),
+		// planreview（规划纠偏，上游 v0.4.124）默认只绑任务会话控制面工具：
+		// 只读态势 + 优先级/暂停恢复/纠偏终止/提案。刻意不给 planner/worker，
+		// 规划者仍是唯一意图写者。运行时 ChatInTask 直接使用该集合，不受绑定过滤。
+		"planreview": ts.PlanReviewTools(),
 	}
 }
 
@@ -81,7 +85,7 @@ var mainAgentOnly = map[string]bool{
 // 多个 agent 都有）合成一条，Agents 取并集；defaultUnbound 里的工具则强制绑定为空。
 func BuiltinToolSeeds() []ToolSeed {
 	byAgent := builtinToolsByAgent()
-	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "hostfix"}
+	order := []string{"mainagent", "goals", "planner", "worker", "auto", "pentest", "hostfix", "planreview"}
 
 	type acc struct {
 		tool   actool.CoreTool
