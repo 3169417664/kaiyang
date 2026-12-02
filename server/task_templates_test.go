@@ -85,12 +85,15 @@ func TestTaskTemplateHTTPCRUD(t *testing.T) {
 }
 
 func TestConversationPatchReturnsPinState(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	// testDir 的 cleanup 是 best-effort + 200ms 退场等待；后台 worker/清理协程
+	// 可能在 t.TempDir 的严格 RemoveAll 之后仍写一个文件，导致 flaky 失败。
+	m, err := NewManager(testDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	defer m.Close()
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(context.Background(), m, testDir(t), testDir(t), testDir(t))
+	defer s.Close()
 	conversation, err := m.pg.CreateConversation("mainagent", "pin through http", nil)
 	if err != nil {
 		t.Fatal(err)
