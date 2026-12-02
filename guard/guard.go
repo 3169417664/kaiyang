@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3169417664/kaiyang/intercept"
 	"github.com/Autumn-27/norma/hook"
 	actool "github.com/Autumn-27/norma/tool"
-	"github.com/3169417664/kaiyang/intercept"
 )
 
 // AuditEntry records one gated tool call.
@@ -96,6 +96,32 @@ func unwrapDeferredEvent(ev hook.Event) hook.Event {
 	return ev
 }
 
+// withPseudoCommand 把抓取类工具的 URL 折成一条伪命令并并回原始输入，供拦截
+// 规则按「命令」口径统一匹配。原始字段（url/prompt 等）原样保留；已有 command
+// 字段时不覆盖。
+func withPseudoCommand(input json.RawMessage, cmd string) json.RawMessage {
+	if cmd == "" || len(input) == 0 {
+		return input
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(input, &m); err != nil || m == nil {
+		return input
+	}
+	if _, exists := m["command"]; exists {
+		return input
+	}
+	enc, err := json.Marshal(cmd)
+	if err != nil {
+		return input
+	}
+	m["command"] = enc
+	out, err := json.Marshal(m)
+	if err != nil {
+		return input
+	}
+	return out
+}
+
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	ev = unwrapDeferredEvent(ev)
 	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
@@ -116,6 +142,18 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 		}
 		_ = json.Unmarshal(ev.Input, &in)
 		cmd = in.Text
+	case "WebFetch", "fetch":
+		// 抓取类工具的等价命令面是「curl <URL>」：折成伪命令后，审计记录与
+		// 基于命令的拦截规则（如 curl 域名/路径）对 WebFetch 同样生效，不会
+		// 出现「Bash 被拦、换成 WebFetch 就绕过」的旁路。
+		var in struct {
+			URL string `json:"url"`
+		}
+		_ = json.Unmarshal(ev.Input, &in)
+		if u := strings.TrimSpace(in.URL); u != "" {
+			cmd = "curl " + u
+			ev.Input = withPseudoCommand(ev.Input, cmd)
+		}
 	}
 	// 审计只留一条：被拦截的调用由 block() 记 "block"，这里不再先记 "allow"，
 	// 否则同一次调用在审计里既像放行又像拦截，复盘时无法区分。

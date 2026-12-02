@@ -1205,27 +1205,10 @@ func (e *Engine) warnFindingsWithoutReport(t *Task) {
 	if e.m == nil || e.m.pg == nil {
 		return
 	}
-	fs, _, err := e.m.pg.ListFindingsPage(db.FindingFilter{TaskID: t.ID}, 1, 500)
-	if err != nil {
-		return
-	}
-	var missing []string
-	for _, f := range fs {
-		if strings.TrimSpace(f.Report) == "" {
-			title := strings.TrimSpace(f.Name)
-			if title == "" {
-				title = strings.TrimSpace(f.VulnClass)
-			}
-			if title == "" {
-				title = "未分类"
-			}
-			missing = append(missing, fmt.Sprintf("#%d %s", f.ID, title))
-			if len(missing) >= 5 {
-				break
-			}
-		}
-	}
-	if len(missing) == 0 {
+	// 专用查询：列表接口为性能不 SELECT report 列，用列表结果判空会把报告
+	// 齐全的漏洞也误报（#97）。这里改为直接查 report 列本身。
+	missing, err := e.m.pg.FindingsMissingReport(t.ID, 5)
+	if err != nil || len(missing) == 0 {
 		return
 	}
 	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
