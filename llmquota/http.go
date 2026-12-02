@@ -61,9 +61,19 @@ func validateQueryURL(raw string, allowConfiguredHTTP bool) error {
 // getJSON 发一次 GET 并解析 JSON 对象。2xx 之外的响应不回传 body，
 // 只把状态码留给调用方分类（body 可能含账号/密钥片段）。
 func getJSON(ctx context.Context, rawURL string, headers map[string]string, proxy string) (int, map[string]any, error) {
+	return getJSONWithScheme(ctx, rawURL, headers, proxy, false)
+}
+
+// getJSONBase 用于「用户配置的中转站 base_url」：允许 http（serviceBase 已做
+// 无 userinfo/合法 scheme 校验），官方端点仍只允许 https。
+func getJSONBase(ctx context.Context, rawURL string, headers map[string]string, proxy string) (int, map[string]any, error) {
+	return getJSONWithScheme(ctx, rawURL, headers, proxy, true)
+}
+
+func getJSONWithScheme(ctx context.Context, rawURL string, headers map[string]string, proxy string, allowHTTP bool) (int, map[string]any, error) {
 	if testEndpointOverride != "" {
 		rawURL = testEndpointOverride
-	} else if err := validateQueryURL(rawURL, false); err != nil {
+	} else if err := validateQueryURL(rawURL, allowHTTP); err != nil {
 		return 0, nil, errOf("config", err.Error())
 	}
 	if _, ok := ctx.Deadline(); !ok {

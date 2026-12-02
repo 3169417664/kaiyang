@@ -197,7 +197,7 @@ func queryNewAPI(ctx context.Context, p Profile, c Credentials) (Snapshot, error
 	if strings.TrimSpace(c.AccountID) == "" {
 		return Snapshot{}, errOf("config", "New API 需要用户 ID")
 	}
-	status, body, err := getJSON(ctx, base+"/api/user/self", map[string]string{
+	status, body, err := getJSONBase(ctx, base+"/api/user/self", map[string]string{
 		"Authorization": "Bearer " + token,
 		"New-Api-User":  strings.TrimSpace(c.AccountID),
 	}, c.Proxy)
@@ -230,7 +230,7 @@ func querySub2API(ctx context.Context, p Profile, c Credentials) (Snapshot, erro
 	if err != nil {
 		return Snapshot{}, errOf("config", err.Error())
 	}
-	status, body, err := getJSON(ctx, base+"/v1/usage", map[string]string{
+	status, body, err := getJSONBase(ctx, base+"/v1/usage", map[string]string{
 		"Authorization": "Bearer " + bearer(c),
 		"User-Agent":    "pojun/1.0",
 	}, c.Proxy)
