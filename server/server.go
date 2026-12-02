@@ -1202,6 +1202,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/agents/{key}/llm-effort-overrides/{profile_id}", s.pgSaveAgentEffortOverride)
 	mux.HandleFunc("DELETE /api/agents/{key}/llm-effort-overrides/{profile_id}", s.pgDeleteAgentEffortOverride)
 	mux.HandleFunc("GET /api/agents/{key}/llm-route", s.pgAgentLLMRoute)
+	// (Agent × LLM 配置) 独立提示词覆盖：无行=继承；空正文=本 Agent 不注入；
+	// 非空=覆盖默认。覆盖不受 prompt_apply_inherited 限制。
+	mux.HandleFunc("GET /api/agents/{key}/llm-prompt-overrides", s.pgAgentPromptOverrides)
+	mux.HandleFunc("PUT /api/agents/{key}/llm-prompt-overrides/{profile_id}", s.pgSaveAgentPromptOverride)
+	mux.HandleFunc("DELETE /api/agents/{key}/llm-prompt-overrides/{profile_id}", s.pgDeleteAgentPromptOverride)
 	mux.HandleFunc("GET /api/agents/{key}/prompt/chain", s.pgAgentPromptChain)
 	// 内置工具目录（描述/参数默认值可改、按 agent 绑定；key 与 handler 在代码层）
 	mux.HandleFunc("GET /api/tools", s.pgListTools)

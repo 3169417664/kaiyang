@@ -1590,6 +1590,20 @@ export const api = {
     }),
   deleteAgentEffortOverride: (key: string, profileId: number) =>
     del<void>(`/agents/${encodeURIComponent(key)}/llm-effort-overrides/${profileId}`),
+  // (Agent × LLM 配置) 的独立提示词覆盖：无行=继承配置默认；prompt=""=本 Agent
+  // 不注入；非空=覆盖默认。覆盖不受配置的 prompt_apply_inherited 限制。
+  agentPromptOverrides: (key: string) =>
+    get<{
+      agent_key: string;
+      overrides: { profile_id: number; prompt: string; prompt_mode: string; updated_at?: string }[];
+    }>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides`),
+  setAgentPromptOverride: (key: string, profileId: number, prompt: string, mode: string) =>
+    put<void>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides/${profileId}`, {
+      prompt,
+      prompt_mode: mode,
+    }),
+  deleteAgentPromptOverride: (key: string, profileId: number) =>
+    del<void>(`/agents/${encodeURIComponent(key)}/llm-prompt-overrides/${profileId}`),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
   // 轮询链的实际顺序 + 各配置的熔断状态。

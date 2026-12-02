@@ -37,10 +37,10 @@ func TestPromptChainKindsAndLabels(t *testing.T) {
 	}
 
 	pp := agent.ProfilePrompt{Source: "agent_binding"}
-	if got := promptChainSegmentLabel(agent.PromptSegment{Key: "profile_prompt"}, pp, ""); got != "LLM 配置 · 显式绑定" {
+	if got := promptChainSegmentLabel(agent.PromptSegment{Key: "profile_prompt"}, pp, "", ""); got != "LLM 配置 · 显式绑定" {
 		t.Fatalf("profile label = %q", got)
 	}
-	if got := promptChainSegmentLabel(agent.PromptSegment{Key: "finding_guidance", Source: "finding_guidance"}, pp, ""); got != "按最终工具集派生" {
+	if got := promptChainSegmentLabel(agent.PromptSegment{Key: "finding_guidance", Source: "finding_guidance"}, pp, "", ""); got != "按最终工具集派生" {
 		t.Fatalf("finding guidance label = %q", got)
 	}
 }
