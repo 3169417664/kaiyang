@@ -80,6 +80,9 @@ type LLMProfile struct {
 	// EffortOverrides 是只读的反向引用（哪些 Agent 覆盖了本配置的强度），由列表
 	// 处理器一次查询后附加；不在 profileCols 中，也不参与保存。
 	EffortOverrides []AgentEffortRef `json:"-"`
+	// PromptOverrides 是只读的反向引用（哪些 Agent 覆盖/关闭了本配置的默认
+	// 提示词），由列表处理器一次查询后附加；不参与保存。
+	PromptOverrides []AgentPromptRef `json:"-"`
 	// Retry overrides this profile's share of the retry ladder. Zero value =
 	// inherit the global policy (LLMRetryPolicy), so an untouched profile behaves
 	// exactly as before. See RetryOverride.

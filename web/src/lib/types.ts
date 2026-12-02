@@ -1299,6 +1299,8 @@ export interface LLMProfile {
   prompt_apply_inherited?: boolean;
   // 反向引用：哪些 Agent 覆盖了本配置的思考强度（只读）。
   effort_overrides?: { agent_key: string; reasoning_effort: string; updated_at: string }[];
+  // 反向引用：哪些 Agent 用 (Agent × 本配置) 覆盖/关闭了默认提示词（只读）。
+  prompt_overrides?: { agent_key: string; prompt_mode: string; prompt_chars: number; updated_at: string }[];
 }
 
 // ---- Agent × LLM 思考强度覆盖 ----
@@ -1367,6 +1369,73 @@ export interface LLMPoolMember {
   in_chain?: boolean;
   last_error?: string;
   last_at?: string;
+}
+
+// ─── LLM 额度卡片（上游 v0.4.124–126）───
+export interface LLMQuotaWindow {
+  key: string;
+  label: string;
+  // 已用百分比（0–100）；卡片按「剩余 = 100 - utilization」展示。
+  utilization: number;
+  resets_at?: string;
+  used_value_usd?: number;
+  limit_value_usd?: number;
+}
+
+export interface LLMQuotaBalance {
+  remaining?: number;
+  used?: number;
+  total?: number;
+  unit?: string;
+}
+
+export interface LLMQuotaSnapshot {
+  plan?: string;
+  windows?: LLMQuotaWindow[];
+  balance?: LLMQuotaBalance;
+}
+
+export interface LLMQuotaLocalWindow {
+  calls: number;
+  tokens: number;
+  cost_usd: number;
+  cost_known: boolean;
+}
+
+export interface LLMQuotaView {
+  profile_id: number;
+  profile_name: string;
+  template: string;
+  detected_template: string;
+  template_explicit: boolean;
+  enabled: boolean;
+  interval_minutes: number;
+  account_id?: string;
+  credential_hint?: string;
+  status: "" | "ok" | "error" | "no_plan" | "disabled";
+  error?: string;
+  snapshot?: LLMQuotaSnapshot | null;
+  fetched_at?: string;
+  local_5h: LLMQuotaLocalWindow;
+  local_7d: LLMQuotaLocalWindow;
+}
+
+export interface LLMQuotaTemplateMeta {
+  id: string;
+  label: string;
+  needs_credential: boolean;
+  credential_label?: string;
+  needs_account_id: boolean;
+  account_id_label?: string;
+  auto_detect: boolean;
+  show_balance: boolean;
+  uses_profile_api_key: boolean;
+  credential_required: boolean;
+}
+
+export interface LLMQuotasResponse {
+  quotas: LLMQuotaView[];
+  templates: LLMQuotaTemplateMeta[];
 }
 
 export interface LLMPoolStatus {
@@ -1459,10 +1528,16 @@ export interface PromptChainLLM {
   format: string;
   source: string;
   source_label: string;
+  /** agent_override | agent_disabled | profile_default | profile_default_inactive | none */
+  prompt_scope?: string;
   prompt_mode: string;
   prompt_chars: number;
+  /** 生效提示词原文（覆盖或默认），链页覆盖编辑器的起点。 */
+  prompt_text?: string;
   prompt_apply_inherited: boolean;
   prompt_active: boolean;
+  default_prompt_mode?: string;
+  default_prompt_chars?: number;
   effort?: string;
   effort_source?: "override" | "profile" | "unset";
 }
@@ -1508,6 +1583,8 @@ export interface PromptChainSkill {
   name: string;
   description: string;
   in_index: boolean;
+  /** described（有描述）/ name_only（只留名称）/ absent（不在速查块）。 */
+  index_state?: "described" | "name_only" | "absent";
   mcp_gated: string[];
 }
 
@@ -1522,6 +1599,8 @@ export interface AgentPromptChain {
   totals: { segments: number; chars: number; est_tokens: number };
   warnings: string[];
   static_only: boolean;
+  /** 独立提示词上限，由后端下发（65535）。 */
+  prompt_max_runes?: number;
 }
 
 // ---- LLM 路由投影（只读） ----

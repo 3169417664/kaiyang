@@ -131,6 +131,15 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	case strings.HasPrefix(p, "/cleanup"):
 		// 删除后清理队列是运维控制面：读列表可给 config:read，重试/消费仅 admin。
 		return crudPerm(method, "config"), true
+	case strings.HasPrefix(p, "/llm/quotas"):
+		// 额度读取可给 llm:read；刷新（POST）是管理动作，固定 llm:write。
+		if method == http.MethodGet || method == http.MethodHead {
+			return "llm:read", true
+		}
+		return "llm:write", true
+	case strings.HasPrefix(p, "/llm/profiles/") && strings.Contains(p, "/quota"):
+		// 保存额度设置 / 立即刷新都是 admin-only（llm:* 不在 operator/viewer 集合）。
+		return crudPerm(method, "llm"), true
 	case strings.HasPrefix(p, "/llm"):
 		return crudPerm(method, "llm"), true
 	case strings.HasPrefix(p, "/agents"), strings.HasPrefix(p, "/triggers"),

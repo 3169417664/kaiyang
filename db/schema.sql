@@ -2161,3 +2161,56 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS peak_hold_at TIMESTAMPTZ;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS task_id BIGINT REFERENCES tasks(id) ON DELETE CASCADE;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_conversations_task ON conversations(task_id, id DESC) WHERE task_id IS NOT NULL;
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-LLM  LLM 额度卡片（上游 Pojun v0.4.124–v0.4.126）
+-- 只追加；所有语句幂等。令牌本身不进这张表，只存 vault credential_id + 掩码。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS llm_profile_quotas (
+    profile_id       BIGINT PRIMARY KEY REFERENCES llm_profiles(id) ON DELETE CASCADE,
+    template         TEXT NOT NULL DEFAULT '',
+    enabled          BOOLEAN NOT NULL DEFAULT false,
+    interval_minutes INTEGER NOT NULL DEFAULT 30,
+    account_id       TEXT NOT NULL DEFAULT '',
+    credential_id    BIGINT NOT NULL DEFAULT 0,
+    credential_hint  TEXT NOT NULL DEFAULT '',
+    status           TEXT NOT NULL DEFAULT '',
+    error            TEXT NOT NULL DEFAULT '',
+    snapshot         JSONB,
+    fetched_at       TIMESTAMPTZ,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_llm_quota_enabled ON llm_profile_quotas(enabled) WHERE enabled;
+
+-- ── §FUSION-UPSTREAM-LLM  Agent × LLM 配置的独立提示词覆盖（上游 v0.4.126）──
+-- 三态：无行=继承配置默认；行+空正文=本 Agent 显式不注入；行+非空=覆盖默认。
+-- 覆盖永远生效，不受 llm_profiles.prompt_apply_inherited 限制。
+CREATE TABLE IF NOT EXISTS agent_profile_prompts (
+    agent_key   TEXT   NOT NULL REFERENCES agents(key) ON DELETE CASCADE,
+    profile_id  BIGINT NOT NULL REFERENCES llm_profiles(id) ON DELETE CASCADE,
+    prompt      TEXT   NOT NULL DEFAULT '',
+    prompt_mode TEXT   NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_key, profile_id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_prompt_profile ON agent_profile_prompts(profile_id);
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_mode_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_mode_check
+    CHECK (prompt_mode IN ('','prepend','append','replace'));
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_shape_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_shape_check
+    CHECK ((prompt = '') = (prompt_mode = ''));
+ALTER TABLE agent_profile_prompts
+    DROP CONSTRAINT IF EXISTS agent_profile_prompts_len_check;
+ALTER TABLE agent_profile_prompts
+    ADD CONSTRAINT agent_profile_prompts_len_check
+    CHECK (char_length(prompt) <= 65535);
+
+-- 配置默认提示词上限从 8000 提升到 65535（与 Agent 覆盖同一口径）。
+ALTER TABLE llm_profiles DROP CONSTRAINT IF EXISTS llm_profiles_prompt_len_check;
+ALTER TABLE llm_profiles ADD CONSTRAINT llm_profiles_prompt_len_check
+    CHECK (char_length(prompt) <= 65535);

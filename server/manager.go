@@ -763,6 +763,8 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := pg.EnsureLLMUsageTable(); err != nil {
 		log.Printf("[llmusage] create table: %v", err)
 	}
+	// 额度表是纯展示功能：建表失败只告警，不能让平台起不来。
+	ensureLLMQuotaSchema(pg)
 	mihomoMgr := mihomo.New(dir)
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr}
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())

@@ -1891,7 +1891,16 @@ func (s *Server) pgListProfiles(w http.ResponseWriter, r *http.Request) {
 			p.EffortOverrides = ovs[p.ID]
 		}
 	}
-	writeJSON(w, 200, map[string]any{"profiles": llmProfileDTOs(ps)})
+	// 反向引用：哪些 Agent 覆盖/关闭了本配置的默认提示词。读取失败不阻断列表。
+	if ovs, err := pg.AllAgentProfilePrompts(); err == nil {
+		for _, p := range ps {
+			p.PromptOverrides = ovs[p.ID]
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"profiles":         llmProfileDTOs(ps),
+		"prompt_max_runes": maxProfilePromptRunes,
+	})
 }
 
 func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
