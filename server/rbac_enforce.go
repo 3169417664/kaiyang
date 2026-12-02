@@ -83,6 +83,13 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if p == "/sidebar-status" {
 		return "dashboard:read", true
 	}
+	// 规划纠偏（S2）：读快照跟随 task:read，创建/发送纠偏会话跟随 task:write。
+	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/plan-review") {
+		if method == http.MethodGet || method == http.MethodHead {
+			return "task:read", true
+		}
+		return "task:write", true
+	}
 	// 批量建任务（S2）：创建任务，operator+（task:write）。
 	if p == "/tasks/batch" {
 		return "task:write", true

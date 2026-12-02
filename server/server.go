@@ -921,6 +921,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/topology/notes", s.addTopologyNote)
 	mux.HandleFunc("PATCH /api/tasks/{id}/topology/notes/{nid}", s.patchTopologyNote)
 	mux.HandleFunc("DELETE /api/tasks/{id}/topology/notes/{nid}", s.deleteTopologyNote)
+	// 规划纠偏（S2）：任务绑定会话（幂等复用同一条线程）+ 当前计划快照。
+	mux.HandleFunc("GET /api/tasks/{id}/plan-review", s.planReviewGet)
+	mux.HandleFunc("POST /api/tasks/{id}/plan-review", s.planReviewCreate)
 	mux.HandleFunc("GET /api/tasks/{id}/review/proposed", s.reviewListProposed)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/approve", s.reviewApprove)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/reject", s.reviewReject)
