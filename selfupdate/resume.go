@@ -97,8 +97,7 @@ func downloadOnce(ctx context.Context, c *http.Client, rawURL, dst string, size 
 	for hop := 0; ; hop++ {
 		// rawURL 已被 checkURLCtx / embeddedGitHubURL / mirrorChecker 约束：
 		// 镜像地址必须内嵌官方 GitHub URL，重定向每一跳同样过检查器。
-		// lgtm[go/request-forgery]
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil) // codeql[go/request-forgery]
 		if err != nil {
 			return "", false, err
 		}
