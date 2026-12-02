@@ -2086,3 +2086,17 @@ ALTER TABLE agent_profile_effort_overrides
 ALTER TABLE agent_profile_effort_overrides
     ADD CONSTRAINT agent_profile_effort_overrides_effort_check
     CHECK (reasoning_effort IN ('low','medium','high','xhigh','max'));
+
+-- ── §FUSION-UPSTREAM-TASK  上游 v0.4.124 任务运维能力 ─────────────────────
+-- 只追加：任务运维（超时重启 / 峰谷调度 / 规划纠偏）所需列，全部幂等。
+
+-- 峰谷价调度：系统级暂停标记，独立于用户 paused。peak_hold=true 时引擎不跑，
+-- 但用户 Resume 只清 paused 不清 peak_hold（还在高峰期就继续等）。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS peak_hold BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS peak_hold_at TIMESTAMPTZ;
+
+-- 任务绑定会话（规划纠偏）：task_id 置空=普通对话页会话；origin 区分发起来源，
+-- UI 据此做会话复用（同 task+agent+origin 只开一条线程）。
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS task_id BIGINT REFERENCES tasks(id) ON DELETE CASCADE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_conversations_task ON conversations(task_id, id DESC) WHERE task_id IS NOT NULL;

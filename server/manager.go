@@ -43,7 +43,8 @@ type Task struct {
 	CreatedAt    int64  `json:"created_at"`
 	CompletedAt  int64  `json:"completed_at,omitempty"` // 进入终态的 unix 秒;0=未完成
 	Paused       bool   `json:"paused"`
-	Queued       bool   `json:"queued"` // 因并发上限被挂起、等待空位自动启动;true=尚未开跑
+	PeakHold     bool   `json:"peak_hold"` // 峰谷调度系统级挂起（独立于用户 paused）
+	Queued       bool   `json:"queued"`    // 因并发上限被挂起、等待空位自动启动;true=尚未开跑
 	// QueuedAt is an internal Unix-nanosecond ordering key. It is deliberately
 	// finer than CreatedAt so several tasks enqueued in the same second retain
 	// their real FIFO order.
@@ -168,6 +169,7 @@ type taskLifecycleState struct {
 	PinnedAt      int64
 	Status        string
 	Paused        bool
+	PeakHold      bool
 	Queued        bool
 	QueuedAt      int64
 	QueueMode     string
@@ -195,6 +197,7 @@ func (t *Task) lifecycleSnapshotLocked() taskLifecycleState {
 		PinnedAt:      t.PinnedAt,
 		Status:        t.Status,
 		Paused:        t.Paused,
+		PeakHold:      t.PeakHold,
 		Queued:        t.Queued,
 		QueuedAt:      t.QueuedAt,
 		QueueMode:     t.QueueMode,
@@ -219,6 +222,7 @@ func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
 	t.PinnedAt = state.PinnedAt
 	t.Status = state.Status
 	t.Paused = state.Paused
+	t.PeakHold = state.PeakHold
 	t.Queued = state.Queued
 	t.QueuedAt = state.QueuedAt
 	t.QueueMode = state.QueueMode
@@ -1298,7 +1302,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		Name:       pt.Name,
 		CategoryID: cloneInt64Ptr(pt.CategoryID), CategoryName: pt.CategoryName,
 		PinnedAt:    unixOrZero(pt.PinnedAt),
-		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), Paused: pt.Paused, Queued: pt.Queued,
+		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), Paused: pt.Paused, PeakHold: pt.PeakHold, Queued: pt.Queued,
 		QueuedAt: unixNanoOrZero(pt.QueuedAt), QueueMode: pt.QueueMode,
 		CompletedAt: unixOrZero(pt.CompletedAt), Status: pt.Status, ParentRef: pt.ParentRef,
 		LLMProfileID:  pt.LLMProfileID,
@@ -1602,6 +1606,26 @@ func (m *Manager) SetTaskPaused(id string, paused bool) error {
 	if t := m.tasks[id]; t != nil {
 		t.updateLifecycle(func(state *taskLifecycleState) {
 			state.Paused = paused
+		})
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+// SetTaskPeakHold persists the system-level peak-valley hold and syncs the
+// in-memory lifecycle so scheduling/UI read a consistent value.
+func (m *Manager) SetTaskPeakHold(id string, hold bool) error {
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return err
+	}
+	if err := m.pg.SetPeakHold(n, hold); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if t := m.tasks[id]; t != nil {
+		t.updateLifecycle(func(state *taskLifecycleState) {
+			state.PeakHold = hold
 		})
 	}
 	m.mu.Unlock()

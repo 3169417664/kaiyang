@@ -23,6 +23,7 @@ type Task struct {
 	ExplorationID int64      `json:"exploration_id"`
 	Status        string     `json:"status"`
 	Paused        bool       `json:"paused"`
+	PeakHold      bool       `json:"peak_hold"` // 峰谷调度系统级挂起（独立于用户 paused）
 	Queued        bool       `json:"queued"`
 	QueuedAt      *time.Time `json:"queued_at,omitempty"`
 	QueueMode     string     `json:"queue_mode,omitempty"`
@@ -460,13 +461,13 @@ func insertTaskLLMProfiles(tx *sql.Tx, taskID int64, profileIDs []int64) error {
 const taskCols = `id, COALESCE(name,''), category_id,
 COALESCE((SELECT category.name FROM task_categories category WHERE category.id=tasks.category_id),''),
 description, goal, exploration_id, status, paused, queued, queued_at, COALESCE(queue_mode,''), llm_profile_id, active_llm_profile_id, COALESCE(parent_ref,''), pinned_at, created_at, completed_at, COALESCE(timeout_seconds,0), COALESCE(plan_heartbeat_seconds,300), COALESCE(coverage_enabled,true), first_run_at, deadline_at, COALESCE(auth_config::text,'null'), COALESCE(autopilot,false), COALESCE(autopilot_extensions,0),
-COALESCE(review_enabled,false), COALESCE(review_auto,false), COALESCE(planner_prompt_override,''), COALESCE(worker_prompt_override,''), COALESCE(worker_count,0), COALESCE(asset_mode,'pentest'), COALESCE(pre_agent,''), COALESCE(created_by,'')`
+COALESCE(review_enabled,false), COALESCE(review_auto,false), COALESCE(planner_prompt_override,''), COALESCE(worker_prompt_override,''), COALESCE(worker_count,0), COALESCE(asset_mode,'pentest'), COALESCE(pre_agent,''), COALESCE(created_by,''), COALESCE(peak_hold,false)`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
 	var authRaw string
 	if err := sc.Scan(&t.ID, &t.Name, &t.CategoryID, &t.CategoryName, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.Queued, &t.QueuedAt, &t.QueueMode, &t.LLMProfileID, &t.ActiveLLMProfileID, &t.ParentRef, &t.PinnedAt, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.PlanHeartbeatSeconds, &t.CoverageEnabled, &t.FirstRunAt, &t.DeadlineAt, &authRaw, &t.Autopilot, &t.AutopilotExtensions,
-		&t.ReviewEnabled, &t.ReviewAuto, &t.PlannerPromptOverride, &t.WorkerPromptOverride, &t.WorkerCount, &t.AssetMode, &t.PreAgent, &t.CreatedBy); err != nil {
+		&t.ReviewEnabled, &t.ReviewAuto, &t.PlannerPromptOverride, &t.WorkerPromptOverride, &t.WorkerCount, &t.AssetMode, &t.PreAgent, &t.CreatedBy, &t.PeakHold); err != nil {
 		return nil, err
 	}
 	t.AuthConfig = ParseTaskAuth([]byte(authRaw))
@@ -568,6 +569,62 @@ func (d *DB) SetPaused(id int64, paused bool) error {
 		END
 		WHERE id=$2`, paused, id)
 	return err
+}
+
+// SetPeakHold sets the system-level peak-valley hold. When hold=true, the task
+// is paused (peak_hold_at recorded for deadline extension). When hold=false, the
+// hold is released; if paused=false the task resumes on its next planner tick.
+func (d *DB) SetPeakHold(id int64, hold bool) error {
+	_, err := d.Exec(`UPDATE tasks SET
+		peak_hold=$1,
+		peak_hold_at=CASE WHEN $1 THEN COALESCE(peak_hold_at, now()) ELSE NULL END,
+		deadline_at=CASE
+			WHEN NOT $1 AND peak_hold_at IS NOT NULL AND deadline_at IS NOT NULL
+			THEN deadline_at + (now() - peak_hold_at)
+			ELSE deadline_at
+		END
+		WHERE id=$2`, hold, id)
+	return err
+}
+
+// RestartTimeoutTask flips ONE timeout task back to a runnable state (issue #110:
+// 超时任务此前不可逆，只能新开任务关联旧任务).
+//
+// The WHERE status='timeout' guard is the idempotency gate: concurrent double
+// clicks resolve to a single winner, and every later caller sees no rows affected
+// (won=false) instead of re-applying side effects.
+//
+// Reset fields (design contract): status→running, paused/paused_at cleared,
+// queued/queued_at/queue_mode cleared, peak_hold/peak_hold_at cleared,
+// first_run_at/deadline_at/completed_at nulled, autopilot_extensions zeroed.
+// restartNote (non-empty) is appended to description so the UI and the planner
+// context both record that this is a continuation of the same task, not a new one.
+//
+// Preserved by design: exploration_id and the whole exploration graph —
+// findings/facts/assets/evidence are untouched. Residual 'running' intents are
+// reset separately via ExplorationStore.ResetRunningIntents (same as the startup
+// path); they cannot be folded in here because they live in another table.
+func (d *DB) RestartTimeoutTask(id int64, restartNote string) (bool, error) {
+	res, err := d.Exec(`UPDATE tasks SET
+	status='running',
+	completed_at=NULL,
+	paused=false,
+	paused_at=NULL,
+	queued=false,
+	queued_at=NULL,
+	queue_mode='',
+	peak_hold=false,
+	peak_hold_at=NULL,
+	first_run_at=NULL,
+	deadline_at=NULL,
+	autopilot_extensions=0,
+	description=CASE WHEN $2='' THEN description ELSE description || $2 END
+WHERE id=$1 AND deleted_at IS NULL AND status='timeout'`, id, restartNote)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // Enqueue places a task at the tail of the persistent admission queue. Repeating
