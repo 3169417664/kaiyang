@@ -232,6 +232,10 @@ var builtinAgents = []builtinAgent{
 	{"auto", "Auto", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
 	{"pentest", "渗透测试", "assistant", "独立渗透 agent：一人从侦察→找攻击面→深入利用→验证→收尾走完整条链，自己规划、自己执行、自己对抗式验证。", nil, true, intp(0)},
+	// AI 环境修复：宿主环境页一键触发，读体检、批量安装缺失工具、读进度并解释
+	// 失败原因。工具面只有 hostenv 三件（无 shell/文件/联网），对话页选择器按 key
+	// 过滤掉它。local_exec 在 seedBuiltins 里强制关闭。
+	{"hostfix", "环境修复", "assistant", "宿主环境修复助手：读体检结果、批量安装缺失工具、确认安装结果并解释失败原因。", nil, false, nil},
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -256,6 +260,12 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 				return fmt.Errorf("agent %s var %s: %w", a.key, v.name, err)
 			}
 		}
+	}
+	// hostfix 是范围收敛的专用 agent：没有 shell、没有文件工具、不能联网。
+	// 无条件关闭（不设一次性 flag）——这三项对它永远是错误配置，用户改开也不该
+	// 让模型拿到任意命令执行；工具面的 hostenv_* 由 ToolResolve 再兜一层。
+	if _, err := d.Exec(`UPDATE agents SET local_exec=false, interactive_shell=false, web_search=false WHERE key='hostfix'`); err != nil {
+		return fmt.Errorf("seed hostfix restrictions: %w", err)
 	}
 	// Drop catalog entries for variables that were renamed, so the white-list no
 	// longer advertises a name templates can't resolve (EngagementTitle→Description).

@@ -322,7 +322,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools)        // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		agent.SetCweSkillIndex(BuildCweSkillIndex(s.skillDir)) // CWE→方法论 skill 联动（漏洞情报工具输出 related_skills）
-		domainReg := buildDomainReg(m.Assets())
+		domainReg := buildDomainReg(m.Assets(), s.hostEnvCallbacks())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
@@ -1155,6 +1155,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hostenv/jobs/{id}", s.hostenvJob)
 	mux.HandleFunc("POST /api/hostenv/jobs/{id}/cancel", s.hostenvCancel)
 	mux.HandleFunc("POST /api/hostenv/proxy-check", s.hostenvProxyCheck)
+	// AI 环境修复：全局 hostfix 会话的幂等入口；消息发送复用既有会话链路。
+	mux.HandleFunc("GET /api/hostenv/fix", s.hostFixGet)
+	mux.HandleFunc("POST /api/hostenv/fix", s.hostFixCreate)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
 	mux.HandleFunc("POST /api/chat", s.chat)
 	mux.HandleFunc("POST /api/chat/upload", s.chatUpload) // 方式1 文件上传:落到会话/任务工作目录 uploads/

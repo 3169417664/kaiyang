@@ -795,8 +795,18 @@ export interface Conversation {
   llm_profile_id?: number;
   pinned?: boolean;
   pinned_at?: string | null;
+  /** 发起来源（如 hostenv=宿主环境 AI 修复）；空=普通对话。 */
+  origin?: string;
   created_at: string;
   updated_at: string;
+}
+
+/** AI 环境修复（/api/hostenv/fix）：全局 hostfix 会话的幂等状态。 */
+export interface HostFixState {
+  conversation: Conversation | null;
+  busy?: boolean;
+  /** 仅 POST 返回：组装好的首条消息（前端发到会话消息链路）。 */
+  first_message?: string;
 }
 
 // ---- Backend logs (/logs page) ----

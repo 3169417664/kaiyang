@@ -58,8 +58,10 @@ type Conversation struct {
 	Pinned       bool       `json:"pinned"`
 	PinnedAt     *time.Time `json:"pinned_at,omitempty"`
 	CreatedBy    string     `json:"created_by,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	// Origin 区分发起来源（如 hostenv=宿主环境 AI 修复）；空=普通对话。
+	Origin    string    `json:"origin,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ConversationPatch updates only the fields whose pointers are non-nil.
@@ -68,12 +70,12 @@ type ConversationPatch struct {
 	Pinned *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, COALESCE(created_by,''), created_at, updated_at`
+const convCols = `id, agent_key, title, llm_profile_id, pinned_at, COALESCE(created_by,''), COALESCE(origin,''), created_at, updated_at`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedBy, &c.Origin, &c.CreatedAt, &c.UpdatedAt)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -102,6 +104,56 @@ func (d *DB) CreateConversationOwned(agentKey, title string, llmProfileID *int64
 	c, err := scanConv(tx.QueryRow(`
 INSERT INTO conversations(agent_key, title, llm_profile_id, created_by) VALUES ($1, $2, NULL, $3)
 RETURNING `+convCols, agentKey, title, strings.TrimSpace(createdBy)))
+	if err != nil {
+		return nil, err
+	}
+	if err := lockLLMProfileForReference(tx, llmProfileID); err != nil {
+		return nil, err
+	}
+	if llmProfileID != nil {
+		c, err = scanConv(tx.QueryRow(`UPDATE conversations SET llm_profile_id=$2
+WHERE id=$1 RETURNING `+convCols, c.ID, llmProfileID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// FindOriginConversation returns the most recent task-less conversation for an
+// agent + origin. Used by the hostfix drawer so repeated opens reuse one thread.
+func (d *DB) FindOriginConversation(agentKey, origin string) (*Conversation, error) {
+	if agentKey == "" {
+		return nil, nil
+	}
+	row := d.QueryRow(`SELECT `+convCols+` FROM conversations
+WHERE agent_key=$1 AND COALESCE(origin,'')=$2
+ORDER BY id DESC LIMIT 1`, agentKey, origin)
+	c, err := scanConv(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// CreateOriginConversation opens a task-less conversation tagged with an origin
+// (全局专用通道，如 hostenv AI 修复)。created_by 为空 = 系统创建，按管理员语义
+// 处理（hostfix 的宿主安装工具只对管理员运行开放）。
+func (d *DB) CreateOriginConversation(agentKey, title string, llmProfileID *int64, origin string) (*Conversation, error) {
+	tx, err := d.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	c, err := scanConv(tx.QueryRow(`
+INSERT INTO conversations(agent_key, title, llm_profile_id, origin) VALUES ($1,$2,NULL,$3)
+RETURNING `+convCols, agentKey, title, origin))
 	if err != nil {
 		return nil, err
 	}

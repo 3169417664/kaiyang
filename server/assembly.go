@@ -483,8 +483,33 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		if localExec && interactive {
 			out = append(out, actool.ShellSessionTools()...)
 		}
+		// 宿主环境修复三件是 hostfix 专用：只给 hostfix + 管理员运行，其它
+		// agent（主对话/任务/自定义）即使被手动绑定也一律摘掉；hostfix 反过来
+		// 只保留这三件，保证它没有 shell/文件/联网能力。
+		if agentKey == "hostfix" && runAdmin {
+			out = keepToolNames(out, hostEnvToolNames)
+		} else {
+			out = dropToolNames(out, hostEnvToolNames)
+		}
 		return out
 	}
+}
+
+// hostEnvToolNames 是 hostfix 之外任何 agent 都不该看到的宿主环境工具。
+var hostEnvToolNames = []string{"hostenv_inventory", "hostenv_install", "hostenv_job"}
+
+func keepToolNames(tools []actool.CoreTool, names []string) []actool.CoreTool {
+	keep := make(map[string]bool, len(names))
+	for _, n := range names {
+		keep[n] = true
+	}
+	out := tools[:0:0]
+	for _, t := range tools {
+		if keep[t.Name()] {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func dropToolNames(tools []actool.CoreTool, names []string) []actool.CoreTool {
@@ -520,12 +545,13 @@ func contains(ss []string, v string) bool {
 // (they only need the AssetStore); the exploration-graph tools refuse with a
 // clear message via ToolSet.needExploration. Binding one of them to a task-less
 // agent in the tools table is therefore a useless tool, not a crash.
-func buildDomainReg(as *db.AssetStore) map[string]actool.CoreTool {
+func buildDomainReg(as *db.AssetStore, hostEnv *agent.HostEnvCallbacks) map[string]actool.CoreTool {
 	if as == nil {
 		return nil
 	}
 	serverTS := agent.NewToolSet(nil, "")
 	serverTS.SetAssetStore(as, as.Companies())
+	serverTS.SetHostEnv(hostEnv)
 	reg := make(map[string]actool.CoreTool)
 	for _, t := range serverTS.AllDomainTools() {
 		reg[t.Name()] = t

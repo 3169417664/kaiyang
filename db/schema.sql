@@ -2139,3 +2139,10 @@ ALTER TABLE agent_profile_prompts
 ALTER TABLE llm_profiles DROP CONSTRAINT IF EXISTS llm_profiles_prompt_len_check;
 ALTER TABLE llm_profiles ADD CONSTRAINT llm_profiles_prompt_len_check
     CHECK (char_length(prompt) <= 65535);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-HOSTFIX  AI 环境修复（上游 Pojun v0.4.126）
+-- hostfix 会话是全局单线程：task 无关 + origin=hostenv 幂等复用。
+-- ══════════════════════════════════════════════════════════════════════════
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_conversations_origin ON conversations(agent_key, origin) WHERE origin <> '';

@@ -115,6 +115,9 @@ type ToolSet struct {
 	reviewEnabledFn func() bool
 	// executorKey 非空时当前 ToolSet 属于自定义执行器，可领取匹配意图。
 	executorKey string
+	// hostEnv 是「AI 环境修复」的宿主操作回调（hostfix agent 专用）。
+	// nil = 当前进程未装配（工具给可操作错误）；构造期不解引用，seed 壳安全。
+	hostEnv *HostEnvCallbacks
 	// kb 是知识库服务（nil=未启用）。
 	kb     *knowledge.Service
 	as     *db.AssetStore   // asset store (optional; nil = asset tools not available)
