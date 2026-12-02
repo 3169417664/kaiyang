@@ -472,6 +472,15 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 			req.Header.Set(t.sessionHeaderKey, sid)
 		}
 	}
+	// Some OpenAI-compatible gateways (vLLM-style) reject a streaming request
+	// whose Accept is only text/event-stream with 406. AntiFox v2.1.0 appends
+	// application/json to the SSE Accept; do the same centrally here so every
+	// provider/transport benefits, including SDK-internal retries.
+	if acc := req.Header.Get("Accept"); acc == "" {
+		req.Header.Set("Accept", "application/json")
+	} else if !strings.Contains(acc, "application/json") {
+		req.Header.Set("Accept", acc+", application/json")
+	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees
 	// them: norma builds the request body internally and decodes the SSE response
@@ -482,6 +491,16 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil {
 		return resp, err
+	}
+	// Surface Retry-After to the outer retry loop. The SDK may still retry
+	// internally first; the last header we saw is the best hint available once
+	// it gives up and returns an error.
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		if hint := retryAfterHintFromContext(req.Context()); hint != nil {
+			if d, ok := parseRetryAfterHeader(resp.Header.Get("Retry-After")); ok {
+				hint.Set(d)
+			}
+		}
 	}
 	// Tee rather than read: a 200 is an SSE stream that must keep streaming. The
 	// 429 branch below reads through this wrapper, so its body lands in the
