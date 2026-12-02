@@ -906,6 +906,13 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"servers": ms})
 }
 
+// pgListMCPPresets 返回「添加 MCP」表单的预设模板。预设只是模板：这里
+// 不创建服务器、不写 settings、也不返回任何真实凭据；用户确认后才会走
+// POST /api/mcp 落库。
+func (s *Server) pgListMCPPresets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"presets": mcpPresetsResponse()})
+}
+
 func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
