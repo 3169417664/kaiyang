@@ -55,6 +55,8 @@ type Conversation struct {
 	AgentKey     string     `json:"agent_key"`
 	Title        string     `json:"title"`
 	LLMProfileID *int64     `json:"llm_profile_id,omitempty"`
+	TaskID       *int64     `json:"task_id,omitempty"` // 非 nil = 任务绑定会话（规划纠偏等）
+	Origin       string     `json:"origin,omitempty"`  // 发起来源（plan_review / expert_manual / …）
 	Pinned       bool       `json:"pinned"`
 	PinnedAt     *time.Time `json:"pinned_at,omitempty"`
 	CreatedBy    string     `json:"created_by,omitempty"`
@@ -68,12 +70,12 @@ type ConversationPatch struct {
 	Pinned *bool
 }
 
-const convCols = `id, agent_key, title, llm_profile_id, pinned_at, COALESCE(created_by,''), created_at, updated_at`
+const convCols = `id, agent_key, title, llm_profile_id, task_id, COALESCE(origin,''), pinned_at, COALESCE(created_by,''), created_at, updated_at`
 
 func scanConv(row interface{ Scan(...any) error }) (Conversation, error) {
 	var c Conversation
 	var pinnedAt sql.NullTime
-	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &pinnedAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.AgentKey, &c.Title, &c.LLMProfileID, &c.TaskID, &c.Origin, &pinnedAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
 	if pinnedAt.Valid {
 		c.Pinned = true
 		c.PinnedAt = &pinnedAt.Time
@@ -102,6 +104,60 @@ func (d *DB) CreateConversationOwned(agentKey, title string, llmProfileID *int64
 	c, err := scanConv(tx.QueryRow(`
 INSERT INTO conversations(agent_key, title, llm_profile_id, created_by) VALUES ($1, $2, NULL, $3)
 RETURNING `+convCols, agentKey, title, strings.TrimSpace(createdBy)))
+	if err != nil {
+		return nil, err
+	}
+	if err := lockLLMProfileForReference(tx, llmProfileID); err != nil {
+		return nil, err
+	}
+	if llmProfileID != nil {
+		c, err = scanConv(tx.QueryRow(`UPDATE conversations SET llm_profile_id=$2
+WHERE id=$1 RETURNING `+convCols, c.ID, llmProfileID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// FindTaskConversation returns the most recent conversation bound to taskID with
+// the given agent key and origin, or nil when none exists. Used by the plan-review
+// drawer so repeated opens reuse one thread instead of creating duplicates.
+func (d *DB) FindTaskConversation(taskID int64, agentKey, origin string) (*Conversation, error) {
+	if taskID <= 0 || agentKey == "" {
+		return nil, nil
+	}
+	row := d.QueryRow(`SELECT `+convCols+` FROM conversations
+WHERE task_id=$1 AND agent_key=$2 AND origin=$3
+ORDER BY id DESC LIMIT 1`, taskID, agentKey, origin)
+	c, err := scanConv(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// CreateTaskConversation opens a conversation bound to a task ("task expert"). It
+// mirrors CreateConversation's profile-lock protocol; taskID<=0 falls back to an
+// ordinary thread so callers can use one code path.
+func (d *DB) CreateTaskConversation(agentKey, title string, llmProfileID *int64, taskID int64, origin string) (*Conversation, error) {
+	if taskID <= 0 {
+		return d.CreateConversation(agentKey, title, llmProfileID)
+	}
+	tx, err := d.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	c, err := scanConv(tx.QueryRow(`
+INSERT INTO conversations(agent_key, title, llm_profile_id, task_id, origin) VALUES ($1,$2,NULL,$3,$4)
+RETURNING `+convCols, agentKey, title, taskID, origin))
 	if err != nil {
 		return nil, err
 	}
