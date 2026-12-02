@@ -2317,3 +2317,10 @@ CREATE TABLE IF NOT EXISTS c2_events (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_c2_events_listener ON c2_events(listener_id, id DESC);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-HOSTFIX  AI 环境修复（上游 Pojun v0.4.126）
+-- hostfix 会话是全局单线程：task 无关 + origin=hostenv 幂等复用。
+-- ══════════════════════════════════════════════════════════════════════════
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_conversations_origin ON conversations(agent_key, origin) WHERE origin <> '';

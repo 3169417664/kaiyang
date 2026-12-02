@@ -47,6 +47,7 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
+  HostFixState,
   HostInstallSources,
   LocalProxyCandidate,
   MihomoStatus,
@@ -1280,6 +1281,9 @@ export const api = {
   hostenvInstallBatch: (ids: string[]) => post<InstallBatchResult>(`/hostenv/install-batch`, { ids }),
   hostenvJob: (jobId: string) => get<InstallJob>(`/hostenv/jobs/${jobId}`),
   hostenvCancel: (jobId: string) => post<{ ok: boolean }>(`/hostenv/jobs/${jobId}/cancel`, {}),
+  // AI 环境修复：幂等打开全局 hostfix 会话；POST 会带回组装好的首条消息。
+  hostFixStart: () => post<HostFixState>(`/hostenv/fix`, {}),
+  hostFixState: () => get<HostFixState>(`/hostenv/fix`),
   // 代理自测：proxy 传空串 + use_current=true 则测当前生效的代理
   hostenvProxyCheck: (proxy?: string, useCurrent?: boolean) =>
     post<ProxyCheckResult>(`/hostenv/proxy-check`, {

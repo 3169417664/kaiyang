@@ -98,3 +98,22 @@ func TestDecorateToolInjectsDefaults(t *testing.T) {
 		t.Errorf("limit = %v, want 9 (no override)", seen["limit"])
 	}
 }
+
+func TestHostEnvToolsBoundOnlyToHostfix(t *testing.T) {
+	seeds := BuiltinToolSeeds()
+	want := map[string]bool{"hostenv_inventory": false, "hostenv_install": false, "hostenv_job": false}
+	for _, s := range seeds {
+		if _, ok := want[s.Key]; !ok {
+			continue
+		}
+		want[s.Key] = true
+		if len(s.Agents) != 1 || s.Agents[0] != "hostfix" {
+			t.Errorf("%s agents = %v, want [hostfix]", s.Key, s.Agents)
+		}
+	}
+	for k, found := range want {
+		if !found {
+			t.Errorf("%s not seeded", k)
+		}
+	}
+}

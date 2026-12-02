@@ -143,6 +143,25 @@ ORDER BY id DESC LIMIT 1`, taskID, agentKey, origin)
 	return &c, nil
 }
 
+// FindOriginConversation returns the most recent task-less conversation for an
+// agent + origin. Used by the hostfix drawer so repeated opens reuse one thread.
+func (d *DB) FindOriginConversation(agentKey, origin string) (*Conversation, error) {
+	if agentKey == "" {
+		return nil, nil
+	}
+	row := d.QueryRow(`SELECT `+convCols+` FROM conversations
+WHERE task_id IS NULL AND agent_key=$1 AND COALESCE(origin,'')=$2
+ORDER BY id DESC LIMIT 1`, agentKey, origin)
+	c, err := scanConv(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
 // CreateTaskConversation opens a conversation bound to a task ("task expert"). It
 // mirrors CreateConversation's profile-lock protocol; taskID<=0 falls back to an
 // ordinary thread so callers can use one code path.
@@ -158,6 +177,37 @@ func (d *DB) CreateTaskConversation(agentKey, title string, llmProfileID *int64,
 	c, err := scanConv(tx.QueryRow(`
 INSERT INTO conversations(agent_key, title, llm_profile_id, task_id, origin) VALUES ($1,$2,NULL,$3,$4)
 RETURNING `+convCols, agentKey, title, taskID, origin))
+	if err != nil {
+		return nil, err
+	}
+	if err := lockLLMProfileForReference(tx, llmProfileID); err != nil {
+		return nil, err
+	}
+	if llmProfileID != nil {
+		c, err = scanConv(tx.QueryRow(`UPDATE conversations SET llm_profile_id=$2
+WHERE id=$1 RETURNING `+convCols, c.ID, llmProfileID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// CreateOriginConversation opens a task-less conversation tagged with an origin
+// (全局专用通道，如 hostenv AI 修复)。created_by 为空 = 系统创建，按管理员语义
+// 处理（hostfix 的宿主安装工具只对管理员运行开放）。
+func (d *DB) CreateOriginConversation(agentKey, title string, llmProfileID *int64, origin string) (*Conversation, error) {
+	tx, err := d.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	c, err := scanConv(tx.QueryRow(`
+INSERT INTO conversations(agent_key, title, llm_profile_id, origin) VALUES ($1,$2,NULL,$3)
+RETURNING `+convCols, agentKey, title, origin))
 	if err != nil {
 		return nil, err
 	}
