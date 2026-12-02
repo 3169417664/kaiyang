@@ -122,8 +122,7 @@ func downloadOnce(ctx context.Context, c *http.Client, rawURL, dst string, size 
 
 		// rawURL 已经过 checkURLCtx / embeddedGitHubURL / mirrorChecker 约束，
 		// 重定向每一跳同样校验；这里抑制的是 CodeQL 对自定义镜像的误报。
-		// codeql[go/request-forgery]
-		resp, err := c.Do(req)
+		resp, err := c.Do(req) // codeql[go/request-forgery]
 		if err != nil {
 			return "", false, err
 		}

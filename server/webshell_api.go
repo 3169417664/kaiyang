@@ -399,8 +399,7 @@ func (s *Server) webshellHTTPClient(timeout time.Duration) *http.Client {
 	}
 	// 已拿下的目标常见自签/IP 证书；WebShell 通道的信任边界是凭据与出口，
 	// 不是目标证书链。仅管理员/operator 登记的目标可达此路径。
-	// codeql[go/disabled-certificate-check] 已授权目标的自签/IP 证书不是信任边界
-	tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec
+	tr.TLSClientConfig.InsecureSkipVerify = true // codeql[go/disabled-certificate-check]
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
 
@@ -465,8 +464,7 @@ func (s *Server) execWebshellCommand(ctx context.Context, x *webshellRow, credID
 	hr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := s.webshellHTTPClient(30 * time.Second)
 	started := time.Now()
-	// codeql[go/request-forgery]
-	resp, err := client.Do(hr)
+	resp, err := client.Do(hr) // codeql[go/request-forgery]
 	if err != nil {
 		msg := fmt.Sprintf("请求失败: %v", err)
 		_ = s.recordWebshellAudit(x, actor, command, 0, x.Method, targetURL, "", msg, time.Since(started))
