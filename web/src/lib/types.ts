@@ -799,8 +799,6 @@ export interface Conversation {
   origin?: string; // 发起来源（plan_review / expert_manual / …）
   pinned?: boolean;
   pinned_at?: string | null;
-  /** 发起来源（如 hostenv=宿主环境 AI 修复）；空=普通对话。 */
-  origin?: string;
   created_at: string;
   updated_at: string;
 }
