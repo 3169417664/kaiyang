@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,6 +77,74 @@ const (
 )
 
 var relCache = &releaseCache{}
+
+// settingUpdateMirrors 是镜像前缀候选（逗号/换行分隔；空=只用内置探测表）。
+// 只作用于 zip 资产下载；SHA256SUMS 恒走官方源，镜像内容必须能通过官方
+// 摘要校验才落盘。
+const settingUpdateMirrors = "update_mirrors"
+
+// updateMirrors 返回镜像前缀候选清单：用户配置在前、内置探测表补位（去重，
+// 总数上限 8）。每项是 https://host 形式的前缀，实际拼法与白名单校验见
+// selfupdate/mirror.go。
+func (s *Server) updateMirrors() []string {
+	out := make([]string, 0, 8)
+	seen := map[string]bool{}
+	add := func(m string) {
+		m = strings.TrimRight(strings.TrimSpace(m), "/")
+		if m == "" || !strings.HasPrefix(m, "https://") || seen[m] || len(m) > 128 {
+			return
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	if s != nil && s.m != nil && s.m.pg != nil {
+		if raw, ok, _ := s.m.pg.GetSetting(settingUpdateMirrors); ok {
+			for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+				add(part)
+			}
+		}
+	}
+	for _, m := range selfupdate.BuiltinMirrors() {
+		add(m)
+	}
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
+}
+
+// saveUpdateMirrors 校验并保存镜像前缀清单；空串=清除（回到内置探测表）。
+func (s *Server) saveUpdateMirrors(raw string) error {
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if len(part) > 128 || strings.ContainsAny(part, " \t") {
+			return fmt.Errorf("镜像前缀必须是 https://host 形式（不含空白）：%q", part)
+		}
+		u, err := url.Parse(part)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" {
+			return fmt.Errorf("镜像前缀必须是 https://host 形式：%q", part)
+		}
+	}
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return errors.New("设置存储不可用")
+	}
+	if err := s.m.pg.SetSetting(settingUpdateMirrors, strings.TrimSpace(raw)); err != nil {
+		return err
+	}
+	relCache.invalidate()
+	return nil
+}
+
+// invalidate 清空缓存：切换更新镜像/代理后下一次检查/下载必须立即回源，
+// 否则旧配置留下的错误要等 2 分钟、成功结果要等 30 分钟才失效。
+func (c *releaseCache) invalidate() {
+	c.mu.Lock()
+	c.rel, c.err, c.at = nil, nil, time.Time{}
+	c.mu.Unlock()
+}
 
 // get 返回最新 Release，命中缓存则不访问网络。
 //
@@ -225,8 +295,23 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 		"rolled_back": boot.RolledBack,
 	}
 
+	// 镜像前缀：原值回填 + 生效清单数量（含内置探测表），给设置卡展示。
+	savedMirrors := ""
+	if s.m != nil && s.m.pg != nil {
+		if raw, ok, _ := s.m.pg.GetSetting(settingUpdateMirrors); ok {
+			savedMirrors = raw
+		}
+	}
+	out["update_mirrors"] = savedMirrors
+	out["update_mirrors_effective"] = s.updateMirrors()
+
 	// 顶栏提示走缓存（默认）；用户点"检查更新"时带 force=1 强制回源。
 	force := r.URL.Query().Get("force") != ""
+	// 复用 vulnintel 的 GitHub token 给更新检查——同一套凭据，同一类 API 限流。
+	// 每次调用读（设置页保存 token 后立即生效），空值回退匿名 60/hour。
+	if s.m != nil && s.m.pg != nil {
+		selfupdate.SetGitHubToken(settingString(s.m.pg, settingVulnIntelGitHubToken))
+	}
 	client := selfupdate.NewClient(s.maintenanceProxy())
 	rel, err := relCache.get(r.Context(), client, force)
 	if err != nil {
@@ -270,12 +355,20 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 	current := BuildVersion
 
-	// 走缓存：确保装上的就是用户在界面上看到并确认的那个版本。
+	// 走缓存：确保装上的就是用户在界面上看到并确认的那个版本。但缓存里是
+	// 失败结果（2 分钟错误 TTL）时不该把 502 直接甩给用户——强刷一次，
+	// 网络已恢复时这一步就能救回来。
+	if s.m != nil && s.m.pg != nil {
+		selfupdate.SetGitHubToken(settingString(s.m.pg, settingVulnIntelGitHubToken))
+	}
 	client := selfupdate.NewClient(s.maintenanceProxy())
 	rel, err := relCache.get(r.Context(), client, false)
 	if err != nil {
-		writeErr(w, 502, err.Error())
-		return
+		rel, err = relCache.get(r.Context(), client, true)
+		if err != nil {
+			writeErr(w, 502, err.Error())
+			return
+		}
 	}
 	cmp, comparable := selfupdate.CompareVersions(current, rel.TagName)
 	if !comparable {
@@ -294,7 +387,7 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		// 刻意用 s.ctx 而不是请求的 ctx：HTTP 响应一返回请求就结束了，
 		// 挂在它上面下载会立刻被取消。
-		err := selfupdate.Stage(s.ctx, client, rel, current, func(ph selfupdate.Phase, pct int, msg string) {
+		err := selfupdate.Stage(s.ctx, client, rel, s.updateMirrors(), current, func(ph selfupdate.Phase, pct int, msg string) {
 			updHub.publish(ph, pct, msg)
 		})
 		updHub.finish(err)

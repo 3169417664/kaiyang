@@ -38,13 +38,15 @@ const scriptInstallTimeout = "900"
 
 const (
 	// execWaitDelay 是 cmd.Wait 在进程退出/取消后继续等 I/O 管道关闭的上限。
+	//
 	// 安装命令的 stdout/stderr 接的是内存 logWriter（非 *os.File），Go 会建
 	// os.Pipe 并由 goroutine 拷贝；孙进程继承写端时，不设这个上限 Wait 会一直
-	// 等管道 EOF，任务与容量 1 的安装队列随之卡死。
+	// 等管道 EOF，任务与容量 1 的安装队列随之卡死（2026-11-28 审计确认）。
 	execWaitDelay = 10 * time.Second
 
-	// cancelWaitTimeout 是取消后等待进程组真正消失的上限：SIGKILL 只是入队，
-	// 不等退出就放行下一次安装会撞上残留的 apt/dpkg 锁。
+	// cancelWaitTimeout 是取消后等待进程组真正消失的上限，与主服务
+	// jobWaitGone 的 2s 口径一致：SIGKILL 只是入队，不等退出就放行下一次
+	// 安装会撞上残留的 apt/dpkg 锁。
 	cancelWaitTimeout = 2 * time.Second
 )
 
@@ -190,8 +192,8 @@ func (s *Server) start(parent context.Context, toolID, proxy string, sources Ins
 	s.logger.Printf("[audit] install start job=%s tool=%s proxy=%q", j.ID, tool.ID, cleanProxy)
 	go func() {
 		defer cancel()
-		// 排队等令牌时要能被取消：无条件阻塞发送会让被取消的任务只能等前一个
-		// 任务释放令牌后才走到检查点，用户看到的是「取消无效」。
+		// 排队等令牌时要能被取消：原来是无条件阻塞发送，被取消的任务只能
+		// 等前一个任务释放令牌后才走到检查点，用户看到的是「取消无效」。
 		select {
 		case s.sem <- struct{}{}:
 		case <-ctx.Done():
@@ -220,8 +222,9 @@ func (s *Server) start(parent context.Context, toolID, proxy string, sources Ins
 			j.setState(StateFailed)
 			j.append(fmt.Sprintf("[fail] %v\n", err))
 		default:
-			// 命令退出 0 不等于工具可用：脚本可能静默失败或装到 PATH 之外。
-			// 不复检的话，任务显示「安装完成」而体检页继续显示缺失，用户会反复点安装。
+			// 命令退出 0 不等于工具可用：脚本可能静默失败、装到 PATH 之外，
+			// 或装完仍是旧版本。不复检的话，任务显示「安装完成」而体检页
+			// 继续显示缺失，用户会反复点安装（2026-11-28 审计发现的死循环）。
 			if !tool.AvailableInPath() {
 				err = fmt.Errorf("%s 安装命令已结束，但工具仍不可用", tool.Name)
 				j.setErr(err)
@@ -258,11 +261,10 @@ func (s *Server) List() []*Job {
 }
 
 // Cancel 取消任务。
-// Cancel 取消任务。
 //
-// 取消要「用户意图 + 立即可见」：这里同时把状态落到 cancelled，前端下一次轮询
-// 就能看到；进程树的清理由 execLogged 的进程组 kill + WaitDelay 保证。已处于
-// 终态的任务保持幂等（返回 true、不改状态）。
+// 取消要「用户意图 + 立即可见」：这里同时把状态落到 cancelled，前端下一次
+// 轮询就能看到；进程树的清理由 execLogged 的进程组 kill + WaitDelay 保证。
+// 已处于终态的任务保持幂等（返回 true、不改状态），调用方应读快照判断真实状态。
 func (s *Server) Cancel(id string) bool {
 	s.mu.Lock()
 	j, ok := s.jobs[id]
@@ -307,11 +309,16 @@ func (s *Server) run(ctx context.Context, j *Job, tool hosttools.Tool, proxy str
 }
 
 // execLogged 执行一条命令,输出实时追加到任务日志。
+//
+// 取消语义（2026-11-28 修复）：
+//   - 命令自成进程组，取消时杀整组——否则只杀直接子进程（script 类下是
+//     timeout），sh/curl/npm 等孙进程会成孤儿继续以 root 写系统。
+//   - 显式设置 WaitDelay：孙进程继承并持有 stdout/stderr 写端时，Wait 不会
+//     无限等管道 EOF，任务和串行安装队列不会被永久卡住。
+//   - 取消后等待进程组退出（有界），避免下一次安装撞上残留的 apt/dpkg 锁。
 func (s *Server) execLogged(ctx context.Context, j *Job, name string, argv []string, env []string) (int, error) {
 	j.append(fmt.Sprintf("$ %s %s\n", name, strings.Join(argv, " ")))
 	cmd := exec.CommandContext(ctx, name, argv...)
-	// 文件注释见 proc_unix.go：命令自成进程组，取消时杀整组；WaitDelay 防止
-	// 孙进程持有管道写端把 Wait 永久挂住。
 	cmd.SysProcAttr = processGroupAttr()
 	cmd.Cancel = func() error { return killProcessGroup(cmd.Process) }
 	cmd.WaitDelay = execWaitDelay
@@ -915,8 +922,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /self-upgrade", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Tag   string `json:"tag"`
-			Proxy string `json:"proxy"`
+			Tag     string   `json:"tag"`
+			Proxy   string   `json:"proxy"`
+			Mirrors []string `json:"mirrors"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&req); err != nil {
 			writeJSON(w, 400, map[string]any{"error": "请求体不是合法 JSON"})
@@ -937,6 +945,10 @@ func (s *Server) Handler() http.Handler {
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return
 		}
+		// 镜像前缀只影响 zip 从哪下，不影响内容判定（SHA256SUMS 恒走官方源，
+		// 校验不过拒绝落盘），主程序递来的清单可以放心用；但仍要收口形态：
+		// 仅 https 前缀、去空、数量上限（sanitizeMirrors 在 selfupgrade.go）。
+		cleanMirrors := sanitizeMirrors(req.Mirrors)
 		if !s.upgrading.CompareAndSwap(false, true) {
 			writeJSON(w, 409, map[string]any{"error": "已有一个自我换装在进行中"})
 			return
@@ -944,7 +956,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 202, map[string]any{"ok": true, "target": req.Tag})
 		// 用进程级 ctx：请求一返回它就被取消，下载会当场中断（同一课踩过一次）。
 		go func() {
-			if err := s.UpgradeSelf(s.base, req.Tag, cleanProxy); err != nil {
+			if err := s.UpgradeSelf(s.base, req.Tag, cleanProxy, cleanMirrors); err != nil {
 				log.Printf("[hostd] 自我换装失败：%v", err)
 				s.upgrading.Store(false)
 				return
