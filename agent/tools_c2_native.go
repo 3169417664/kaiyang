@@ -38,7 +38,13 @@ var nativeC2 NativeC2Store
 
 func SetNativeC2Store(s NativeC2Store) { nativeC2 = s }
 
-func (t *ToolSet) c2nUnavailable() (actool.Result, bool) {
+// c2nUnavailable 是原生 C2 工具的统一闸门：未初始化 / 无任务上下文 /
+// 非管理员发起的运行一律拒绝（fail-closed）。与 HTTP 面 /api/c2n/* 的
+// admin-only 映射一致——工具被误绑到非管理员任务也拿不到任何 C2 能力。
+func (t *ToolSet) c2nUnavailable(ctx context.Context) (actool.Result, bool) {
+	if !RunAdminFrom(ctx) {
+		return actool.Errorf("原生 C2 仅管理员可用"), true
+	}
 	if nativeC2 == nil {
 		return actool.Errorf("原生 C2 未启用（服务端未初始化）"), true
 	}
@@ -58,7 +64,7 @@ func (t *ToolSet) c2ListenerCreate() actool.CoreTool {
 			"base_url":  str("植入体回连的基地址，如 https://c2.example.com:8443（必填）"),
 		}, "port", "base_url"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			var a struct {
@@ -81,7 +87,7 @@ func (t *ToolSet) c2ListenerStart() actool.CoreTool {
 	return writeTool("c2_listener_start", "启动一个已存在但未运行的原生 C2 监听器。",
 		obj(map[string]any{"listener_id": idp("监听器 id")}, "listener_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			id := c2Pid(in, "listener_id")
@@ -99,7 +105,7 @@ func (t *ToolSet) c2ListenerStop() actool.CoreTool {
 	return writeTool("c2_listener_stop", "停止一个原生 C2 监听器；已上线会话标记 offline，历史保留。",
 		obj(map[string]any{"listener_id": idp("监听器 id")}, "listener_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			id := c2Pid(in, "listener_id")
@@ -123,7 +129,7 @@ func (t *ToolSet) c2Payload() actool.CoreTool {
 			"ttl_minutes": intp("载荷有效期（分钟），默认 1440，最大 43200"),
 		}, "listener_id", "os"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			var a struct {
@@ -149,7 +155,7 @@ func (t *ToolSet) c2Sessions() actool.CoreTool {
 	return readTool("c2_sessions", "列出一个监听器（或本任务全部）的原生 C2 会话：主机/用户/OS/最后心跳/状态（pending=待审批）。",
 		obj(map[string]any{"listener_id": idp("可选：只看某个监听器的会话")}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			rows, err := nativeC2.C2ListSessions(ctx, t.taskID, c2Pid(in, "listener_id"))
@@ -169,7 +175,7 @@ func (t *ToolSet) c2SessionApprove() actool.CoreTool {
 			"approve":    map[string]any{"type": "boolean", "description": "true=批准上线，false=拒绝（终态）"},
 		}, "session_id", "approve"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			var a struct {
@@ -203,7 +209,7 @@ func (t *ToolSet) c2Task() actool.CoreTool {
 			"require_approval": map[string]any{"type": "boolean", "description": "true=等待审批后再下发"},
 		}, "session_id", "command"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			var a struct {
@@ -228,7 +234,7 @@ func (t *ToolSet) c2Tasks() actool.CoreTool {
 	return readTool("c2_tasks", "查看一条原生 C2 会话的任务历史（状态/审批/输出）。",
 		obj(map[string]any{"session_id": idp("C2 会话 id")}, "session_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			rows, err := nativeC2.C2ListTasks(ctx, t.taskID, c2Pid(in, "session_id"))
@@ -246,7 +252,7 @@ func (t *ToolSet) c2TaskApprove() actool.CoreTool {
 			"approve": map[string]any{"type": "boolean", "description": "true=批准，false=拒绝"},
 		}, "task_id", "approve"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			var a struct {
@@ -269,7 +275,7 @@ func (t *ToolSet) c2TaskCancel() actool.CoreTool {
 	return writeTool("c2_task_cancel", "取消一条尚未完成的原生 C2 任务。",
 		obj(map[string]any{"task_id": idp("任务行 id")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			id := c2Pid(in, "task_id")
@@ -287,7 +293,7 @@ func (t *ToolSet) c2Events() actool.CoreTool {
 	return readTool("c2_events", "查看原生 C2 事件（启动/停止/上线/任务/审批/错误）。",
 		obj(map[string]any{"listener_id": idp("可选：只看某个监听器")}),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
-			if r, bad := t.c2nUnavailable(); bad {
+			if r, bad := t.c2nUnavailable(ctx); bad {
 				return r, nil
 			}
 			rows, err := nativeC2.C2ListEvents(ctx, t.taskID, c2Pid(in, "listener_id"))

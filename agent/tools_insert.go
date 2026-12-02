@@ -738,6 +738,10 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
 		// Payload Lab：模板/编码/哈希/自检（admin-only + 默认只绑主 agent）。
 		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
+		// 原生 C2（admin-only + 默认只绑主 agent）。
+		t.c2ListenerCreate(), t.c2ListenerStart(), t.c2ListenerStop(), t.c2Payload(),
+		t.c2Sessions(), t.c2SessionApprove(), t.c2Task(), t.c2Tasks(),
+		t.c2TaskApprove(), t.c2TaskCancel(), t.c2Events(),
 		// http_probe（v0.4.27）：批量探活领域工具——替代逐条手写 curl（任务 5 实测
 		// Bash 占 tool_use 57%、curl 2750 次），一次往返拿整批紧凑摘要。
 		t.httpProbe(),
@@ -814,6 +818,10 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
 		// Payload Lab：模板/编码/哈希/自检（admin-only + 默认只绑主 agent）。
 		t.payloadList(), t.payloadGenerate(), t.payloadScan(),
+		// 原生 C2（admin-only + 默认只绑主 agent）。
+		t.c2ListenerCreate(), t.c2ListenerStart(), t.c2ListenerStop(), t.c2Payload(),
+		t.c2Sessions(), t.c2SessionApprove(), t.c2Task(), t.c2Tasks(),
+		t.c2TaskApprove(), t.c2TaskCancel(), t.c2Events(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),

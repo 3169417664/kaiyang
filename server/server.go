@@ -1168,6 +1168,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/payload-lab/builds", s.payloadLabBuilds)
 	mux.HandleFunc("GET /api/payload-lab/builds/{id}/download", s.payloadLabDownload)
 	mux.HandleFunc("POST /api/payload-lab/scan", s.payloadLabScan)
+	// 原生 C2（HTTP Beacon / 脚本植入体；admin-only，映射见 rbac_enforce.go）。
+	// 公网 beacon 端点在监听器自己的端口上，不经过 requireAuth；这里全部是
+	// 管理员 JWT 接口。注册只落 pending，必须 approve 才上线。
+	mux.HandleFunc("GET /api/c2n/listeners", s.c2ListListeners)
+	mux.HandleFunc("POST /api/c2n/listeners", s.c2CreateListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/start", s.c2StartListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/stop", s.c2StopListener)
+	mux.HandleFunc("DELETE /api/c2n/listeners/{id}", s.c2DeleteListener)
+	mux.HandleFunc("POST /api/c2n/listeners/{id}/payload", s.c2GeneratePayload)
+	mux.HandleFunc("GET /api/c2n/sessions", s.c2ListSessions)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/approve", s.c2SessionApprove)
+	mux.HandleFunc("GET /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/sessions/{id}/tasks", s.c2SessionTasks)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/approve", s.c2TaskApprove)
+	mux.HandleFunc("POST /api/c2n/tasks/{id}/cancel", s.c2TaskCancel)
+	mux.HandleFunc("GET /api/c2n/events", s.c2ListEvents)
 	mux.HandleFunc("GET /api/listeners", s.listenerList)
 	mux.HandleFunc("POST /api/listeners", s.listenerStart)
 	mux.HandleFunc("GET /api/listeners/{name}", s.listenerSessions)

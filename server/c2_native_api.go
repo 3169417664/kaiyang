@@ -22,6 +22,17 @@ import (
 // 公开版审批边界：植入体注册是 pending，管理员通过
 // POST /api/c2n/sessions/{id}/approve 批准/拒绝；拒绝置终态并写事件。
 
+// c2Enabled 是所有 /api/c2n/* 的统一前置：PG 或 vault 不可用时 manager 为
+// nil，此时不开端口、不起 goroutine，接口一律返回「未启用」而不是空列表
+// 或 500（空列表会让前端误以为「配置好了但还没有监听器」）。
+func (s *Server) c2Enabled(w http.ResponseWriter) bool {
+	if s.c2native == nil {
+		writeErr(w, http.StatusServiceUnavailable, "原生 C2 未启用（需要 PostgreSQL 与凭据保险库）")
+		return false
+	}
+	return true
+}
+
 func c2RandHex(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
@@ -31,6 +42,9 @@ func c2RandHex(n int) string {
 }
 
 func (s *Server) c2ListListeners(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64)
 	rows, err := s.m.pg.ListC2Listeners(taskID)
 	if err != nil {
@@ -41,8 +55,7 @@ func (s *Server) c2ListListeners(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2CreateListener(w http.ResponseWriter, r *http.Request) {
-	if s.c2native == nil {
-		writeErr(w, http.StatusServiceUnavailable, "原生 C2 未初始化")
+	if !s.c2Enabled(w) {
 		return
 	}
 	var req struct {
@@ -112,11 +125,10 @@ func (s *Server) c2CreateListener(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2StartListener(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if s.c2native == nil {
-		writeErr(w, http.StatusServiceUnavailable, "原生 C2 未初始化")
+	if !s.c2Enabled(w) {
 		return
 	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	l, err := s.m.pg.GetC2Listener(id)
 	if err != nil {
 		writeInternalError(w, "api", err)
@@ -134,11 +146,10 @@ func (s *Server) c2StartListener(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2StopListener(w http.ResponseWriter, r *http.Request) {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if s.c2native == nil {
-		writeErr(w, http.StatusServiceUnavailable, "原生 C2 未初始化")
+	if !s.c2Enabled(w) {
 		return
 	}
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	l, err := s.m.pg.GetC2Listener(id)
 	if err != nil {
 		writeInternalError(w, "api", err)
@@ -156,6 +167,9 @@ func (s *Server) c2StopListener(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2DeleteListener(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	l, err := s.m.pg.GetC2Listener(id)
 	if err != nil {
@@ -184,6 +198,9 @@ func (s *Server) c2DeleteListener(w http.ResponseWriter, r *http.Request) {
 // its hash and returns the rendered script once. Neither secret nor token is
 // stored in plaintext or returned again.
 func (s *Server) c2GeneratePayload(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	if s.vault == nil {
 		writeErr(w, http.StatusServiceUnavailable, "凭据保险库未初始化，无法生成载荷")
 		return
@@ -209,6 +226,9 @@ func (s *Server) c2GeneratePayload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2ListSessions(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	taskID, _ := strconv.ParseInt(r.URL.Query().Get("task_id"), 10, 64)
 	listenerID, _ := strconv.ParseInt(r.URL.Query().Get("listener_id"), 10, 64)
 	rows, err := s.m.pg.ListC2Sessions(taskID, listenerID)
@@ -222,8 +242,7 @@ func (s *Server) c2ListSessions(w http.ResponseWriter, r *http.Request) {
 // c2SessionApprove 批准/拒绝一条待审批的植入体会话（公开版审批边界）。
 // 拒绝置终态 rejected 并丢弃会话密钥，不留假回执；两者都写 approval 事件。
 func (s *Server) c2SessionApprove(w http.ResponseWriter, r *http.Request) {
-	if s.c2native == nil {
-		writeErr(w, http.StatusServiceUnavailable, "原生 C2 未初始化")
+	if !s.c2Enabled(w) {
 		return
 	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -259,12 +278,11 @@ func (s *Server) c2SessionApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2SessionTasks(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if r.Method == http.MethodPost {
-		if s.c2native == nil {
-			writeErr(w, http.StatusServiceUnavailable, "原生 C2 未初始化")
-			return
-		}
 		var req struct {
 			Command         string `json:"command"`
 			RequireApproval bool   `json:"require_approval"`
@@ -303,6 +321,9 @@ func (s *Server) c2SessionTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2TaskApprove(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var req struct {
 		Approve bool `json:"approve"`
@@ -353,6 +374,9 @@ func (s *Server) c2TaskApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2TaskCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	exists, err := s.m.pg.C2TaskExists(id)
 	if err != nil {
@@ -371,6 +395,9 @@ func (s *Server) c2TaskCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) c2ListEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.c2Enabled(w) {
+		return
+	}
 	listenerID, _ := strconv.ParseInt(r.URL.Query().Get("listener_id"), 10, 64)
 	rows, err := s.m.pg.ListC2Events(listenerID, 200)
 	if err != nil {

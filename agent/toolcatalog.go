@@ -67,6 +67,11 @@ var defaultUnbound = map[string]bool{}
 var mainAgentOnly = map[string]bool{
 	// Payload Lab（上游 v0.4.124）
 	"payload_list": true, "payload_generate": true, "payload_scan": true,
+	// 原生 C2（上游 v0.4.124）：监听器/载荷/会话/审批/任务/事件
+	"c2_listener_create": true, "c2_listener_start": true, "c2_listener_stop": true,
+	"c2_payload": true, "c2_sessions": true, "c2_session_approve": true,
+	"c2_task": true, "c2_tasks": true, "c2_task_approve": true, "c2_task_cancel": true,
+	"c2_events": true,
 }
 
 // BuiltinToolSeeds 把各 agent 的内置工具集去重合并成 seed 列表：同名工具（如 list_assets
