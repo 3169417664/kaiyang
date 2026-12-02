@@ -169,11 +169,13 @@ func (m *Manager) StopHTTP(ctx context.Context, listenerID int64) error {
 	m.mu.Lock()
 	hl := m.listeners[listenerID]
 	delete(m.listeners, listenerID)
-	var dead []string
 	for sid, s := range m.sessions {
 		if s.ListenerID == listenerID {
-			dead = append(dead, sid)
 			delete(m.sessions, sid)
+			// 会话密钥已丢弃，重放游标也必须一起清掉；否则 seqs 会随注册次数
+			// 只增不减。ReplayGuard 本身无锁，必须在 m.mu 内调用（与 NextSeq/
+			// UseNonce 的锁纪律一致），否则与并发 poll/result 构成数据竞争。
+			m.guard.ForgetSession(sid)
 		}
 	}
 	m.mu.Unlock()
@@ -181,10 +183,6 @@ func (m *Manager) StopHTTP(ctx context.Context, listenerID int64) error {
 		_ = hl.srv.Close()
 	}
 	_ = m.pg.SetC2ListenerStatus(listenerID, "stopped")
-	for _, sid := range dead {
-		// 会话密钥已丢弃，重放游标也必须一起清掉；否则 seqs 会随注册次数只增不减。
-		m.guard.ForgetSession(sid)
-	}
 	_, err := m.pg.Exec(`UPDATE c2_sessions SET status='offline' WHERE listener_id=$1 AND status IN ('online','pending')`, listenerID)
 	// 会话已经不可用，挂在它上面的 pending/delivered 任务永远不会再有结果；
 	// 不置终态会让 UI 一直显示「待下发/已下发」，也挡住任务列表的清理。
@@ -331,18 +329,15 @@ func (m *Manager) RejectSession(ctx context.Context, sessionDBID int64) error {
 		return err
 	}
 	m.mu.Lock()
-	var sid string
 	for s, cand := range m.sessions {
 		if cand.DBID == sessionDBID {
-			sid = s
 			delete(m.sessions, s)
+			// ReplayGuard 无内部锁：游标回收必须与 NextSeq/UseNonce 同锁。
+			m.guard.ForgetSession(s)
 			break
 		}
 	}
 	m.mu.Unlock()
-	if sid != "" {
-		m.guard.ForgetSession(sid)
-	}
 	m.event(listenerID, sessionDBID, "warn", "approval",
 		fmt.Sprintf("会话 #%d (%s) 已拒绝（终态）", sessionDBID, host))
 	return nil
@@ -485,6 +480,20 @@ func (m *Manager) touchSession(sid string, s *sessionState) {
 	m.mu.Unlock()
 }
 
+// sessionApproved reads the in-memory approval flag under the manager lock.
+// approved is written by ApproveSession under m.mu; an unlocked read from the
+// poll/result handlers is a data race and could also observe a stale false
+// right after approval.
+func (m *Manager) sessionApproved(sid string, s *sessionState) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.sessions[sid]
+	if !ok || cur != s {
+		return false
+	}
+	return s.approved
+}
+
 func (m *Manager) handlePoll(listener *db.C2Listener) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -529,7 +538,7 @@ func (m *Manager) handlePoll(listener *db.C2Listener) http.HandlerFunc {
 		m.touchSession(sid, s)
 		// 未审批的会话照常续心跳（pending 列表能看到它是活的），但不下发任何任务：
 		// 审批是能力边界，等待审批期间对植入体只表现为「没有任务」。
-		if !s.approved {
+		if !m.sessionApproved(sid, s) {
 			_ = m.pg.TouchC2Session(s.DBID, s.Remote, "pending")
 			resp, _ := json.Marshal(map[string]any{"ts": time.Now().Unix(), "tasks": []any{}, "pending": true})
 			sealed, serr := protocol.Seal(s.Key, resp)
@@ -613,6 +622,12 @@ func (m *Manager) handleResult(listener *db.C2Listener) http.HandlerFunc {
 		}
 		if !m.envelopeSeqOK(s, sid, env.Seq) {
 			http.Error(w, "replay", http.StatusUnauthorized)
+			return
+		}
+		// 未审批的会话不能回传结果：审批是能力边界，结果通道同样属于能力面。
+		// （正常路径下 pending 会话拿不到任务，这里是纵深防御。）
+		if !m.sessionApproved(sid, s) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		m.touchSession(sid, s)
