@@ -4,4 +4,8 @@
 paths = [
   '''agent/tools_miniapp_test\.go''',
   '''skills/mini-program/scripts/wxapkg_fixture\.py''',
+  # Payload Lab 自检测试用「私钥头」作为待拦截样本，不是真实密钥。
+  '''payload/payload_test\.go''',
+  '''server/payload_lab_test\.go''',
+  '''server/c2_native_disabled_test\.go''',
 ]
