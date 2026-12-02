@@ -399,7 +399,8 @@ func (s *Server) webshellHTTPClient(timeout time.Duration) *http.Client {
 	}
 	// 已拿下的目标常见自签/IP 证书；WebShell 通道的信任边界是凭据与出口，
 	// 不是目标证书链。仅管理员/operator 登记的目标可达此路径。
-	tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec // codeql[go/disabled-certificate-check]
+	// codeql[go/disabled-certificate-check] 已授权目标的自签/IP 证书不是信任边界
+	tr.TLSClientConfig.InsecureSkipVerify = true //nolint:gosec
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
 
@@ -457,13 +458,14 @@ func (s *Server) execWebshellCommand(ctx context.Context, x *webshellRow, credID
 	defer cancel()
 	// targetURL 来自管理员/operator 登记并显式勾选「已授权」的 WebShell 记录，
 	// 不是匿名输入；仍拒绝云元数据等明显越界目标（validateWebshellTarget）。
-	hr, err := http.NewRequestWithContext(cctx, x.Method, targetURL, strings.NewReader(body)) // codeql[go/request-forgery]
+	hr, err := http.NewRequestWithContext(cctx, x.Method, targetURL, strings.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
 	hr.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := s.webshellHTTPClient(30 * time.Second)
 	started := time.Now()
+	// codeql[go/request-forgery]
 	resp, err := client.Do(hr)
 	if err != nil {
 		msg := fmt.Sprintf("请求失败: %v", err)
