@@ -1,0 +1,76 @@
+# 任务执行沙箱验证记录（2026-12-04）
+
+分支：`feat/sandbox-countermeasures`（未推送）
+基线：`d29656d` → `feat/sandbox-countermeasures`
+
+## 实现摘要
+
+- `third_party/norma`：Apache-2.0 fork，新增 `tool.SandboxCommand` 钩子；Bash、后台 task、PTY shell 三路径统一走钩子，nil 时行为不变。
+- `sandbox/`：bubblewrap 一次性 namespace、host lane（nmap/masscan 纯扫描）、off/warn/enforce、TaskRoot 校验、启动 Probe。
+- KAIYANG 集成：`server/sandbox_settings.go`、`/api/sandbox`、设置页卡片、`job_start`、自定义脚本工具、git 垫片、LibreOffice safe mode、ImageMagick 限额。
+- 环境：`SandboxEnv` allowlist、`ARTEX_CANARY` 值清洗；Docker/compose/install 安装 bwrap；systemd 放开 user namespace。
+
+## 已完成的 Linux 验证（192.168.127.135）
+
+环境：Ubuntu 24.04，bubblewrap 0.9.0，`kernel.unprivileged_userns_clone=1`，`kernel.apparmor_restrict_unprivileged_userns=0`（install 的 sysctl drop-in）。
+
+### 沙箱包 / API
+
+- `GET /api/sandbox` 返回 `bwrap_ok=true`，`mode=enforce`，`task_root=<data>/tasks`。
+- `PUT /api/sandbox` 热切换 `warn/enforce` 成功。
+- 启动日志：`[sandbox] bwrap 就绪（mode=enforce，host_lane=true）`。
+- 以非 root `kyagent` + systemd 加固属性运行 KAIYANG：`User=kyagent`、`ProtectSystem=strict`、`RestrictNamespaces=no`、`CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_NET_BIND_SERVICE`，bwrap 仍可用。
+
+### 隔离边界
+
+自定义脚本工具（实际走 `execPython` → bwrap）输出：
+
+```text
+UID 999 HOME /home/sandbox
+KEY DENY
+TASKWRITE OK
+```
+
+- `/opt/kaiyang-sbtest/jwt.key` 不可读；
+- `/app` 不可见；
+- 任务目录可写；
+- `/opt/kaiyang/pwn` 宿主文件未创建（rootwrite 在沙箱私有 root 中为空操作）。
+
+### 网络与 host lane
+
+- 沙箱内 Python `urllib` 访问 `http://127.0.0.1:8787/api/health` → `{"ok":true}`。
+- 自定义 command 工具执行纯 `nmap -Pn -p 22 127.0.0.1` → host lane，成功返回 22/tcp open。
+- 带 `--script` 的 nmap 不进 host lane；沙箱内无 raw socket 时失败（符合“纯扫描才 host lane”的设计，脚本/利用进沙箱）。
+
+### git 安全垫片
+
+在沙箱内创建 repo 并设置 `core.fsmonitor` 指向 marker，执行 `git status`：
+
+```text
+FSMON_OK
+git version 2.43.0
+```
+
+fsmonitor 未触发；git 垫片生效。
+
+### 功能冒烟
+
+在 `mode=enforce` 下跑 KAIYANG API 冒烟（admin/operator/viewer、任务、Plan Review、WebShell、Payload Lab、C2、MCP、LLM 额度、hostfix、代理池）：
+
+- 除 `version=dev`（本地未注入 release 版本）和测试脚本对既有 LLM profile id 的类型假设外，其余全部 PASS。
+- Plan Review、WebShell 探活/执行、C2 监听器启停/载荷、Payload Lab 构建/下载均通过。
+
+## 未完成 / 阻塞
+
+- **192.168.127.125 当前离线**：ICMP 100% 丢失，TCP 22/8787 超时；无法执行最终全功能验收。
+- 需在 .125 上电后执行：
+  1. `scripts/sandbox-e2e.sh --install-bwrap`（或先安装 bwrap）；
+  2. `scripts/sandbox-bench.sh` 对比 off/enforce；
+  3. 按 `docs/testing/sandbox-verification.md` 跑工具链、OOB/反连、内网、报告、更新、RBAC；
+  4. 确认 `install.sh` 的 `RestrictNamespaces=no`、sysctl drop-in、systemd 用户/能力配置。
+- Docker 形态需宿主机允许非特权 userns（或放行 AppArmor/seccomp）；compose 已加 `seccomp/apparmor=unconfined`，宿主 sysctl 仍需按部署文档设置。
+
+## 回滚
+
+- `sandbox.mode` 切 `off` 立即回到宿主执行；`warn` 在 bwrap 不可用时回退宿主并告警；`enforce` 失败关闭。
+- `git` 垫片只在沙箱 PATH 内生效；移除 `sandbox-bin` 或切 `off` 即恢复。
