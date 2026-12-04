@@ -106,11 +106,9 @@ func (s *Server) sandboxConfig() sandbox.Config {
 // helper，防止目标仓库的 .git/config 在 clone/checkout/status 时执行代码。
 // 脚本放在 dataDir/sandbox-bin（只读挂进沙箱），不在任务目录里，Agent 不能改。
 func (s *Server) sandboxShimDir() string {
-	base := strings.TrimSpace(s.keyDir)
-	if base == "" {
-		base = s.dataDir
-	}
-	return filepath.Join(base, "sandbox-bin")
+	// 放 data 目录（可写卷），不放 /app 根：加固档 read_only 时根不可写，
+	// 而 data 始终是唯一可写面。沙箱只读挂载该子目录，不暴露同级数据。
+	return filepath.Join(s.dataDir, "sandbox-bin")
 }
 
 func (s *Server) ensureGitShim() {

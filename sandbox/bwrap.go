@@ -216,6 +216,7 @@ func mountForbidden(clean string) bool {
 	// 仍然禁止，避免把 jwt.key/vault.key/config.json 带进沙箱。
 	for _, p := range []string{
 		"/app/skills", "/app/nuclei-templates", "/app/sandbox-bin",
+		"/app/data/sandbox-bin", "/opt/kaiyang/data/sandbox-bin",
 		"/opt/kaiyang/skills", "/opt/kaiyang/nuclei-templates", "/opt/kaiyang/sandbox-bin",
 	} {
 		if clean == p || strings.HasPrefix(clean, p+"/") {
