@@ -14,6 +14,14 @@
 - **部署**：Docker 镜像安装 `bubblewrap`，compose 放开 seccomp/AppArmor 以支持非特权 user namespace；systemd `RestrictNamespaces=~user`、允许 mount 系统调用；bare-metal `install.sh` 安装 bwrap。
 - **验证脚本**：`scripts/sandbox-e2e.sh`、`scripts/sandbox-bench.sh` 与 `docs/testing/sandbox-verification.md`。
 
+### Honeyguard 蜜罐反制防线（Pojun v0.4.130）
+
+- 新增 `honeyguard/` 9 条静态检测：curl|bash、`bash <(curl)`、base64|sh、下载→chmod→执行、pickle/joblib/shelve/torch 反序列化、pip/npm 目标来源包、git checkout、`/dev/tcp`。
+- `guard` PreToolUse 接入：隔离目录 `untrusted/` 执行默认 block；危险命令默认 audit，可切 block/ask（ask 走现有审批流，15 分钟超时拒绝）。
+- `agent/untrusted.go`：不可信工具输出加边界标签并标记疑似提示注入；`agent/honeypot_tail.go`：planner/worker/mainagent/pentest 提示词硬尾巴。
+- DB v8 批次 9 条 judge 规则（KAIYANG v7 已被原生 C2 占用），按名补种、不覆盖用户编辑。
+- 新增可选 `docker-compose.hardened.yml`（非 root、cap_drop、no-new-privileges、read_only + 可写 data）。
+
 ### 上游 Pojun v0.4.127/v0.4.128 价值修复
 
 - `go-mitmproxy v1.9.2 → v1.9.5`：修复 socks5 上游拨号 panic 导致代理失败不上报、熔断计数失效。
