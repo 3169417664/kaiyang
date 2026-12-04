@@ -39,6 +39,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 
 	"github.com/3169417664/kaiyang/resource"
+	"github.com/3169417664/kaiyang/sandbox"
 )
 
 // jobLifecycleMu 串行化「作业启动+登记」与「暂停/删除清理」。
@@ -238,9 +239,10 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 				}
 			}
 			var cmd *exec.Cmd
-			if actool.SandboxCommand != nil {
-				// 把 argv 拼成一条 bash 命令交给统一沙箱构造器；host lane 仍会
-				// 识别纯 nmap/masscan 直接执行，其余进 bwrap。
+			// job 的包装命令行永远是 bash，不能依赖 cmdline 的首 token 识别 host lane；
+			// 直接看用户提供的 a.Command：纯 nmap/masscan 让作业走宿主，保留 raw socket。
+			hostLaneJob := actool.SandboxCommand != nil && sandbox.IsHostLane(strings.TrimSpace(a.Command))
+			if actool.SandboxCommand != nil && !hostLaneJob {
 				cmdline := shellJoin(append([]string{prog}, pargs...))
 				var err error
 				cmd, err = actool.SandboxCommand(ctx, cmdline, filepath.Dir(dir), env)

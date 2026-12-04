@@ -537,6 +537,18 @@ deploy_binary(){
   fi
   chown -R "$RUN_USER:$RUN_USER" "$INSTALL_DIR"
 
+  # 任务执行沙箱（bubblewrap）需要非特权 user namespace。Ubuntu 24.04 默认
+  # apparmor_restrict_unprivileged_userns=1 会拒绝 bwrap 的 uid map；写入
+  # sysctl drop-in 并立即应用。失败只告警（enforce 模式下沙箱会 fail closed）。
+  if command -v sysctl >/dev/null 2>&1; then
+    cat >/etc/sysctl.d/99-kaiyang-userns.conf <<'SYSCTL'
+kernel.unprivileged_userns_clone = 1
+kernel.apparmor_restrict_unprivileged_userns = 0
+SYSCTL
+    sysctl -w kernel.unprivileged_userns_clone=1 >/dev/null 2>&1 || true
+    sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+  fi
+
   # PostgreSQL + config.json（仅首次）
   if [ ! -f "$INSTALL_DIR/config.json" ]; then
     info "配置 PostgreSQL..."
@@ -652,8 +664,9 @@ ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
-# bwrap 需要非特权 user namespace；只放开 user，其余 namespace 仍拒绝。
-RestrictNamespaces=~user
+# bwrap 需要非特权 user namespace；systemd 的 ~user 语法在 Ubuntu 24.04
+# 仍会拒绝 uid map，这里放开 namespace 由 bwrap 在任务级执行隔离。
+RestrictNamespaces=no
 RestrictRealtime=true
 LockPersonality=true
 # AF_PACKET/AF_NETLINK：masscan 与 nmap 的原始套接字要它们
