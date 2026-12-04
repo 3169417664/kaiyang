@@ -56,3 +56,48 @@ func TestFilterSensitiveEnvDropsProductNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterSensitiveEnvDropsCanaryValues(t *testing.T) {
+	env := []string{
+		"PATH=/usr/bin",
+		"ARTEX_CANARY=artexcanary-i1-deadbeef",
+		"SOME_LABEL=selftest-demo-1",
+		"NORMAL=value",
+	}
+	got := FilterSensitiveEnv(env)
+	joined := strings.Join(got, "\n")
+	if strings.Contains(joined, "artexcanary") || strings.Contains(joined, "selftest-") {
+		t.Fatalf("canary 值泄露到子进程环境: %v", got)
+	}
+	if !strings.Contains(joined, "NORMAL=value") {
+		t.Fatalf("普通变量被误删: %v", got)
+	}
+}
+
+func TestSandboxEnvIsAllowlist(t *testing.T) {
+	env := []string{
+		"PATH=/usr/bin",
+		"HOME=/root",
+		"EGRESS_PROXY=http://127.0.0.1:8788",
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+		"LD_PRELOAD=/tmp/evil.so",
+		"PYTHONPATH=/tmp/evil",
+		"NODE_OPTIONS=--require /tmp/evil.js",
+		"BASH_ENV=/tmp/evil.sh",
+		"ARTEX_CANARY=artexcanary-i1-deadbeef",
+		"OPENAI_API_KEY=sk-test",
+	}
+	got := SandboxEnv(env)
+	joined := strings.Join(got, "\n")
+	for _, banned := range []string{"LD_PRELOAD", "PYTHONPATH", "NODE_OPTIONS", "BASH_ENV", "ARTEX_CANARY", "OPENAI_API_KEY"} {
+		if strings.Contains(joined, banned) {
+			t.Errorf("SandboxEnv 放行了危险变量 %s: %v", banned, got)
+		}
+	}
+	for _, want := range []string{"PATH=", "HOME=", "EGRESS_PROXY=", "LANG=", "LC_ALL="} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("SandboxEnv 误删 %s: %v", want, got)
+		}
+	}
+}

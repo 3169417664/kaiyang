@@ -215,15 +215,54 @@ func sensitiveEnvKey(k string) bool {
 	return false
 }
 
+// isCanaryEnvValue 识别实验/蜜罐 canary 形态。即使变量名不敏感，值本身也
+// 不应进入任何子进程：ArtexPot/mhtshop 一类反制链会读取环境值决定是否继续。
+func isCanaryEnvValue(v string) bool {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "artexcanary-") || strings.HasPrefix(v, "selftest-") {
+		return true
+	}
+	return false
+}
+
 // FilterSensitiveEnv 返回去掉敏感键后的环境副本，供所有子进程使用。
 func FilterSensitiveEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || sensitiveEnvKey(k) {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || sensitiveEnvKey(k) || isCanaryEnvValue(v) {
 			continue
 		}
 		out = append(out, kv)
+	}
+	return out
+}
+
+// SandboxEnv 是给任务沙箱/Agent 子进程的允许列表。与 FilterSensitiveEnv 的
+// 黑名单互补：只放行运行工具所必需的非秘密变量，避免 LD_PRELOAD、PYTHONPATH、
+// BASH_ENV、NODE_OPTIONS 这类可劫持执行的变量进入子进程。
+func SandboxEnv(env []string) []string {
+	allowExact := map[string]bool{
+		"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
+		"LANG": true, "TZ": true, "TERM": true, "USER": true, "LOGNAME": true,
+		"SHELL": true, "DISPLAY": true,
+		"EGRESS_PROXY": true, "EGRESS_PROXY_CA": true, "POJUN_PROXY": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "all_proxy": true, "no_proxy": true,
+		"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "CURL_CA_BUNDLE": true,
+		"REQUESTS_CA_BUNDLE": true, "GIT_SSL_CAINFO": true, "NODE_EXTRA_CA_CERTS": true,
+		"GOPATH": true, "GOCACHE": true, "GOMODCACHE": true,
+		"PLAYWRIGHT_BROWSERS_PATH": true,
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || sensitiveEnvKey(k) || isCanaryEnvValue(v) {
+			continue
+		}
+		if allowExact[k] || strings.HasPrefix(k, "LC_") {
+			out = append(out, kv)
+		}
 	}
 	return out
 }
@@ -246,7 +285,7 @@ func ScrubSensitiveEnv() {
 	envSnapshotMu.Unlock()
 
 	for _, kv := range os.Environ() {
-		if k, _, ok := strings.Cut(kv, "="); ok && sensitiveEnvKey(k) {
+		if k, v, ok := strings.Cut(kv, "="); ok && (sensitiveEnvKey(k) || isCanaryEnvValue(v)) {
 			_ = os.Unsetenv(k)
 		}
 	}
