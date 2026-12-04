@@ -254,6 +254,7 @@ func (r *Runner) Command(ctx context.Context, command, dir string, env []string)
 
 	// host lane：只放行纯端口扫描，并使用过滤后的环境。
 	if effectiveHostLane(cfg) && IsHostLane(command) {
+		r.logf("[sandbox] lane=host command=%s", commandHead(command))
 		cmd := exec.CommandContext(ctx, "bash", "-c", command)
 		cmd.Dir = dir
 		cmd.Env = r.filterEnv(env)
@@ -458,6 +459,14 @@ func bwrapEnv(env []string) []string {
 	}
 	out = append(out, "HOME=/home/sandbox", "TMPDIR=/tmp", "TMP=/tmp", "TEMP=/tmp")
 	return out
+}
+
+func commandHead(command string) string {
+	line := strings.TrimSpace(strings.SplitN(command, "\n", 2)[0])
+	if len(line) > 160 {
+		line = line[:160]
+	}
+	return line
 }
 
 func (r *Runner) logf(format string, args ...any) {
