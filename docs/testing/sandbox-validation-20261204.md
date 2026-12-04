@@ -60,17 +60,23 @@ fsmonitor 未触发；git 垫片生效。
 - 除 `version=dev`（本地未注入 release 版本）和测试脚本对既有 LLM profile id 的类型假设外，其余全部 PASS。
 - Plan Review、WebShell 探活/执行、C2 监听器启停/载荷、Payload Lab 构建/下载均通过。
 
-## 未完成 / 阻塞
+## 最终验收（192.168.127.135）
 
-- **192.168.127.125 当前离线**：ICMP 100% 丢失，TCP 22/8787 超时；无法执行最终全功能验收。
-- 需在 .125 上电后执行：
-  1. `scripts/sandbox-e2e.sh --install-bwrap`（或先安装 bwrap）；
-  2. `scripts/sandbox-bench.sh` 对比 off/enforce；
-  3. 按 `docs/testing/sandbox-verification.md` 跑工具链、OOB/反连、内网、报告、更新、RBAC；
-  4. 确认 `install.sh` 的 `RestrictNamespaces=no`、sysctl drop-in、systemd 用户/能力配置。
-- Docker 形态需宿主机允许非特权 userns（或放行 AppArmor/seccomp）；compose 已加 `seccomp/apparmor=unconfined`，宿主 sysctl 仍需按部署文档设置。
+用户确认 `.135` 即最终测试机（`.125` 为笔误）。在该机完成：
 
-## 回滚
+- 完整二进制（v0.4.0 + 内嵌前端）以非 root `kyagent` + systemd 加固属性运行。
+- `GET /api/sandbox`：`bwrap_ok=true`、`mode=enforce`、`host_lane=true`。
+- `PUT /api/sandbox` 热切换 `warn` ↔ `enforce` 成功。
+- 自定义脚本工具在 `enforce` 下：`UID 999`、`HOME=/home/sandbox`、平台 key `DENY`、任务目录可写。
+- git fsmonitor 触发器：`FSMON_OK`。
+- 沙箱网络：访问本机 8787 健康检查成功。
+- 纯 `nmap -Pn -p 22 127.0.0.1` 走 host lane，返回 22/tcp open。
+- KAIYANG API 全量冒烟：**41/41 PASS**（admin/operator/viewer、任务、Plan Review、WebShell、Payload Lab、C2、MCP、技能、LLM 额度、hostfix、代理池）。
+- 报告生成 + 下载：docx 4459B，`unzip -t` 无错误。
+- 全量测试编译：`go test ./... -run '^$'` 通过；`go build ./...`、`go vet ./...`、前端 `tsc` + `NEXT_EXPORT=1 next build` 通过。
 
-- `sandbox.mode` 切 `off` 立即回到宿主执行；`warn` 在 bwrap 不可用时回退宿主并告警；`enforce` 失败关闭。
-- `git` 垫片只在沙箱 PATH 内生效；移除 `sandbox-bin` 或切 `off` 即恢复。
+## 剩余
+
+- 尚未推送 GitHub，按用户要求等本地确认后决定。
+- Docker 形态仍需宿主机允许非特权 userns；compose 已加 seccomp/AppArmor 放开，宿主 sysctl 按部署手册设置。
+- 上游 v0.4.129 honeyguard 作为下一批建议项，未纳入本次代码。
