@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 任务执行沙箱（反蜜罐反制）
+
+- **bubblewrap 一次性 namespace**：目标给出的仓库、pickle/pyc、构建脚本、PoC、私有 SDK 统一在 bwrap 内执行；只读系统/工具链，仅任务目录可写，`HOME`/`TMPDIR` 收容，不挂载 `/app`、`/opt/kaiyang`、`/root`、`docker.sock`；独立 user/pid/ipc/uts/cgroup namespace，`--cap-drop ALL`。
+- **host lane 双车道**：仅无 shell 元字符的 `nmap`/`masscan` 纯端口扫描走宿主，保留 raw socket 与性能；其余全部进沙箱。
+- **三档模式**：`off` / `warn` / `enforce`，默认 `warn`；设置页「任务执行沙箱」热切换，`enforce` 下 bwrap 不可用直接拒绝，绝不回退宿主。
+- **git 安全垫片**：PATH 前置只读 shim，强制 `core.hooksPath=/dev/null`、`core.fsmonitor=false`、清空 credential helper、LFS filter；防止 `.git/config` 在 clone/checkout/status 时执行。
+- **配套加固**：LibreOffice `--safe-mode`；ImageMagick 内存/映射/磁盘上限；SandboxEnv 允许列表（剔除 LD_PRELOAD/PYTHONPATH/NODE_OPTIONS/BASH_ENV 等）；启动时清除 `ARTEX_CANARY` 形态值。
+- **部署**：Docker 镜像安装 `bubblewrap`，compose 放开 seccomp/AppArmor 以支持非特权 user namespace；systemd `RestrictNamespaces=~user`、允许 mount 系统调用；bare-metal `install.sh` 安装 bwrap。
+- **验证脚本**：`scripts/sandbox-e2e.sh`、`scripts/sandbox-bench.sh` 与 `docs/testing/sandbox-verification.md`。
+
 ## [0.4.0] - 2026-12-02
 
 ### 上游同步（Pojun v0.4.124–v0.4.126 为主）

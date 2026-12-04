@@ -235,6 +235,9 @@ KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系
   未配置时不开端口、不起后台协程；Payload Lab 只生成文件，不执行、不投递。
 - **WebShell 执行/登记仅 operator+**，模板只存 vault，列表不回显 secret；
   hostfix 宿主安装工具只绑 hostfix agent 且仅管理员可触发。
+- **目标产物执行沙箱**：bubblewrap 一次性 namespace，任务目录可写、系统只读，
+  不挂载平台密钥/安装目录/docker.sock；纯 nmap/masscan 走 host lane，
+  其余命令进沙箱。`off`/`warn`/`enforce` 三档，默认告警；`enforce` 不可用时拒绝执行。
 - 2026-11-18 审计修复与残余风险见 [docs/security/2026-11-18-审计修复记录.md](docs/security/2026-11-18-审计修复记录.md)。
 
 ---
