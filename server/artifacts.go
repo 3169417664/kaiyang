@@ -385,6 +385,9 @@ func writeThumbnail(src, dst string, maxEdge int) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, bin, src,
+			"-limit", "memory", "256MiB",
+			"-limit", "map", "512MiB",
+			"-limit", "disk", "1GiB",
 			"-auto-orient",
 			"-resize", fmt.Sprintf("%dx%d>", maxEdge, maxEdge),
 			"-quality", "82",

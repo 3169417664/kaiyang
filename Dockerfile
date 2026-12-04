@@ -39,7 +39,7 @@ RUN if [ "$DEBIAN_MIRROR" != "deb.debian.org" ]; then \
 # Node 从 NodeSource 装 20.x：bookworm 自带的 apt nodejs 是 18，Playwright 要求 >=20。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-         ca-certificates gosu libcap2-bin ripgrep curl wget vim git jq unzip \
+         ca-certificates gosu libcap2-bin bubblewrap ripgrep curl wget vim git jq unzip \
          dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
          imagemagick libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils \
     && for pkg in masscan sqlmap hydra whatweb nikto ffuf john python3-impacket socat proxychains4; do \

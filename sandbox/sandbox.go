@@ -266,7 +266,7 @@ func (r *Runner) Command(ctx context.Context, command, dir string, env []string)
 			r.logf("sandbox: bubblewrap 不可用，回退宿主执行（warn 模式）: %v", err)
 			cmd := exec.CommandContext(ctx, "bash", "-c", command)
 			cmd.Dir = dir
-			cmd.Env = r.filterEnv(env)
+			cmd.Env = env
 			return cmd, nil
 		}
 		return nil, fmt.Errorf(
@@ -276,7 +276,7 @@ func (r *Runner) Command(ctx context.Context, command, dir string, env []string)
 	}
 
 	cmd := exec.CommandContext(ctx, bwrapPath, buildBwrapArgs(command, dir, cfg.ReadOnly)...)
-	cmd.Env = r.filterEnv(env)
+	cmd.Env = bwrapEnv(r.filterEnv(env))
 	return cmd, nil
 }
 
@@ -434,6 +434,30 @@ var dangerousEnvNames = map[string]bool{
 	"OPENSSL_ENGINES":     true,
 	"OPENSSL_MODULES":     true,
 	"SSLKEYLOGFILE":       true,
+}
+
+// bwrapEnv 让 HOME/TMPDIR 落在沙箱内：bwrap 只建 /home tmpfs，不挂宿主 /root；
+// 继承 HOME=/root 会让 python/pip/git 等写家目录时失败。
+func bwrapEnv(env []string) []string {
+	out := make([]string, 0, len(env)+4)
+	seen := map[string]bool{}
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "HOME", "TMPDIR", "TMP", "TEMP":
+			continue
+		}
+		seen[k] = true
+		out = append(out, kv)
+	}
+	if !seen["PATH"] {
+		out = append(out, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	}
+	out = append(out, "HOME=/home/sandbox", "TMPDIR=/tmp", "TMP=/tmp", "TEMP=/tmp")
+	return out
 }
 
 func (r *Runner) logf(format string, args ...any) {

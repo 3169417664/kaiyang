@@ -130,7 +130,7 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	case strings.HasPrefix(p, "/listeners"), strings.HasPrefix(p, "/c2"):
 		return crudPerm(method, "c2"), true
 	case strings.HasPrefix(p, "/settings"), strings.HasPrefix(p, "/resource"),
-		strings.HasPrefix(p, "/tls"):
+		strings.HasPrefix(p, "/tls"), strings.HasPrefix(p, "/sandbox"):
 		// 资源计划与 TLS/证书都属于管理面：读写都归 config 权限（默认 admin）。
 		return crudPerm(method, "config"), true
 	case strings.HasPrefix(p, "/cleanup"):

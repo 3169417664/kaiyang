@@ -100,7 +100,7 @@ func officeToPDF(ctx context.Context, src, tmp string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, convertTimeout)
 	defer cancel()
 	args := []string{
-		"--headless", "--norestore", "--nologo", "--nolockcheck", "--nodefault",
+		"--headless", "--safe-mode", "--norestore", "--nologo", "--nolockcheck", "--nodefault",
 		"-env:UserInstallation=" + profileURL,
 		"--convert-to", "pdf", "--outdir", tmp, src,
 	}

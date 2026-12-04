@@ -652,12 +652,13 @@ ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
-RestrictNamespaces=true
+# bwrap 需要非特权 user namespace；只放开 user，其余 namespace 仍拒绝。
+RestrictNamespaces=~user
 RestrictRealtime=true
 LockPersonality=true
 # AF_PACKET/AF_NETLINK：masscan 与 nmap 的原始套接字要它们
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_PACKET AF_NETLINK
-SystemCallFilter=@system-service
+SystemCallFilter=@system-service @mount
 SystemCallErrorNumber=EPERM
 # 不是 root，但给足原始套接字能力：masscan / ping / AF_PACKET 直接用；nmap 按 euid 判断，
 # 特权扫描需 --privileged（提示词里已写明）。CAP_NET_BIND_SERVICE 供 --listen 用低位端口。
@@ -1078,7 +1079,7 @@ install_tools(){
       done
     }
     # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）
-    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd bubblewrap
     # 渗透工具组
     apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
       dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \

@@ -35,6 +35,12 @@ services:
       POJUN_LLM_MODEL: ${POJUN_LLM_MODEL:-}
       POJUN_LLM_BASE_URL: ${POJUN_LLM_BASE_URL:-}
       POJUN_LLM_PROXY: ${POJUN_LLM_PROXY:-}
+    # bubblewrap 沙箱需要非特权 user namespace；Docker 默认 seccomp/AppArmor
+    # 会拦截 clone/unshare。这里放开容器级限制，由 bwrap 在任务级重新收权。
+    # 生产可用自定义 seccomp profile 替代 unconfined。
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
     ports:
       - "8787:8787"
       - "127.0.0.1:8788:8788"

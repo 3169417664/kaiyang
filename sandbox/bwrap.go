@@ -23,6 +23,8 @@ var defaultReadOnlyPaths = []string{
 	"/lib64",
 	"/etc/ssl",
 	"/etc/alternatives",
+	"/etc/passwd",
+	"/etc/group",
 	"/etc/resolv.conf",
 	"/etc/hosts",
 	"/etc/nsswitch.conf",
@@ -174,9 +176,11 @@ func buildBwrapArgs(command, dir string, extraReadOnly []string) []string {
 	args = append(args,
 		"--tmpfs", "/tmp",
 		"--tmpfs", "/home",
+		"--dir", "/home/sandbox",
 		"--tmpfs", "/run",
 		"--proc", "/proc",
 		"--dev", "/dev",
+		"--tmpfs", "/dev/shm",
 	)
 
 	// 额外只读挂载放在 tmpfs 之后，避免 /tmp、/home、/run 下的条目被覆盖。
@@ -207,6 +211,16 @@ func mountForbidden(clean string) bool {
 	clean = filepath.ToSlash(filepath.Clean(clean))
 	if clean == "/" {
 		return true
+	}
+	// 明确的“只读、无密钥”平台子目录允许挂载；父目录（/app、/opt/kaiyang）
+	// 仍然禁止，避免把 jwt.key/vault.key/config.json 带进沙箱。
+	for _, p := range []string{
+		"/app/skills", "/app/nuclei-templates", "/app/sandbox-bin",
+		"/opt/kaiyang/skills", "/opt/kaiyang/nuclei-templates", "/opt/kaiyang/sandbox-bin",
+	} {
+		if clean == p || strings.HasPrefix(clean, p+"/") {
+			return false
+		}
 	}
 	forbidden := []string{
 		"/app",

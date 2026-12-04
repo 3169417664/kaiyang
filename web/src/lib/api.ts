@@ -116,6 +116,7 @@ import type {
   PromptVersion,
   SessionTokenUsage,
   Settings,
+  SandboxStatus,
   AuthCheckResult,
   TaskAuthConfigInput,
   TaskArtifact,
@@ -1099,6 +1100,9 @@ export const api = {
   // ---- app settings (runtime toggles) ----
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
+  sandboxStatus: () => get<SandboxStatus>(`/sandbox`),
+  saveSandbox: (patch: { mode?: "off" | "warn" | "enforce"; host_lane?: boolean; bwrap_path?: string }) =>
+    put<SandboxStatus>(`/sandbox`, patch),
 
   // ---- 资源自适应（容量探测 / 计划 / 手工覆盖） ----
   resourceStatus: () => get<ResourceStatus>(`/resource`),

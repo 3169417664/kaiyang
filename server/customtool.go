@@ -19,6 +19,7 @@ import (
 
 	"github.com/3169417664/kaiyang/agent"
 	"github.com/3169417664/kaiyang/db"
+	"github.com/3169417664/kaiyang/sandbox"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -160,7 +161,15 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	testDir := filepath.Join(s.dataDir, "tasks", ".customtool-test")
+	if err := os.MkdirAll(testDir, 0o755); err != nil {
+		writeErr(w, 500, "创建测试目录失败: "+err.Error())
+		return
+	}
+	defer os.RemoveAll(testDir)
+	// 工具测试也必须在任务目录内，才能被 sandbox.TaskRoot 接受；真实调用由
+	// agent 传入 tasks/<id> 作为 WorkingDir。
+	tc := &actool.ToolContext{WorkingDir: testDir}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -367,7 +376,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000))
+	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.sandbox)
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
@@ -377,7 +386,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 // execPython writes the code to a temp .py under workDir/.tools, runs it via interp
 // with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
 // returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
-func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
+func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration, runner *sandbox.Runner) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		return "", err
@@ -396,13 +405,24 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c := exec.CommandContext(runCtx, interp, tmp)
-	c.Dir = workDir
-	c.Env = append(agent.FilterSensitiveEnv(os.Environ()), sessionEnv...) // 会话代理 env；敏感变量已剔除
-	for k, v := range params {                                            // 标量参数镜像成 TOOL_<NAME>
+	env := append(agent.SandboxEnv(os.Environ()), sessionEnv...) // 只放行工具必需变量
+	for k, v := range params {                                   // 标量参数镜像成 TOOL_<NAME>
 		if sv, ok := scalarStr(v); ok {
-			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
+			env = append(env, "TOOL_"+strings.ToUpper(k)+"="+sv)
 		}
+	}
+	var c *exec.Cmd
+	if runner != nil {
+		// 自定义工具脚本也是目标/用户提供的代码：统一走沙箱；host lane 不会命中
+		// python 命令，因此实际一定进 bwrap。
+		c, err = runner.Command(runCtx, shellQuote(interp)+" "+shellQuote(tmp), workDir, env)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		c = exec.CommandContext(runCtx, interp, tmp)
+		c.Dir = workDir
+		c.Env = env
 	}
 	pj, _ := json.Marshal(params)
 	c.Stdin = bytes.NewReader(pj) // 参数 JSON 走 stdin
