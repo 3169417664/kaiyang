@@ -85,5 +85,6 @@ require (
 )
 
 // norma 为本项目核心 agent 基建，原上游 github.com/Autumn-27/norma 曾发生仓库删除。
-// 将解析重定向到维护者 fork（内容 = 上游 v0.4.4，fork 内 module 声明保持原路径），彻底解耦单点依赖。
-replace github.com/Autumn-27/norma => github.com/chu0119/Norma v0.4.4
+// 现以 vendored 副本（内容 = 上游 fork v0.4.4，module 声明保持原路径）承载沙箱钩子，
+// 彻底解耦单点依赖，且不再依赖 module cache 的路径。
+replace github.com/Autumn-27/norma => ./third_party/norma

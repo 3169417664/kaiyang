@@ -29,6 +29,15 @@ obligations remain in force.
    Referenced for: report delivery, finding enrichment, RBAC, knowledge base.
    (AGPL-3.0)
 
+5. norma
+   Author: Autumn-27; maintained fork by chu0119
+   Upstream: https://github.com/Autumn-27/norma
+   Fork: github.com/chu0119/Norma v0.4.4
+   Vendored at: third_party/norma
+   License: Apache-2.0. See third_party/norma/LICENSE.
+   Modified by KAIYANG: added the SandboxCommand hook and routed Bash
+   execution through it; default behaviour is unchanged when the hook is nil.
+
 License: AGPL-3.0. See LICENSE.
 
 The upstream projects' own disclaimers apply: use KAIYANG only against systems
