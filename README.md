@@ -238,6 +238,9 @@ KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系
 - **目标产物执行沙箱**：bubblewrap 一次性 namespace，任务目录可写、系统只读，
   不挂载平台密钥/安装目录/docker.sock；纯 nmap/masscan 走 host lane，
   其余命令进沙箱。`off`/`warn`/`enforce` 三档，默认告警；`enforce` 不可用时拒绝执行。
+- **Honeyguard 蜜罐反制**：curl|bash、base64|sh、pickle 反序列化、目标 pip/npm、
+  git checkout、`/dev/tcp` 等静态检测；`untrusted/` 隔离目录执行默认拒绝，
+  危险命令默认审计，可切阻断/人工审批。
 - 2026-11-18 审计修复与残余风险见 [docs/security/2026-11-18-审计修复记录.md](docs/security/2026-11-18-审计修复记录.md)。
 
 ---
