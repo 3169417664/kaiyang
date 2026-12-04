@@ -420,8 +420,9 @@ func mergeAdjacentSameRole(msgs []Message) []Message {
 	out := make([]Message, 0, len(msgs))
 	for _, m := range msgs {
 		if n := len(out); n > 0 && out[n-1].Role == m.Role {
-			merged := make([]ContentBlock, 0, len(out[n-1].Content)+len(m.Content))
-			merged = append(merged, out[n-1].Content...)
+			// 不用 len(a)+len(b) 预分配容量：两个长度相加理论上可溢出，
+			// 逐次 append 让运行时按需扩容（CodeQL go/incorrect-integer-conversion）。
+			merged := append([]ContentBlock(nil), out[n-1].Content...)
 			merged = append(merged, m.Content...)
 			out[n-1].Content = merged
 			continue

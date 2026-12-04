@@ -351,8 +351,16 @@ func TestCommandEnforceUsesBwrap(t *testing.T) {
 	if containsArg(cmd.Args, "--unshare-net") {
 		t.Fatal("不得隔离网络")
 	}
-	if !reflect.DeepEqual(cmd.Env, []string{"PATH=/usr/bin"}) {
-		t.Fatalf("env = %#v", cmd.Env)
+	// bwrapEnv 会把 HOME/TMPDIR 收容进沙箱，同时保留调用方 PATH；
+	// 逐项断言而不是 DeepEqual，避免新增沙箱环境变量时误报。
+	env := strings.Join(cmd.Env, "\n")
+	for _, want := range []string{"PATH=/usr/bin", "HOME=/home/sandbox", "TMPDIR=/tmp"} {
+		if !strings.Contains(env, want) {
+			t.Fatalf("env missing %q: %#v", want, cmd.Env)
+		}
+	}
+	if strings.Contains(env, "HOME=/root") {
+		t.Fatalf("不得透传宿主 HOME: %#v", cmd.Env)
 	}
 }
 

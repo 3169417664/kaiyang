@@ -289,12 +289,12 @@ func TestAgentPromptOverrideChainProjection(t *testing.T) {
 }
 
 func TestAgentPromptOverrideAPI(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v)", err)
 	}
 	defer m.Close()
-	td := t.TempDir()
+	td := testDir(t)
 	s := New(context.Background(), m, td, td, td)
 	pg := m.pg
 
