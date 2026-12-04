@@ -39,6 +39,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 
 	"github.com/3169417664/kaiyang/resource"
+	"github.com/3169417664/kaiyang/sandbox"
 )
 
 // jobLifecycleMu 串行化「作业启动+登记」与「暂停/删除清理」。
@@ -228,10 +229,6 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 			prog, pargs := resource.WrapJobCommand(resolveBash(), []string{"-c",
 				inner + `; rc=$?; echo $rc > "$1"; exit $rc`,
 				scriptEnv, rcEnv, logEnv})
-			cmd := exec.Command(prog, pargs...)
-			cmd.Dir = filepath.Dir(dir)
-			// 独立进程组：job_stop 杀整组，内层脚本/子进程一起结束（不再只杀外层包装 shell）。
-			cmd.SysProcAttr = jobSysProcAttr()
 			// 子进程只继承清洗后的环境：DSN/API Key/云令牌不应进入 Agent 作业。
 			// 再用平台出口代理覆盖父进程残留的 HTTP(S)_PROXY，避免 job_start 直连目标。
 			env := mergeProxyEnv(FilterSensitiveEnv(os.Environ()), t.egressProxy, t.egressCA)
@@ -241,7 +238,24 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 					env = append(env, strings.TrimSpace(k)+"="+v)
 				}
 			}
-			cmd.Env = env
+			var cmd *exec.Cmd
+			// job 的包装命令行永远是 bash，不能依赖 cmdline 的首 token 识别 host lane；
+			// 直接看用户提供的 a.Command：纯 nmap/masscan 让作业走宿主，保留 raw socket。
+			hostLaneJob := actool.SandboxCommand != nil && sandbox.IsHostLane(strings.TrimSpace(a.Command))
+			if actool.SandboxCommand != nil && !hostLaneJob {
+				cmdline := shellJoin(append([]string{prog}, pargs...))
+				var err error
+				cmd, err = actool.SandboxCommand(ctx, cmdline, filepath.Dir(dir), env)
+				if err != nil {
+					return actool.Errorf("启动作业失败（沙箱拒绝）: " + err.Error()), nil
+				}
+			} else {
+				cmd = exec.Command(prog, pargs...)
+				cmd.Dir = filepath.Dir(dir)
+				cmd.Env = env
+			}
+			// 独立进程组：job_stop 杀整组，内层脚本/子进程一起结束（不再只杀外层包装 shell）。
+			cmd.SysProcAttr = jobSysProcAttr()
 			if err := ctx.Err(); err != nil {
 				return actool.Errorf("任务已暂停或执行已取消，拒绝启动后台作业"), nil
 			}
@@ -289,6 +303,15 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// shellJoin 把 argv 逐项单引号包裹，拼成可交给 bash -c 的命令行。
+func shellJoin(args []string) string {
+	quoted := make([]string, 0, len(args))
+	for _, a := range args {
+		quoted = append(quoted, shellQuote(a))
+	}
+	return strings.Join(quoted, " ")
+}
 
 // resolveBash 选择可用的 bash。Windows 上 PATH 里常先命中 System32\bash.exe
 // （WSL 启动器，看不到 C:/ 本地路径），优先用 Git for Windows 的 bash。

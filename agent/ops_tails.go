@@ -24,8 +24,8 @@ var scannerFirstGuidance = `
   示例里的 ` + "`${EGRESS_PROXY:+...}`" + ` 在未配置时整段省略，不会留下空 -proxy。
   空输出 = 无命中，不是失败；有命中必须复验后 report_finding。
 - **带参数的端点**：只有 GET/POST 参数、JSON 字段、cookie 这类输入点才谈注入。先用
-  ` + "`sqlmap -u \"<url>\" --batch --level=2 --risk=1 --timeout 10 --threads=1 --delay=1 --user-agent=\"" + DefaultTargetUserAgent + "\" --flush-session [--data=... --cookie=...]`" + `
-  做只读探测（level 2 / risk 1 不碰写操作；--threads=1 --delay=1 单线程慢扫，防恒定高并发行为指纹），确认可注入后再取最小证明。
+  ` + "`sqlmap -u \"<url>\" --batch --level=2 --risk=1 --timeout 10 --threads=1 --user-agent=\"" + DefaultTargetUserAgent + "\" --flush-session [--data=... --cookie=...]`" + `
+  做只读探测（level 2 / risk 1 不碰写操作；--threads=1 单线程，避免恒定高并发行为指纹；不要默认加 --delay=1，time-based blind 会被拖到小时级），确认可注入后再取最小证明。
 - **登录/后台**：先用 ≤5 组默认口令（admin/admin、admin/123456、administrator/admin 等）做最小尝试，
   失败即停；禁止对生产系统跑大字典爆破。
 - **每条扫描纪律**：限速（-rate 30 / -rate-limit 30 / --delay）、超时、输出落盘（out.json*）再 grep 摘要；

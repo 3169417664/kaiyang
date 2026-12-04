@@ -62,7 +62,7 @@ func (m *Manager) GenerateSelfSigned(extra []string) (CertInfo, error) {
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{Organization: []string{"KAIYANG"}, CommonName: firstHostname(sans)},
+		Subject:               pkix.Name{Organization: []string{"Local Development"}, CommonName: firstHostname(sans)},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.AddDate(0, 0, selfSignedLeafDays),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
@@ -116,7 +116,7 @@ func (m *Manager) loadOrCreateCA() (*x509.Certificate, *ecdsa.PrivateKey, error)
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{Organization: []string{"KAIYANG"}, CommonName: "KAIYANG Local CA"},
+		Subject:               pkix.Name{Organization: []string{"Local Development"}, CommonName: "Local CA"},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.AddDate(0, 0, selfSignedCADays),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,

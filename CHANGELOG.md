@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### 反蜜罐反制：任务执行沙箱
+
+- bubblewrap 一次性 namespace：系统/工具链只读、仅任务目录可写、HOME/TMPDIR 收容，不挂载 `/app`、`/opt/kaiyang`、`/root`、`docker.sock`；`--cap-drop ALL`，保留网络。
+- host lane：仅纯 nmap/masscan 走宿主 raw socket；其余命令全部进沙箱。
+- `off`/`warn`/`enforce` 三档，默认 `warn`；`enforce` 下 bwrap 不可用直接拒绝。
+- git 安全垫片（hooksPath/fsmonitor/credential helper/LFS filter）、env allowlist、LibreOffice/ImageMagick 加固、hardened compose。
+
+### Honeyguard 蜜罐反制
+
+- 9 条静态检测（curl|bash、base64|sh、pickle/joblib、pip/npm 目标包、git checkout、/dev/tcp 等）、`untrusted/` 隔离目录默认阻断、不可信工具输出边界、DB v8 judge 规则。
+
+### 带外回调检测 OAST（上游 Pojun v0.4.129）
+
+- `port_oast` HTTP 回调监听（默认关闭、只绑 loopback）、`oast_token`/`oast_poll`、回调自动生成 pending 发现、`oast_tokens`/`oast_interactions` 表。
+
+### 修复
+
+- hostenv 一键装齐空集合回 `[]`，前端 `?? []` 防御（上游 v0.4.130）。
+- 上游 v0.4.127/128：go-mitmproxy 1.9.5、sqlmap 去 `--delay`、TLS 自签 CA 去品牌。
+
 ## [0.4.0] - 2026-12-02
 
 ### 上游同步（Pojun v0.4.124–v0.4.126 为主）

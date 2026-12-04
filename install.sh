@@ -537,6 +537,18 @@ deploy_binary(){
   fi
   chown -R "$RUN_USER:$RUN_USER" "$INSTALL_DIR"
 
+  # 任务执行沙箱（bubblewrap）需要非特权 user namespace。Ubuntu 24.04 默认
+  # apparmor_restrict_unprivileged_userns=1 会拒绝 bwrap 的 uid map；写入
+  # sysctl drop-in 并立即应用。失败只告警（enforce 模式下沙箱会 fail closed）。
+  if command -v sysctl >/dev/null 2>&1; then
+    cat >/etc/sysctl.d/99-kaiyang-userns.conf <<'SYSCTL'
+kernel.unprivileged_userns_clone = 1
+kernel.apparmor_restrict_unprivileged_userns = 0
+SYSCTL
+    sysctl -w kernel.unprivileged_userns_clone=1 >/dev/null 2>&1 || true
+    sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+  fi
+
   # PostgreSQL + config.json（仅首次）
   if [ ! -f "$INSTALL_DIR/config.json" ]; then
     info "配置 PostgreSQL..."
@@ -652,12 +664,14 @@ ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
-RestrictNamespaces=true
+# bwrap 需要非特权 user namespace；systemd 的 ~user 语法在 Ubuntu 24.04
+# 仍会拒绝 uid map，这里放开 namespace 由 bwrap 在任务级执行隔离。
+RestrictNamespaces=no
 RestrictRealtime=true
 LockPersonality=true
 # AF_PACKET/AF_NETLINK：masscan 与 nmap 的原始套接字要它们
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_PACKET AF_NETLINK
-SystemCallFilter=@system-service
+SystemCallFilter=@system-service @mount
 SystemCallErrorNumber=EPERM
 # 不是 root，但给足原始套接字能力：masscan / ping / AF_PACKET 直接用；nmap 按 euid 判断，
 # 特权扫描需 --privileged（提示词里已写明）。CAP_NET_BIND_SERVICE 供 --listen 用低位端口。
@@ -1078,7 +1092,7 @@ install_tools(){
       done
     }
     # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）
-    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd bubblewrap
     # 渗透工具组
     apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
       dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \

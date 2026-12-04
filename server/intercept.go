@@ -13,6 +13,7 @@ import (
 
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/guard"
+	"github.com/3169417664/kaiyang/honeyguard"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/3169417664/kaiyang/llmrec"
 	"github.com/Autumn-27/norma/llm"
@@ -22,10 +23,20 @@ import (
 // calls, so judge spend can be queried apart from the worker/planner/main lanes.
 const judgeWorkerLane = "judge"
 
+// honeypotGuard returns a guard wired with the manager's interceptor plus the
+// honeypot countermeasure policy (issue #118), read from environment variables
+// (KAIYANG_HONEYPOT_* / POJUN_HONEYPOT_* fallback). Used by both chat and task
+// runtimes so every agent lane gets the same floor.
+func honeypotGuard(ic *intercept.Interceptor) *guard.Guard {
+	g := guard.NewWithInterceptor(ic)
+	g.SetHoneypotPolicy(honeyguard.PolicyFromEnv())
+	return g
+}
+
 // chatGuard returns a guard wired with the manager's interceptor, used for chat
 // conversations. Called once per applyLLM so a new LLM config always gets a fresh guard.
 func (s *Server) chatGuard() *guard.Guard {
-	return guard.NewWithInterceptor(s.m.interceptor)
+	return honeypotGuard(s.m.interceptor)
 }
 
 // wireInterceptReviewer installs the LLM fallback judge into the interceptor. The

@@ -231,8 +231,8 @@ func (s *Server) hostenvInstallBatch(w http.ResponseWriter, r *http.Request) {
 		ToolID string `json:"tool_id"`
 		Reason string `json:"reason"`
 	}
-	var started []jobOK
-	var skipped []skip
+	started := []jobOK{}
+	skipped := []skip{}
 	seen := map[string]bool{}
 	for _, id := range req.IDs {
 		id = strings.TrimSpace(id)
@@ -271,6 +271,14 @@ func (s *Server) hostenvInstallBatch(w http.ResponseWriter, r *http.Request) {
 		}
 		started = append(started, jobOK{JobID: j.ID, ToolID: id})
 	}
+	if started == nil {
+		started = []jobOK{}
+	}
+	if skipped == nil {
+		skipped = []skip{}
+	}
+	// nil 切片会序列化成 null（而不是 []），前端 skipped.length 直接炸——
+	// 一键装齐全部成功/全部跳过这两个最常见路径都会踩。
 	writeJSON(w, 200, map[string]any{
 		"started": started,
 		"skipped": skipped,

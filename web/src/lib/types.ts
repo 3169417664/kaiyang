@@ -1136,6 +1136,17 @@ export interface TrafficHost {
 }
 
 // ---- App settings (runtime toggles) ----
+
+/** 任务执行沙箱（bubblewrap）状态与三档设置。 */
+export interface SandboxStatus {
+  mode: "off" | "warn" | "enforce";
+  host_lane: boolean;
+  bwrap_path?: string;
+  bwrap_ok: boolean;
+  bwrap_error?: string;
+  task_root?: string;
+}
+
 export interface Settings {
   traffic_capture: boolean;
   peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务

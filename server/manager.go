@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/3169417664/kaiyang/agent"
+	"github.com/3169417664/kaiyang/config"
 	pgdb "github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/enrich"
 	"github.com/3169417664/kaiyang/guard"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/3169417664/kaiyang/mihomo"
+	"github.com/3169417664/kaiyang/port_oast"
 	"github.com/3169417664/kaiyang/resource"
 	"github.com/3169417664/kaiyang/traffic"
 	"github.com/3169417664/kaiyang/vulnintel"
@@ -314,6 +316,7 @@ type Manager struct {
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
+	oast        *port_oast.OAST        // 带外回调监听器（config oast.enabled=false 时为 nil）
 	mihomo      *mihomo.Manager        // 本机 Clash.Meta 内核（订阅 YAML → mixed-port → 代理池入口）
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
@@ -883,7 +886,42 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// 代理池主动健康检查：定时探测已启用上游，不通的立刻熔断。
 	// 间隔为 0 时关闭（设置项 proxypool_health_minutes）。
 	m.StartProxyPoolHealthCheck()
+	// 带外回调检测（OAST）：config oast.enabled=false（默认）时跳过。开启后只绑
+	// loopback（listen_addr 默认 127.0.0.1:16515），目标经操作员自建的隧道/端口
+	// 转发回连（external_base 配置公网入口）。启动失败只告警不阻塞主服务：
+	// agent 的 oast_token/oast_poll 调用时会返回未启用。
+	if cfg := config.Load().OAST; cfg.Enabled {
+		addr := strings.TrimSpace(cfg.ListenAddr)
+		if addr == "" {
+			addr = "127.0.0.1:16515"
+		}
+		o, err := port_oast.Open(m.pg, port_oast.Config{
+			ListenAddr:   addr,
+			ExternalBase: strings.TrimSpace(cfg.ExternalBase),
+			Zone:         strings.TrimSpace(cfg.Zone),
+		})
+		if err != nil {
+			log.Printf("[oast] 启动失败（agent 的 oast_token/oast_poll 将报未启用）: %v", err)
+		} else {
+			m.oast = o
+			o.SetCallbackHook(m.oastFindingDraft) // 回调命中 → 自动生成发现草稿
+			ext := o.ExternalBase()
+			if ext == "" {
+				ext = "未配置（仅 loopback 可达，同机验证）"
+			}
+			log.Printf("[oast] 带外回调监听已就绪：%s（外部回连地址 %s）", o.Addr(), ext)
+		}
+	}
 	return m, nil
+}
+
+// OAST returns the out-of-band callback listener (nil unless config oast.enabled
+// and startup succeeded). Server.New wires it into the agent tool layer.
+func (m *Manager) OAST() *port_oast.OAST {
+	if m == nil {
+		return nil
+	}
+	return m.oast
 }
 
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
@@ -1402,6 +1440,9 @@ func (m *Manager) Close() error {
 	if m.mihomo != nil {
 		_ = m.mihomo.Stop()
 	}
+	if m.oast != nil {
+		_ = m.oast.Close()
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
@@ -1449,7 +1490,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		WorkerCount: pt.WorkerCount, AssetMode: pt.AssetMode, PreAgent: pt.PreAgent,
 		PlannerPromptOverride: pt.PlannerPromptOverride, WorkerPromptOverride: pt.WorkerPromptOverride,
 		CreatedBy: pt.CreatedBy,
-		Store:     store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+		Store:     store, Guard: honeypotGuard(ic), notify: make(chan struct{}, 1),
 	}
 	t.autopilot.Store(pt.Autopilot)
 	return t

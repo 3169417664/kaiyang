@@ -38,8 +38,11 @@ func TestScannerGuidanceNoBareToolCalls(t *testing.T) {
 		if !strings.Contains(c, `--user-agent="`) {
 			t.Fatalf("sqlmap 模板缺 --user-agent（CRS 913 会按默认 UA 拦截）: %s", c)
 		}
-		if !strings.Contains(c, "--threads=1") || !strings.Contains(c, "--delay=1") {
-			t.Fatalf("sqlmap 模板缺单线程慢扫参数（--threads=1 --delay=1）: %s", c)
+		if !strings.Contains(c, "--threads=1") {
+			t.Fatalf("sqlmap 模板缺单线程参数（--threads=1）: %s", c)
+		}
+		if strings.Contains(c, "--delay") {
+			t.Fatalf("sqlmap 模板不应默认加 --delay（会把 time-based blind 拖到小时级）: %s", c)
 		}
 	}
 	for _, tool := range []string{"ffuf", "nuclei"} {

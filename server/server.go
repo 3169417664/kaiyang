@@ -31,6 +31,7 @@ import (
 	"github.com/3169417664/kaiyang/llmpool"
 	"github.com/3169417664/kaiyang/llmrec"
 	"github.com/3169417664/kaiyang/report"
+	"github.com/3169417664/kaiyang/sandbox"
 	"github.com/3169417664/kaiyang/telemetry"
 	"github.com/3169417664/kaiyang/tlsmgr"
 	"github.com/3169417664/kaiyang/traffic"
@@ -96,6 +97,9 @@ type Server struct {
 	c2native *c2native.Manager
 	// egress 是 SSH 跳板管理器：本地 SOCKS5 → 跳板机出网。
 	egress *egress.Manager
+	// sandbox 是任务命令的 bubblewrap 执行器（off/warn/enforce 三档）。
+	// nil = 未初始化（测试/极简启动），Norma 回退宿主 bash。
+	sandbox *sandbox.Runner
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -247,7 +251,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	s.listeners = listener.NewManager()
 	agent.SetListenerManager(s.listeners)
+	// 带外回调检测（OAST）：manager 启动时按 config 开启（只绑 loopback），
+	// 这里把实例注入 agent 工具层；nil（未启用/启动失败）时 oast_token/
+	// oast_poll 调用返回未启用错误。
+	agent.SetOAST(m.OAST())
 	s.egress = egress.NewManager()
+	s.initSandbox()
 	if m.pg != nil {
 		if vs, verr := vault.Open(keyDir, dataDir, m.pg); verr != nil {
 			log.Printf("[vault] 初始化失败（凭据保险库不可用）: %v", verr)
@@ -1096,6 +1105,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	// 任务执行沙箱（bubblewrap）三档设置与自检状态；admin-only（见 rbac_enforce）。
+	mux.HandleFunc("GET /api/sandbox", s.getSandbox)
+	mux.HandleFunc("PUT /api/sandbox", s.putSandbox)
 	// 资源自适应（v0.4.123，默认关闭）：容量探测、计划查看与手工重算。
 	mux.HandleFunc("GET /api/resource", s.resourceGet)
 	mux.HandleFunc("PUT /api/resource", s.resourcePut)
