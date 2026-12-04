@@ -71,7 +71,7 @@ fsmonitor 未触发；git 垫片生效。
 - git fsmonitor 触发器：`FSMON_OK`。
 - 沙箱网络：访问本机 8787 健康检查成功。
 - 纯 `nmap -Pn -p 22 127.0.0.1` 走 host lane，返回 22/tcp open。
-- KAIYANG API 全量冒烟：**41/41 PASS**（admin/operator/viewer、任务、Plan Review、WebShell、Payload Lab、C2、MCP、技能、LLM 额度、hostfix、代理池）。
+- KAIYANG API 全量冒烟：**41/41 PASS**（admin/operator/viewer、任务、Plan Review、WebShell、Payload Lab、C2、MCP、技能、LLM 额度、hostfix、代理池）。主服务 `/opt/kaiyang` 已升级到同一完整二进制；冒烟时临时停用代理池以排除测试机 47.80.57.141:1080 这个已知死出口，测完已恢复原配置。
 - 报告生成 + 下载：docx 4459B，`unzip -t` 无错误。
 - 全量测试编译：`go test ./... -run '^$'` 通过；`go build ./...`、`go vet ./...`、前端 `tsc` + `NEXT_EXPORT=1 next build` 通过。
 
