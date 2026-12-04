@@ -66,7 +66,9 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	// 放在 findingWorkflowTools 之后，确保平台补进来的写回工具也参与评估。
 	out, def = applyToolVisibility(ctx, out, def)
 	for i, t := range out {
-		out[i] = traceTool(guardPanic(t))
+		// untrustedTool 在最内层：先让工具真正执行，再给模型看到的回执加不可信
+		// 边界（tracedTool 只记 span，顺序不影响结果；与上游 v0.4.130 一致）。
+		out[i] = traceTool(&untrustedTool{CoreTool: guardPanic(t)})
 	}
 	return out, def, cleanup
 }

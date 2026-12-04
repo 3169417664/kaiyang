@@ -1449,7 +1449,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		WorkerCount: pt.WorkerCount, AssetMode: pt.AssetMode, PreAgent: pt.PreAgent,
 		PlannerPromptOverride: pt.PlannerPromptOverride, WorkerPromptOverride: pt.WorkerPromptOverride,
 		CreatedBy: pt.CreatedBy,
-		Store:     store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+		Store:     store, Guard: honeypotGuard(ic), notify: make(chan struct{}, 1),
 	}
 	t.autopilot.Store(pt.Autopilot)
 	return t

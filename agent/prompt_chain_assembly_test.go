@@ -34,7 +34,8 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		assertTailSuffix(t, got, "planner", PlannerTailOptions(goal, workDir))
 		assertKeys(t, segs, []string{"profile_prompt", "body", "skill_index",
 			"exec_mode", "artifact_spec", "coverage_matrix", "scope_verify", "exec_face_planner",
-			"engagement_framing", "impact_orchestration", "blackboard"})
+			"engagement_framing", "impact_orchestration", "blackboard",
+			"untrusted_output", "honeypot_guard"})
 	})
 
 	t.Run("worker", func(t *testing.T) {
@@ -51,7 +52,8 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		assertTailSuffix(t, got, "worker", opt)
 		keys := []string{"profile_prompt", "body", "skill_index", "traffic_tools", "egress_proxy",
 			"artifact_spec", "scanner_first", "tool_opsec", "skill_routing", "exec_face_worker",
-			"engagement_framing", "impact_verification", "foothold_fact", "host_tools"}
+			"engagement_framing", "impact_verification", "foothold_fact",
+			"untrusted_output", "honeypot_guard", "host_tools"}
 		assertKeys(t, segs, keys)
 		if (hosttools.SummaryText() != "") != segByKey(segs, "host_tools").Present {
 			t.Fatal("host_tools presence must follow the host inventory")
@@ -87,7 +89,8 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 			wantKeys := []string{"profile_prompt", "body", "skill_index", "chat_workdir"}
 			switch key {
 			case "pentest":
-				wantKeys = append(wantKeys, "engagement_framing", "impact_verification", "impact_orchestration", "src_report_annex")
+				wantKeys = append(wantKeys, "engagement_framing", "impact_verification", "impact_orchestration", "src_report_annex",
+					"untrusted_output", "honeypot_guard")
 			case "reporter":
 				wantKeys = append(wantKeys, "engagement_framing", "src_report_annex")
 			case "retester":
