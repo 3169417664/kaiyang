@@ -75,6 +75,15 @@ fsmonitor 未触发；git 垫片生效。
 - 报告生成 + 下载：docx 4459B，`unzip -t` 无错误。
 - 全量测试编译：`go test ./... -run '^$'` 通过；`go build ./...`、`go vet ./...`、前端 `tsc` + `NEXT_EXPORT=1 next build` 通过。
 
+## Honeyguard（Pojun v0.4.130）追加验证
+
+- 移植 `honeyguard/` 9 条静态规则 + `agent/untrusted.go` 不可信工具输出边界 + `agent/honeypot_tail.go` 提示词尾巴。
+- `guard` PreToolUse 顺序：先 DB intercept（deny 优先），再 honeypot（隔离目录默认 block，危险命令默认 audit，可切 block/ask）。
+- DB v8 批次 9 条 judge 规则已 seed：`select count(*) ... name like '[内置] 蜜罐反制%'` = **9**。
+- 测试：`go test ./honeyguard ./guard ./agent -count=1` 全绿；`TestHoneypotV8RulesCatchAndSkipCorrectly` 通过；`go test ./sandbox` 无回归。
+- 完整 binary 升级后 main API 冒烟 **41/41 PASS**。
+- `docker-compose.hardened.yml` 已提供，未替换默认 compose。
+
 ## 剩余
 
 - 尚未推送 GitHub，按用户要求等本地确认后决定。
