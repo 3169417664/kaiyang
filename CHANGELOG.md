@@ -14,6 +14,12 @@
 - **部署**：Docker 镜像安装 `bubblewrap`，compose 放开 seccomp/AppArmor 以支持非特权 user namespace；systemd `RestrictNamespaces=~user`、允许 mount 系统调用；bare-metal `install.sh` 安装 bwrap。
 - **验证脚本**：`scripts/sandbox-e2e.sh`、`scripts/sandbox-bench.sh` 与 `docs/testing/sandbox-verification.md`。
 
+### 上游 Pojun v0.4.127/v0.4.128 价值修复
+
+- `go-mitmproxy v1.9.2 → v1.9.5`：修复 socks5 上游拨号 panic 导致代理失败不上报、熔断计数失效。
+- sqlmap 默认去掉 `--delay=1`（保留 `--threads=1`）：避免 time-based blind 被拖到小时级；提示词与守门测试同步。
+- TLS 自签 CA 去品牌：Subject 改为通用 `Local Development` / `Local CA`，减少稳定平台指纹。
+
 ## [0.4.0] - 2026-12-02
 
 ### 上游同步（Pojun v0.4.124–v0.4.126 为主）
