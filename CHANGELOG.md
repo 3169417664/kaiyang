@@ -4,40 +4,27 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### 反蜜罐反制：任务执行沙箱
+
+- bubblewrap 一次性 namespace：系统/工具链只读、仅任务目录可写、HOME/TMPDIR 收容，不挂载 `/app`、`/opt/kaiyang`、`/root`、`docker.sock`；`--cap-drop ALL`，保留网络。
+- host lane：仅纯 nmap/masscan 走宿主 raw socket；其余命令全部进沙箱。
+- `off`/`warn`/`enforce` 三档，默认 `warn`；`enforce` 下 bwrap 不可用直接拒绝。
+- git 安全垫片（hooksPath/fsmonitor/credential helper/LFS filter）、env allowlist、LibreOffice/ImageMagick 加固、hardened compose。
+
+### Honeyguard 蜜罐反制
+
+- 9 条静态检测（curl|bash、base64|sh、pickle/joblib、pip/npm 目标包、git checkout、/dev/tcp 等）、`untrusted/` 隔离目录默认阻断、不可信工具输出边界、DB v8 judge 规则。
+
 ### 带外回调检测 OAST（上游 Pojun v0.4.129）
 
-- 新增 `port_oast/`：按任务铸造 60 比特回调 token，目标回连即证明盲 SSRF/XXE/无回显注入的请求成立；HTTP-only，只绑 loopback，公网入口由 `external_base` 隧道提供。
-- 新工具 `oast_token` / `oast_poll`：worker、mainagent、planner、pentest 可见；未启用时返回可操作错误。
-- 回调命中自动生成 `pending` 发现草稿（同一 token 幂等复用），证据链落 `oast_interactions`；表结构随 `db/schema.sql` 与 `EnsureOASTTables` 双份幂等建表。
-- 配置：`config.json` 的 `oast.enabled/listen_addr/external_base/zone`，默认关闭，不影响既有出口与监听器。
+- `port_oast` HTTP 回调监听（默认关闭、只绑 loopback）、`oast_token`/`oast_poll`、回调自动生成 pending 发现、`oast_tokens`/`oast_interactions` 表。
 
-### 宿主环境一键装齐空集合修复（上游 Pojun v0.4.130）
+### 修复
 
-- 后端 `started/skipped` 空切片不再序列化为 `null`；前端对旧版后端回 `null` 做 `?? []` 防御，修复 “can't access property length” 崩溃。
-
-### 任务执行沙箱（反蜜罐反制）
-
-- **bubblewrap 一次性 namespace**：目标给出的仓库、pickle/pyc、构建脚本、PoC、私有 SDK 统一在 bwrap 内执行；只读系统/工具链，仅任务目录可写，`HOME`/`TMPDIR` 收容，不挂载 `/app`、`/opt/kaiyang`、`/root`、`docker.sock`；独立 user/pid/ipc/uts/cgroup namespace，`--cap-drop ALL`。
-- **host lane 双车道**：仅无 shell 元字符的 `nmap`/`masscan` 纯端口扫描走宿主，保留 raw socket 与性能；其余全部进沙箱。
-- **三档模式**：`off` / `warn` / `enforce`，默认 `warn`；设置页「任务执行沙箱」热切换，`enforce` 下 bwrap 不可用直接拒绝，绝不回退宿主。
-- **git 安全垫片**：PATH 前置只读 shim，强制 `core.hooksPath=/dev/null`、`core.fsmonitor=false`、清空 credential helper、LFS filter；防止 `.git/config` 在 clone/checkout/status 时执行。
-- **配套加固**：LibreOffice `--safe-mode`；ImageMagick 内存/映射/磁盘上限；SandboxEnv 允许列表（剔除 LD_PRELOAD/PYTHONPATH/NODE_OPTIONS/BASH_ENV 等）；启动时清除 `ARTEX_CANARY` 形态值。
-- **部署**：Docker 镜像安装 `bubblewrap`，compose 放开 seccomp/AppArmor 以支持非特权 user namespace；systemd `RestrictNamespaces=~user`、允许 mount 系统调用；bare-metal `install.sh` 安装 bwrap。
-- **验证脚本**：`scripts/sandbox-e2e.sh`、`scripts/sandbox-bench.sh` 与 `docs/testing/sandbox-verification.md`。
-
-### Honeyguard 蜜罐反制防线（Pojun v0.4.130）
-
-- 新增 `honeyguard/` 9 条静态检测：curl|bash、`bash <(curl)`、base64|sh、下载→chmod→执行、pickle/joblib/shelve/torch 反序列化、pip/npm 目标来源包、git checkout、`/dev/tcp`。
-- `guard` PreToolUse 接入：隔离目录 `untrusted/` 执行默认 block；危险命令默认 audit，可切 block/ask（ask 走现有审批流，15 分钟超时拒绝）。
-- `agent/untrusted.go`：不可信工具输出加边界标签并标记疑似提示注入；`agent/honeypot_tail.go`：planner/worker/mainagent/pentest 提示词硬尾巴。
-- DB v8 批次 9 条 judge 规则（KAIYANG v7 已被原生 C2 占用），按名补种、不覆盖用户编辑。
-- 新增可选 `docker-compose.hardened.yml`（非 root、cap_drop、no-new-privileges、read_only + 可写 data）。
-
-### 上游 Pojun v0.4.127/v0.4.128 价值修复
-
-- `go-mitmproxy v1.9.2 → v1.9.5`：修复 socks5 上游拨号 panic 导致代理失败不上报、熔断计数失效。
-- sqlmap 默认去掉 `--delay=1`（保留 `--threads=1`）：避免 time-based blind 被拖到小时级；提示词与守门测试同步。
-- TLS 自签 CA 去品牌：Subject 改为通用 `Local Development` / `Local CA`，减少稳定平台指纹。
+- hostenv 一键装齐空集合回 `[]`，前端 `?? []` 防御（上游 v0.4.130）。
+- 上游 v0.4.127/128：go-mitmproxy 1.9.5、sqlmap 去 `--delay`、TLS 自签 CA 去品牌。
 
 ## [0.4.0] - 2026-12-02
 
