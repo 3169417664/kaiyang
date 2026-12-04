@@ -751,6 +751,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// miniapp_audit（v0.4.99）：微信小程序解包产物目录审计——接口/密钥/云环境/
 		// 签名候选/路由/sourceMap/OSV。与 js_audit 共用内嵌 Python 的 --dir 分支。
 		t.miniappAudit(),
+		// oast_token / oast_poll：带外回调检测——worker 注入 payload 后轮询回连证据。
+		t.oastToken(), t.oastPoll(),
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		// evidence_check（v0.4.71）：复核高/危漏洞证据是否足以支撑危害结论（13 项检查 + src_ready）。
@@ -814,6 +816,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.jsAudit(),
 		// miniapp_audit（v0.4.99）：微信小程序解包产物目录审计（mainagent 与 worker 同款）。
 		t.miniappAudit(),
+		// oast_token / oast_poll：带外回调检测——人在环路上也能铸造 token 验证盲打。
+		t.oastToken(), t.oastPoll(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。
 		t.listenerStart(), t.listenerStop(), t.listenerSessions(),
 		// Payload Lab：模板/编码/哈希/自检（admin-only + 默认只绑主 agent）。

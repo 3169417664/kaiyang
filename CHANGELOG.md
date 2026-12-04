@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 带外回调检测 OAST（上游 Pojun v0.4.129）
+
+- 新增 `port_oast/`：按任务铸造 60 比特回调 token，目标回连即证明盲 SSRF/XXE/无回显注入的请求成立；HTTP-only，只绑 loopback，公网入口由 `external_base` 隧道提供。
+- 新工具 `oast_token` / `oast_poll`：worker、mainagent、planner、pentest 可见；未启用时返回可操作错误。
+- 回调命中自动生成 `pending` 发现草稿（同一 token 幂等复用），证据链落 `oast_interactions`；表结构随 `db/schema.sql` 与 `EnsureOASTTables` 双份幂等建表。
+- 配置：`config.json` 的 `oast.enabled/listen_addr/external_base/zone`，默认关闭，不影响既有出口与监听器。
+
+### 宿主环境一键装齐空集合修复（上游 Pojun v0.4.130）
+
+- 后端 `started/skipped` 空切片不再序列化为 `null`；前端对旧版后端回 `null` 做 `?? []` 防御，修复 “can't access property length” 崩溃。
+
 ### 任务执行沙箱（反蜜罐反制）
 
 - **bubblewrap 一次性 namespace**：目标给出的仓库、pickle/pyc、构建脚本、PoC、私有 SDK 统一在 bwrap 内执行；只读系统/工具链，仅任务目录可写，`HOME`/`TMPDIR` 收容，不挂载 `/app`、`/opt/kaiyang`、`/root`、`docker.sock`；独立 user/pid/ipc/uts/cgroup namespace，`--cap-drop ALL`。

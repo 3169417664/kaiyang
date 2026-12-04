@@ -241,6 +241,9 @@ KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系
 - **Honeyguard 蜜罐反制**：curl|bash、base64|sh、pickle 反序列化、目标 pip/npm、
   git checkout、`/dev/tcp` 等静态检测；`untrusted/` 隔离目录执行默认拒绝，
   危险命令默认审计，可切阻断/人工审批。
+- **OAST 带外回调**：`oast_token`/`oast_poll` 为盲 SSRF/XXE/无回显注入提供确定性
+  回调证据；监听器默认关闭，开启后只绑 loopback，公网入口由 `external_base`
+  隧道提供，命中自动生成 `pending` 发现草稿。
 - 2026-11-18 审计修复与残余风险见 [docs/security/2026-11-18-审计修复记录.md](docs/security/2026-11-18-审计修复记录.md)。
 
 ---

@@ -150,8 +150,8 @@ func (s *Server) hostFixInstall(ctx context.Context, ids []string) (any, error) 
 		ToolID string `json:"tool_id"`
 		Reason string `json:"reason"`
 	}
-	var started []jobOK
-	var skipped []skip
+	started := []jobOK{}
+	skipped := []skip{}
 	seen := map[string]bool{}
 	for _, id := range ids {
 		id = strings.TrimSpace(id)

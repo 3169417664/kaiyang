@@ -3135,6 +3135,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// miniapp_audit（v0.4.99）：小程序解包产物目录审计——规划阶段先摸清接口/密钥/
 		// 云环境，再决定是否派发动态验证意图（与 worker/mainagent 同款）。
 		t.miniappAudit(),
+		// oast_token / oast_poll：带外回调检测（盲 SSRF/XXE/无回显注入的确定性证据）。
+		// 监听器由服务端启动时开启（只绑 loopback），token 铸造/轮询无需审批。
+		t.oastToken(), t.oastPoll(),
 	}
 }
 
