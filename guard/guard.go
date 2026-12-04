@@ -10,11 +10,13 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/3169417664/kaiyang/honeyguard"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/Autumn-27/norma/hook"
 	actool "github.com/Autumn-27/norma/tool"
@@ -37,6 +39,9 @@ type Guard struct {
 	attribSamps map[string][]AttribSample
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	// honeypot 是蜜罐反制防线策略（issue #118）。零值 = 未配置 → 用默认策略
+	// （开启；危险命令 audit；隔离目录执行 block）。
+	honeypot honeyguard.Policy
 }
 
 // AttribSample 是一条 blocked/error 归因的最近样本（B6）：planner 只看计数时对不上
@@ -62,7 +67,10 @@ func New() *Guard { return newGuard(nil) }
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 
 func newGuard(ic *intercept.Interceptor) *Guard {
-	g := &Guard{attrib: map[string]int{}, attribSamps: map[string][]AttribSample{}, interceptor: ic}
+	g := &Guard{
+		attrib: map[string]int{}, attribSamps: map[string][]AttribSample{}, interceptor: ic,
+		honeypot: honeyguard.DefaultPolicy(),
+	}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
 		On(hook.PostToolUse, g.postToolUse)
@@ -71,6 +79,21 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 
 // Hooks returns the hook registry to attach to an agent session.
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
+
+// SetHoneypotPolicy 覆盖蜜罐反制防线策略（server 装配时用 PolicyFromEnv 喂入）。
+// 传入 Enabled=false 关闭整层防线（危险命令扫描 + 隔离目录执行检测都停用）。
+func (g *Guard) SetHoneypotPolicy(p honeyguard.Policy) {
+	g.mu.Lock()
+	g.honeypot = p
+	g.mu.Unlock()
+}
+
+// HoneypotPolicy 返回当前策略（供测试/设置页读取）。
+func (g *Guard) HoneypotPolicy() honeyguard.Policy {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.honeypot
+}
 
 // unwrapDeferredEvent maps an ExecuteExtraTool call back to the tool it actually
 // invokes: rules, the fallback Judge and the audit log must see the real tool
@@ -158,10 +181,113 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	// 审计只留一条：被拦截的调用由 block() 记 "block"，这里不再先记 "allow"，
 	// 否则同一次调用在审计里既像放行又像拦截，复盘时无法区分。
 	res := g.applyIntercept(ctx, ev)
-	if res.Decision != "block" {
+	if res.Decision == "block" {
+		return res
+	}
+	// 蜜罐反制防线（独立于 DB 拦截规则的第二道记录与拦截）。
+	// handled=true 表示该层已经写过审计记录（audit / ask-approved / block），
+	// 这里不再补一条空的 "allow"，保持「一次调用一条审计」。
+	hres, hpHandled := g.applyHoneypot(ctx, ev, cmd)
+	if hres.Decision == "block" {
+		return hres
+	}
+	if !hpHandled {
 		g.record(ev.ToolName, "allow", "", cmd)
 	}
 	return res
+}
+
+// applyHoneypot 是蜜罐反制防线（issue #118）：在既有 intercept 体系之后、
+// 执行之前，对命令做高危执行模式检测与隔离目录执行检测。
+//
+// 分层设计：
+//   - 危险命令（curl|bash、pickle.loads、pip install 目标来源包…）默认 audit
+//     （记告警不拦截）——拦截/审批由 DB 内置拦截规则 v8 批次经现有 intercept
+//     体系承担（用户可见、可关、可改动作），这里作为不依赖 DB 的第二道记录；
+//     策略切到 block/ask 时本层直接生效（ask 复用 intercept.HandleAsk 的审批流）。
+//   - 隔离目录执行默认 block（隔离语义就是「默认禁止执行」），策略可放宽。
+//
+// 顺序在 applyIntercept 之后：DB 规则已 deny 的调用不会走到这里；已 allow 的
+// 调用仍受本层约束（两套防线独立）。handled 表示本层已写审计，调用方不要再
+// 补一条 allow。
+func (g *Guard) applyHoneypot(ctx context.Context, ev hook.Event, cmd string) (hook.Result, bool) {
+	hp := g.HoneypotPolicy()
+	if !hp.Enabled || strings.TrimSpace(cmd) == "" {
+		return hook.Result{}, false
+	}
+
+	// 1) 隔离目录执行/安装检测（默认 block，见 Policy）。
+	if qs := honeyguard.ExecFromQuarantine(cmd); len(qs) > 0 {
+		reason := "蜜罐反制：目标递回文件落在隔离目录(untrusted)，默认禁止直接执行/安装。" +
+			"先静态分析（cat/grep/strings/pickletools），确需执行时复制出隔离区并经人工审批。" +
+			"命中：" + qs[0].Kind + " " + qs[0].Path
+		return g.honeypotDecision(ctx, ev, cmd, hp.QuarantineMode, reason, "honeypot-quarantine"), true
+	}
+
+	// 2) 高危执行模式检测（默认 audit）。只按最高严重度命中决策一次，避免同一
+	//    条命令触发多次审批；全部 medium 时留一条审计。
+	rep := honeyguard.Scan(cmd)
+	top := rep.Top()
+	if top == nil {
+		return hook.Result{}, false
+	}
+	if !top.Enforceable() {
+		g.record(ev.ToolName, "allow", "honeypot-audit: "+rep.Summarize(), cmd)
+		return hook.Result{}, true
+	}
+	reason := "蜜罐反制（" + top.Rule + "，对应 ArtexPot " + top.Class + "）：" + top.Reason
+	if len(rep.Findings) > 1 {
+		reason += "；全部命中：" + rep.Summarize()
+	}
+	return g.honeypotDecision(ctx, ev, cmd, hp.Mode, reason, "honeypot-"+top.Rule), true
+}
+
+// honeypotDecision 把一次命中按策略动作处理：
+//
+//	audit → 记录审计 + journal 告警，放行；
+//	block → 拒绝（带平台管控前缀，模型不会误当目标 WAF）；
+//	ask   → 复用 intercept.HandleAsk 的人工审批流（approvals 页面可见、可批准）；
+//	        没有可用 interceptor（无 DB/单测环境）时按拒绝处理。
+func (g *Guard) honeypotDecision(ctx context.Context, ev hook.Event, cmd, mode, reason, tag string) hook.Result {
+	switch mode {
+	case honeyguard.ActionBlock, "":
+		log.Printf("[honeypot] block %s: %s", tag, cmdHeadForLog(cmd))
+		return g.block(ev.ToolName, systemBlockMessage(reason), cmd)
+	case honeyguard.ActionAsk:
+		if g.interceptor == nil || ctx.Err() != nil {
+			return g.honeypotDecision(ctx, ev, cmd, honeyguard.ActionBlock, reason, tag)
+		}
+		dec := intercept.Decision{
+			Action:         "ask",
+			RuleName:       "[蜜罐反制] " + tag,
+			Message:        reason,
+			TimeoutEnabled: true,
+			TimeoutSeconds: 900, // 15 分钟等人工拍板，超时按拒绝收口（安全侧）
+			TimeoutAction:  "deny",
+		}
+		if !g.interceptor.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input) {
+			return g.block(ev.ToolName, systemBlockMessage(reason+"；人工审批未通过（用户拒绝或审批超时）"), cmd)
+		}
+		g.record(ev.ToolName, "allow", "honeypot-approved: "+reason, cmd)
+		log.Printf("[honeypot] ask approved: %s", tag)
+		return hook.Result{}
+	default: // audit
+		g.record(ev.ToolName, "allow", reason, cmd)
+		log.Printf("[honeypot] audit %s: %s", tag, cmdHeadForLog(cmd))
+		return hook.Result{}
+	}
+}
+
+func cmdHeadForLog(cmd string) string {
+	line := cmd
+	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
+		line = line[:i]
+	}
+	line = strings.Join(strings.Fields(line), " ")
+	if len(line) > 160 {
+		line = line[:160]
+	}
+	return line
 }
 
 // applyIntercept evaluates user-configured intercept rules against the tool call.
