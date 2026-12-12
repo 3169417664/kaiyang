@@ -169,8 +169,8 @@ jobs:
         with:
           ref: kb-src
           sparse-checkout: |
-            runtime/redteam/knowledge.db
-            runtime/redteam/pocs
+            redteam/knowledge.db
+            redteam/pocs
           sparse-checkout-cone-mode: false
           path: kb-src
       - uses: actions/checkout@v5
@@ -182,7 +182,7 @@ jobs:
           python-version: "3.12"
       - name: Build bundle
         run: |
-          python main/scripts/build-kb-bundle.py             --db kb-src/runtime/redteam/knowledge.db             --pocs kb-src/runtime/redteam/pocs             -o out/artex-kb/bundle.jsonl
+          python main/scripts/build-kb-bundle.py             --db kb-src/redteam/knowledge.db             --pocs kb-src/redteam/pocs             -o out/artex-kb/bundle.jsonl
           cat > out/artex-kb/meta.json <<'JSON'
           {"name":"artex-kb","version":"artex-0.4.8","source":"ARTEX 0.4.8 secondary fork (knowledge.db + pocs)","license":"artex-verbatim","format":"bundle.jsonl"}
           JSON
