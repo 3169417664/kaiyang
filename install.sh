@@ -26,6 +26,9 @@ VERSION="latest"
 MODE="${MODE:-}"
 WITH_TOOLS=0
 WITH_KB=1
+# tgsec 知识源（约 100MB 压缩）：tgsec-kb / tgsec-offensive 技能检索的数据。
+# 默认装；--no-kb-tgsec 可跳过。与 artex-kb（POC 知识库）是两套东西。
+WITH_KB_TGSEC=1
 LISTEN_ADDR="${LISTEN_ADDR:-:8787}"
 PROXY_ADDR="${PROXY_ADDR:-127.0.0.1:8788}"
 PG_SUPER="${PG_SUPER:-postgres}"
@@ -66,7 +69,9 @@ POJUN 安装脚本
   --mode=binary|docker   二进制（默认，推荐）或 Docker。不给则交互选择
                          （管道执行 curl ... | bash 时同样会从 /dev/tty 交互）
   --with-tools           顺装常用渗透工具（Docker 形态下工具随镜像固定，见说明）
-  --with-kb / --no-kb    是否顺带知识库全量包（默认下载，约 26MB；首次启动自动导入）
+  --with-kb / --no-kb    是否顺带 POC 知识库全量包（默认下载，约 26MB；首次启动自动导入）
+  --with-kb-tgsec / --no-kb-tgsec
+                        是否顺带 tgsec 知识源（默认下载；解到 redteam/kb-tgsec）
 
 通用:
   --version=VER          版本，默认 latest（如 v0.3.20）
@@ -99,6 +104,8 @@ for arg in "$@"; do
     --with-tools)      WITH_TOOLS=1 ;;
     --with-kb)         WITH_KB=1 ;;
     --no-kb)           WITH_KB=0 ;;
+    --with-kb-tgsec)   WITH_KB_TGSEC=1 ;;
+    --no-kb-tgsec)     WITH_KB_TGSEC=0 ;;
     --version=*)       VERSION="${arg#--version=}" ;;
     --dir=*)           INSTALL_DIR="${arg#--dir=}"; DIR_EXPLICIT=1 ;;
     --listen=*)        LISTEN_ADDR="${arg#--listen=}" ;;
@@ -520,6 +527,28 @@ install_kb_bundle(){
   fi
 }
 
+# install_kb_tgsec 下载并解压 tgsec 知识源（tgsec-kb / tgsec-offensive 技能的检索库）。
+# 与 artex-kb 分开：那是 POC 知识库（导入 PG），这是文件式知识源（技能直接 grep/读取，
+# 路径必须是 <install>/redteam/kb-tgsec，见 skills/tgsec-kb/scripts/kb_search.py）。
+install_kb_tgsec(){
+  [ "$WITH_KB_TGSEC" = "1" ] || return 0
+  local name="artex-kb-tgsec.zip"
+  info "下载 tgsec 知识源 $name（约 100MB，首次较慢）"
+  if ! fetch_asset "$name"; then
+    warn "tgsec 知识源下载失败；技能仍可用，只是检索会提示知识库缺失"
+    return 0
+  fi
+  mkdir -p "$INSTALL_DIR/redteam"
+  if unzip -oq "$TMP/$name" -d "$INSTALL_DIR/redteam"; then
+    chown -R "$RUN_USER:$RUN_USER" "$INSTALL_DIR/redteam" 2>/dev/null || true
+    local n
+    n=$(find "$INSTALL_DIR/redteam/kb-tgsec" -type f 2>/dev/null | wc -l)
+    ok "tgsec 知识源就绪: $INSTALL_DIR/redteam/kb-tgsec（$n 个文件）"
+  else
+    warn "tgsec 知识源解压失败（需要 unzip）"
+  fi
+}
+
 # ══════════════════════════════════════════════════
 # 二进制部署
 # ══════════════════════════════════════════════════
@@ -719,6 +748,7 @@ UNIT
   fi
   ensure_uv
   install_kb_bundle
+  install_kb_tgsec
 
   if [ "$WITH_INSTALLER" = "1" ]; then install_hostd; fi
 }
@@ -995,6 +1025,7 @@ deploy_docker(){
   local src="$TMP/unpack/kaiyang-${VERSION#v}-${PKG_ARCH}"
   mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/skills"
   install_kb_bundle
+  install_kb_tgsec
   if [ ! -f "$INSTALL_DIR/skills/.keep" ] && [ -z "$(ls -A "$INSTALL_DIR/skills" 2>/dev/null)" ]; then
     [ -d "$src/skills" ] && cp -r "$src/skills/." "$INSTALL_DIR/skills/"
   fi
