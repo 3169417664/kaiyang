@@ -138,6 +138,8 @@ export default function AssetsPage() {
   // CSV 导出：顶部按钮导出当前筛选，企业 tab 每行单独导出该企业。
   const [exporting, setExporting] = React.useState(false);
   const [companyExporting, setCompanyExporting] = React.useState<number | null>(null);
+  // 企业过滤（0 = 不限）：选了企业后列表与导出都只针对该企业，等价「按企业分类看资产」。
+  const [companyFilter, setCompanyFilter] = React.useState(0);
 
   // Companies + per-type counts (tab badges) — loaded on demand, no background polling.
   const loadMeta = React.useCallback(() => {
@@ -233,7 +235,11 @@ export default function AssetsPage() {
   const exportCurrentCsv = async () => {
     setExporting(true);
     try {
-      await api.exportAssets({ dsl: query.trim() || undefined, type: tab === "company" ? undefined : tab });
+      await api.exportAssets({
+        dsl: query.trim() || undefined,
+        type: tab === "company" ? undefined : tab,
+        companyId: companyFilter || undefined,
+      });
       toast.success("导出已开始");
     } catch (e) {
       toast.error(`导出失败：${String((e as Error)?.message ?? e)}`);
@@ -285,7 +291,9 @@ export default function AssetsPage() {
     const offset = page * size;
     const run = async () => {
       try {
-        const r = dsl ? await api.searchAssets(dsl, tab, size, offset) : await api.assets(tab, size, offset);
+        const r = dsl
+          ? await api.searchAssets(dsl, tab, size, offset, companyFilter)
+          : await api.assets(tab, size, offset, companyFilter);
         if (assetsRequestRef.current !== request) return;
         setRows(r.assets);
         setRowsTab(tab);
@@ -309,7 +317,7 @@ export default function AssetsPage() {
       clearTimeout(tid);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [tab, page, size, query, refreshKey]);
+  }, [tab, page, size, query, refreshKey, companyFilter]);
 
   React.useEffect(() => {
     if (tab === "company") return;
@@ -358,6 +366,23 @@ export default function AssetsPage() {
               <Trash2Icon className="size-3.5" /> 删除已选 ({selected.size})
             </Button>
           )}
+          <Select
+            value={companyFilter ? String(companyFilter) : "__all__"}
+            onValueChange={(v) => {
+              setCompanyFilter(v === "__all__" ? 0 : Number(v));
+              setPage(0);
+            }}
+          >
+            <SelectTrigger className="h-8 w-44" title="按企业筛选资产（可与 DSL 组合）">
+              <SelectValue placeholder="全部企业" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">全部企业</SelectItem>
+              {companies.map((c) => (
+                <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             variant="outline"
             size="sm"
