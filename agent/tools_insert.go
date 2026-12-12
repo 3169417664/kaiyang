@@ -757,6 +757,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// http_probe（v0.4.27）：批量探活领域工具——替代逐条手写 curl（任务 5 实测
 		// Bash 占 tool_use 57%、curl 2750 次），一次往返拿整批紧凑摘要。
 		t.httpProbe(),
+		// asset_map_search：平台代查 FOFA/Hunter/Quake（key 不进 agent 上下文）。
+		t.assetMapSearch(),
 		// js_audit（v0.4.59）：SPA/webpack 前端源码泄露审计——任务 18（Vue 站点）
 		// 实测对 .js.map 泄漏完全漏检；sourcemap 还原=原始源码+密钥+接口清单。
 		t.jsAudit(),
@@ -830,6 +832,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.searchVulns(), t.getVuln(), t.getPoc(), t.scanWithNuclei(), t.netContext(),
 		// http_probe（v0.4.27）：批量探活领域工具（mainagent 与 worker 同款）。
 		t.httpProbe(),
+		// asset_map_search：平台代查 FOFA/Hunter/Quake（key 不进 agent 上下文）。
+		t.assetMapSearch(),
 		// js_audit（v0.4.59）：SPA/webpack 源码泄露审计（mainagent 与 worker 同款）。
 		t.jsAudit(),
 		// miniapp_audit（v0.4.99）：微信小程序解包产物目录审计（mainagent 与 worker 同款）。

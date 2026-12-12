@@ -280,6 +280,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
 	s.initSessions()
+	s.registerReconTool()
 	s.initTunnels()
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
@@ -1037,6 +1038,7 @@ func (s *Server) Handler() http.Handler {
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
+	mux.HandleFunc("GET /api/assets/export", s.exportAssets)
 	mux.HandleFunc("GET /api/assets/counts", s.assetCounts)
 	mux.HandleFunc("POST /api/assets", s.insertAssets)
 	mux.HandleFunc("DELETE /api/assets", s.deleteAssets)
@@ -1112,6 +1114,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/by-model", s.pgTokenByModel) // 按模型聚合本任务 token 用量
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	// 资产测绘 API 凭据（FOFA/Hunter/Quake）：key 只存平台侧，接口只回 has_key。
+	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
+	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
+	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	// 资源自适应（v0.4.123，默认关闭）：容量探测、计划查看与手工重算。
 	mux.HandleFunc("GET /api/resource", s.resourceGet)
@@ -1314,6 +1320,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/triggers/{id}", s.pgDeleteTrigger)
 	mux.HandleFunc("GET /api/agents/{key}/prompts", s.pgListPromptVersions)
 	mux.HandleFunc("GET /api/agents/{key}/variables", s.pgPromptVars)
+	// 内置提示词模板库（ARTEX 0.4.8 原文）：编辑器「套用模板」下拉用，只读。
+	mux.HandleFunc("GET /api/agents/{key}/prompt-presets", s.pgPromptPresets)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", s.pgPreviewPrompt)
 	mux.HandleFunc("GET /api/agents/{key}/visibility", s.pgGetAgentVisibility)
 	mux.HandleFunc("PUT /api/agents/{key}/visibility", s.pgSetAgentVisibility)
