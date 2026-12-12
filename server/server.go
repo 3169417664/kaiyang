@@ -259,6 +259,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// oast_poll 调用返回未启用错误。
 	agent.SetOAST(m.OAST())
 	s.initOperatorDirective()
+	s.initKBBundle()
 	s.egress = egress.NewManager()
 	if m.pg != nil {
 		if vs, verr := vault.Open(keyDir, dataDir, m.pg); verr != nil {
