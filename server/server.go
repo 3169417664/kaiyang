@@ -281,6 +281,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
 	s.initSessions()
 	s.registerReconTool()
+	s.registerVPS()
 	s.initTunnels()
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
@@ -1115,6 +1116,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	// 资产测绘 API 凭据（FOFA/Hunter/Quake）：key 只存平台侧，接口只回 has_key。
+	// VPS 跳板台账：私钥/口令平台托管，接口只回掩码。
+	mux.HandleFunc("GET /api/vps", s.listVPS)
+	mux.HandleFunc("POST /api/vps", s.createVPS)
+	mux.HandleFunc("PATCH /api/vps/{id}", s.updateVPS)
+	mux.HandleFunc("DELETE /api/vps/{id}", s.deleteVPS)
+	mux.HandleFunc("POST /api/vps/{id}/check", s.checkVPS)
 	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
 	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
 	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)

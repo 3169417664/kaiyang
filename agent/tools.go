@@ -3144,6 +3144,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.searchVulns(), t.getVuln(), t.getPoc(), t.scanWithNuclei(), t.netContext(),
 		// asset_map_search：规划阶段先摸清资产面（平台代查，key 不进上下文）。
 		t.assetMapSearch(),
+		// vps_exec：规划阶段起 frps/监听宿主（凭据平台托管）。
+		t.vpsExec(),
 		// validate_finding（v0.4.92 同步）：按类别跑程序化验证探针。
 		t.validateFinding(),
 		// listener_*：回连接收器（红队 C2 前置）——start/stop 走 ask 审批，sessions 只读。

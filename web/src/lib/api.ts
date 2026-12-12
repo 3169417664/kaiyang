@@ -17,6 +17,9 @@ import type {
   AgentEffortOverrides,
   AgentLLMRoute,
   AgentPromptChain,
+  VPSHost,
+  VPSInput,
+  AgentPromptPreset,
   AgentTrigger,
   ArchiveBatchItem,
   Asset,
@@ -739,6 +742,45 @@ export const api = {
     ).then((r) => ({ assets: r?.assets ?? [], total: r?.total ?? r?.count ?? 0 })),
   assetCounts: (taskId = "") =>
     get<Record<string, number>>(`/assets/counts${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ""}`),
+  // 按当前筛选导出资产 CSV。参数语义与 assets/searchAssets 完全一致（dsl 优先，
+  // 其次 company_id / task_id，最后 type），后端负责流式分批写文件。
+  // 不能用 <a href> 直链：会话在 HttpOnly Cookie 里，直链拿不到同源 fetch 的错误
+  // 处理，也没法在失败时 toast。这里用 fetch + blob 走同一个下载触发器。
+  exportAssets: async (params: { dsl?: string; type?: string; companyId?: number; taskId?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (params.dsl?.trim()) p.set("dsl", params.dsl.trim());
+    if (params.type) p.set("type", params.type);
+    if (params.companyId) p.set("company_id", String(params.companyId));
+    if (params.taskId) p.set("task_id", String(params.taskId));
+    const qs = p.toString();
+    let blob: Blob;
+    let disposition = "";
+    if (MOCK) {
+      blob = new Blob(["（demo）资产导出示例"], { type: "text/csv;charset=utf-8" });
+    } else {
+      const token = getToken();
+      const r = await fetch(`/api/assets/export${qs ? `?${qs}` : ""}`, {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      });
+      if (!r.ok) {
+        let message = `导出失败: ${r.status}`;
+        try {
+          const payload = (await r.json()) as { error?: unknown };
+          if (typeof payload.error === "string" && payload.error.trim()) message = payload.error.trim();
+        } catch {
+          // 非 JSON 错误响应保留状态码兜底。
+        }
+        throw new Error(message);
+      }
+      disposition = r.headers.get("Content-Disposition") ?? "";
+      blob = await r.blob();
+    }
+    // 文件名优先取后端 Content-Disposition，取不到则用时间戳兜底。
+    let filename = `assets-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.csv`;
+    const m = disposition.match(/filename="?([^"]+)"?/);
+    if (m?.[1]) filename = m[1];
+    triggerBlobDownload(blob, filename);
+  },
   deleteAssets: (ids: number[]) =>
     http<{ deleted: number }>("/assets", { method: "DELETE", body: JSON.stringify({ ids }) }),
   // task-scoped view of the same endpoint — server-side paginated like `assets`
@@ -1124,6 +1166,31 @@ export const api = {
   // ---- app settings (runtime toggles) ----
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
+
+  // ---- 资产测绘 API 凭据（FOFA / Hunter / Quake）----
+  // 只回 has_key，不回 key 原文；回存时传 "__masked__" 表示保留原值。
+  reconKeys: () =>
+    get<{
+      fofa: { email: string; has_key: boolean };
+      hunter: { has_key: boolean };
+      quake: { has_key: boolean };
+    }>(`/recon-keys`),
+  saveReconKeys: (patch: {
+    fofa_email?: string;
+    fofa_key?: string;
+    hunter_key?: string;
+    quake_key?: string;
+  }) => put<{ ok: boolean }>(`/recon-keys`, patch),
+  testReconKey: (provider: "fofa" | "hunter" | "quake") =>
+    post<{ ok: boolean; message: string }>(`/recon-keys/test`, { provider }),
+
+  // ---- VPS 跳板（SSH 私钥/口令平台托管，接口只回掩码）----
+  vpsList: () => get<{ vps: VPSHost[] }>(`/vps`).then((r) => r.vps ?? []),
+  vpsCreate: (input: VPSInput) => post<{ vps: VPSHost }>(`/vps`, input),
+  vpsUpdate: (id: number, input: Partial<VPSInput>) =>
+    patch<{ vps: VPSHost }>(`/vps/${id}`, input),
+  vpsDelete: (id: number) => del<{ deleted: number }>(`/vps/${id}`),
+  vpsCheck: (id: number) => post<{ ok: boolean; message: string }>(`/vps/${id}/check`, {}),
 
   // ---- 资源自适应（容量探测 / 计划 / 手工覆盖） ----
   resourceStatus: () => get<ResourceStatus>(`/resource`),
@@ -1736,6 +1803,9 @@ export const api = {
   saveAgentPrompt: (key: string, template: string, note = "") =>
     put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),
   resetAgentPrompt: (key: string) => post<{ version: number }>(`/agents/${key}/prompt/reset`, {}),
+  // 内置提示词模板（ARTEX 0.4.8 原文）：只读，套用后仍走 saveAgentPrompt 保存。
+  agentPromptPresets: (key: string) =>
+    get<{ presets: AgentPromptPreset[] }>(`/agents/${key}/prompt-presets`).then((r) => r.presets ?? []),
   // 收尾提示词(超时/步数耗尽的 settlement 提示);prompt 空串=清除覆盖、用内置默认;
   // max_turns 省略则不动、传 0=用内置默认轮数
   saveAgentWrapup: (key: string, prompt: string, maxTurns?: number) =>

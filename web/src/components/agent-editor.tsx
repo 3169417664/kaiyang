@@ -36,7 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Markdown } from "@/components/markdown";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { Agent, AgentDetail, AgentEffortOverrides, AgentTrigger, MCPServer, PromptVar, PromptVersion, Settings, SkillItem, Tool } from "@/lib/types";
+import type { Agent, AgentDetail, AgentEffortOverrides, AgentPromptPreset, AgentTrigger, MCPServer, PromptVar, PromptVersion, Settings, SkillItem, Tool } from "@/lib/types";
 
 // Traffic tools are host tools gated by the global 流量捕获 switch: bindable, but
 // only usable when capture is on. Keep this list in sync with traffic.SeedToolMetas.
@@ -57,6 +57,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [diffVer, setDiffVer] = React.useState<PromptVersion | null>(null);
 
   const [prompt, setPrompt] = React.useState("");
+  // 内置提示词模板（ARTEX 0.4.8 原文）：选一条即填入编辑框，仍需手动保存为版本。
+  const [presets, setPresets] = React.useState<AgentPromptPreset[]>([]);
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
   const [skillVisible, setSkillVisible] = React.useState<string[]>([]);
   const [preview, setPreview] = React.useState("");
@@ -131,6 +133,18 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   React.useEffect(() => {
     loadEffort();
   }, [loadEffort]);
+  React.useEffect(() => {
+    api.agentPromptPresets(agentKey).then(setPresets).catch(() => setPresets([]));
+  }, [agentKey]);
+
+  function applyPreset(id: string) {
+    const p = presets.find((x) => x.name === id);
+    if (!p) return;
+    if (prompt.trim() && prompt.trim() !== p.template.trim()
+      && !window.confirm(`当前编辑框已有内容，套用「${p.name}」会整体覆盖。继续？`)) return;
+    setPrompt(p.template);
+    toast.info(`已套用「${p.name}」，确认无误后点「保存为新版本」生效`);
+  }
 
   async function doPreview() {
     try {
@@ -503,6 +517,27 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               {variables.length === 0 && <span className="text-muted-foreground text-xs">（无变量）</span>}
             </div>
           </div>
+
+          {presets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground text-xs">套用内置模板：</span>
+              <Select value="" onValueChange={applyPreset}>
+                <SelectTrigger className="h-8 w-64">
+                  <SelectValue placeholder="选择一条模板…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {presets.map((p) => (
+                    <SelectItem key={p.name} value={p.name}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-muted-foreground text-xs">
+                {presets.map((p) => `${p.source}：${p.description}`).join("　")}
+              </span>
+            </div>
+          )}
 
           <Textarea className="font-mono text-xs" rows={16} value={prompt}
             placeholder="留空则使用内置默认提示词" onChange={(e) => setPrompt(e.target.value)} />
