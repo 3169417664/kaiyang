@@ -9,3 +9,10 @@ name: KAIYANG CodeQL config
 query-filters:
   - exclude:
       id: go/request-forgery
+
+# skills/ 是随包分发的第三方技能库与 POC 参考代码（ARTEX 0.4.8 原文、CTF/靶场
+# 利用脚本、逆向练习）。它们是**被分析的数据**而不是本平台代码：对攻击载荷报
+# SSRF/弱哈希/日志明文，既不能修（改了就不是可用的 POC），也没意义（平台从不
+# 执行它们）。真正的执行面在 agent/ server/ session/ tunnel/ 等包，全部照常扫描。
+paths-ignore:
+  - skills
