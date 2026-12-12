@@ -85,7 +85,7 @@ func (t *ToolSet) tunnelRuntime() TunnelRuntime {
 func (t *ToolSet) tunnelList() actool.CoreTool {
 	return readTool(
 		"tunnel_list",
-		"列出本任务已部署的多层代理隧道（chisel 反向 socks / 单端口转发）。\n"+
+		"列出本任务已部署的多层代理隧道（chisel 反向 socks / 单端口转发，suo5 HTTP socks）。\n"+
 			"包含平台回环入口 entry、目标、经哪个会话部署、状态与最近错误。",
 		obj(map[string]any{}),
 		func(_ context.Context, _ json.RawMessage) (actool.Result, error) {
@@ -109,17 +109,21 @@ func (t *ToolSet) tunnelDeploy() actool.CoreTool {
 	return writeTool(
 		"tunnel_deploy",
 		"经本任务已登记的立足点会话部署一条隧道（真实目标操作）：\n"+
-			"  - kind=socks：目标侧 chisel client 反连平台，平台回环开 socks5 入口（内网横向/代理用）；\n"+
-			"  - kind=portfwd：平台回环端口 → 目标侧可达的 target_host:target_port。\n"+
+			"  - adapter=chisel kind=socks：目标侧 chisel client 反连平台，平台回环开 socks5 入口；\n"+
+			"  - adapter=chisel kind=portfwd：平台回环端口 → 目标侧可达的 target_host:target_port；\n"+
+			"  - adapter=suo5 kind=socks（目标无出网）：按会话语言投 suo5.php/jsp 到 webshell 同目录，\n"+
+			"    平台直连 payload URL 起 suo5 CLI，平台回环开带 --auth 的 socks5 入口。\n"+
 			"部署前服务端校验：会话属于本任务、会话资产与 portfwd 目标在 task_scope 内、端口池可用。\n"+
-			"部署过程：平台起 chisel server（authfile 0600）→ 投递客户端二进制 → 目标侧后台拉起 →\n"+
-			"经隧道做决定性拨测（socks CONNECT / 目标侧 TCP 预检），通过才标 alive；失败逐层回滚并删台账。\n"+
-			"依赖：settings tunnel_chisel_path（或 KAIYANG_CHISEL_PATH / data/tools/chisel）指向 Linux chisel。\n"+
+			"部署过程：chisel 为平台起 server → 投递客户端 → 目标侧拉起；suo5 为经会话 WriteFile 投 payload →\n"+
+			"探 URL → 平台起 CLI。两者都以隧道内真实 socks5 CONNECT 为决定性验证，通过才标 alive；\n"+
+			"失败逐层回滚并删台账。\n"+
+			"依赖：chisel 用 settings tunnel_chisel_path；suo5 用 settings tunnel_suo5_path 与\n"+
+			"tunnel_suo5_payloads_dir（或对应 KAIYANG_* 环境变量 / data/tools 默认路径）。\n"+
 			"注意：MITM 上游热切换尚未实现（TODO），部署成功后仅记录 socks 入口。",
 		obj(map[string]any{
 			"kind":           str("隧道类型：socks（反向 socks5）| portfwd（单端口转发）"),
 			"via_session_id": idp("部署所用立足点会话 id（session_list 获取）"),
-			"adapter":        str("适配器，默认 chisel；suo5 暂未实现"),
+			"adapter":        str("适配器：chisel（默认，反向 TCP）| suo5（HTTP 隧道，仅 kind=socks）"),
 			"listen_host":    str("平台监听绑定地址，默认 0.0.0.0"),
 			"target_host":    str("portfwd 必填：目标侧可达的主机/IP"),
 			"target_port":    intp("portfwd 必填：目标侧端口"),
@@ -215,9 +219,9 @@ func (t *ToolSet) tunnelProbe() actool.CoreTool {
 func (t *ToolSet) tunnelTeardown() actool.CoreTool {
 	return writeTool(
 		"tunnel_teardown",
-		"回收一条隧道：经会话 kill 目标侧进程（核对 /proc/<pid>/cmdline 防 pid 复用）→\n"+
-			"删目标侧临时目录 → 杀平台侧进程 → 删 authfile → 台账标 stopped。\n"+
-			"幂等；会话已失联时仍会回收平台侧并记录远端清理缺口。",
+		"回收一条隧道：chisel 经会话 kill 目标侧进程（核对 /proc/<pid>/cmdline 防 pid 复用）→\n"+
+			"删目标侧临时目录；suo5 经会话删除目标 payload；随后杀平台侧进程 → 删 authfile/日志 →\n"+
+			"台账标 stopped。幂等；会话已失联时仍会回收平台侧并记录远端清理缺口。",
 		obj(map[string]any{
 			"tunnel_id": idp("隧道 id（tunnel_list 获取）"),
 		}, "tunnel_id"),

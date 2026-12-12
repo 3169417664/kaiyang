@@ -79,6 +79,7 @@ type Manager struct {
 	// 测试可缩短的时序。
 	StartupWait   time.Duration
 	CallbackWait  time.Duration
+	Suo5UpWait    time.Duration
 	DialEvery     time.Duration
 	VerifyTimeout time.Duration
 }
@@ -111,6 +112,7 @@ func NewManager(o Options) (*Manager, error) {
 		startProc:     o.StartProcess,
 		StartupWait:   defaultStartupWait,
 		CallbackWait:  defaultCallbackWait,
+		Suo5UpWait:    defaultSuo5UpWait,
 		DialEvery:     defaultDialEvery,
 		VerifyTimeout: defaultVerifyTimeout,
 	}

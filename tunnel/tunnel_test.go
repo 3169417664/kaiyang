@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -279,10 +281,11 @@ func (s *memStore) Delete(_ context.Context, id int64) error {
 }
 
 type fakeSession struct {
-	id   int64
-	kind string
-	mu   sync.Mutex
-	cmds []string
+	id     int64
+	kind   string
+	mu     sync.Mutex
+	cmds   []string
+	writes map[string][]byte
 }
 
 func (f *fakeSession) ID() int64                  { return f.id }
@@ -293,6 +296,8 @@ func (f *fakeSession) Exec(_ context.Context, cmd string, _ time.Duration) (stri
 	f.cmds = append(f.cmds, cmd)
 	f.mu.Unlock()
 	switch {
+	case strings.Contains(cmd, "KAIYANG_RM_OK"):
+		return "KAIYANG_RM_OK\n", "", nil
 	case strings.Contains(cmd, "KAIYANG_DL_OK"):
 		return "KAIYANG_DL_OK\n", "", nil
 	case strings.Contains(cmd, "KAIYANG_CHMOD_OK"):
@@ -301,12 +306,33 @@ func (f *fakeSession) Exec(_ context.Context, cmd string, _ time.Duration) (stri
 		return "KAIYANG_PID=4242\n", "", nil
 	case strings.Contains(cmd, "KAIYANG_PRE_OK"):
 		return "KAIYANG_PRE_OK\n", "", nil
+	case strings.Contains(cmd, "pwd"):
+		return "/var/www/html\n", "", nil
 	}
 	return "", "", nil
 }
 func (f *fakeSession) ReadFile(context.Context, string) ([]byte, error) { return nil, nil }
-func (f *fakeSession) WriteFile(context.Context, string, []byte) error  { return nil }
-func (f *fakeSession) Close(context.Context) error                      { return nil }
+func (f *fakeSession) WriteFile(_ context.Context, path string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writes == nil {
+		f.writes = map[string][]byte{}
+	}
+	f.writes[path] = append([]byte(nil), data...)
+	return nil
+}
+func (f *fakeSession) Close(context.Context) error { return nil }
+
+func (f *fakeSession) sawCmd(substr string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.cmds {
+		if strings.Contains(c, substr) {
+			return true
+		}
+	}
+	return false
+}
 
 type fakeSource struct{ s session.Session }
 
@@ -523,5 +549,297 @@ func serveFakeSocks(ln net.Listener, auth bool, user, pass string) {
 			}
 			_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		}(c)
+	}
+}
+
+// ── suo5 适配器（假 payload/假 session/假监听，不依赖真实二进制） ──────────
+
+func TestSuo5PayloadSelectionAndPlan(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "suo5.php"), []byte("<?php /*p*/"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "suo5.jsp"), []byte("<% /*p*/ %>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if f, n, err := SelectSuo5Payload(dir, "http_phpcmd"); err != nil || n != "suo5.php" || !strings.HasSuffix(f, "suo5.php") {
+		t.Fatalf("phpcmd 选择=%q,%q,%v", f, n, err)
+	}
+	if _, n, err := SelectSuo5Payload(dir, "http_jspenc"); err != nil || n != "suo5.jsp" {
+		t.Fatalf("jspenc 选择=%q,%v", n, err)
+	}
+	if _, _, err := SelectSuo5Payload(dir, "http_aspx"); err == nil {
+		t.Fatal("缺少 aspx 载荷时应报错，不能回退到其他语言")
+	}
+	if _, _, err := SelectSuo5Payload("", "php"); err == nil {
+		t.Fatal("空 payloads 目录应报可操作错误")
+	}
+	if _, n, err := SelectSuo5Payload(dir, ""); err != nil || n == "" {
+		t.Fatalf("语言未知时应回退首个文件: %q,%v", n, err)
+	}
+
+	plan, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 5, ViaSessionID: 8,
+		ShellURL: "http://10.0.0.9:8080/app/shell.php?x=1", SessionKind: "http_php",
+		PortMin: 34000, PortMax: 34010, UsedPorts: map[int]bool{}, DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Adapter != AdapterSuo5 || plan.Kind != KindSocks || plan.ListenHost != "127.0.0.1" {
+		t.Fatalf("计划基本字段不对: %+v", plan)
+	}
+	if plan.SessionKind != "http_php" || !strings.HasSuffix(plan.PayloadName, ".php") {
+		t.Fatalf("payload 名称/会话类型不对: %q %q", plan.PayloadName, plan.SessionKind)
+	}
+	wantURL := "http://10.0.0.9:8080/app/" + plan.PayloadName
+	if plan.PayloadURL != wantURL {
+		t.Fatalf("PayloadURL=%q 期望 %q", plan.PayloadURL, wantURL)
+	}
+	if plan.VerifyAddr != "10.0.0.9:8080" {
+		t.Fatalf("VerifyAddr=%q", plan.VerifyAddr)
+	}
+	joined := strings.Join(plan.ServerArgs, " ")
+	for _, want := range []string{"-t", plan.PayloadURL, "-l", "127.0.0.1:" + strconv.Itoa(plan.SocksPort), "--auth", plan.AuthUser + ":" + plan.AuthPass} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("CLI 参数缺 %q: %v", want, plan.ServerArgs)
+		}
+	}
+	if len(plan.RollbackSteps()) != 3 {
+		t.Fatalf("suo5 回滚层数=%d", len(plan.RollbackSteps()))
+	}
+	if _, err := PlanSuo5(&Suo5PlanOpts{ShellURL: ""}); err == nil {
+		t.Fatal("缺 shell_url 应报错")
+	}
+}
+
+func TestDeploySuo5SuccessProbeAndTeardown(t *testing.T) {
+	// 目标侧假 Web：任意路径 200（payload URL 探测）。
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html>k</html>"))
+	}))
+	defer ts.Close()
+
+	payloadDir := t.TempDir()
+	payload := []byte("<?php /* suo5 payload */")
+	payloadFile := filepath.Join(payloadDir, "suo5.php")
+	if err := os.WriteFile(payloadFile, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "suo5")
+	if err := os.WriteFile(bin, []byte("fake"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fs := &fakeSession{id: 3, kind: "http_php"}
+	st := newMemStore()
+	plan, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 7, ViaSessionID: 3, ShellURL: ts.URL + "/shell.php", SessionKind: "http_php",
+		PortMin: 34100, PortMax: 34200, UsedPorts: map[int]bool{}, CanListen: CanListen,
+		DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var proc *fakeProc
+	var gotArgs []string
+	start := func(path string, args []string, logPath string) (PlatformProcess, error) {
+		if path != bin {
+			t.Fatalf("启动路径=%q 期望 %q", path, bin)
+		}
+		if werr := os.WriteFile(logPath, nil, 0o600); werr != nil {
+			return nil, werr
+		}
+		gotArgs = append([]string(nil), args...)
+		ln, lerr := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(plan.SocksPort))
+		if lerr != nil {
+			return nil, lerr
+		}
+		go serveFakeSocks(ln, true, plan.AuthUser, plan.AuthPass)
+		proc = &fakeProc{pid: 6161, ln: ln}
+		return proc, nil
+	}
+	m, err := NewManager(Options{
+		Store: st, Sessions: fakeSource{s: fs}, Suo5Path: bin,
+		Suo5PayloadsDir: payloadDir, DataDir: t.TempDir(), StartProcess: start,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Suo5UpWait = 2 * time.Second
+	m.DialEvery = 10 * time.Millisecond
+	m.VerifyTimeout = 2 * time.Second
+
+	rec, err := m.Deploy(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("Deploy: %v（cmds=%v）", err, fs.cmds)
+	}
+	if rec.State != db.TunnelAlive || rec.Adapter != AdapterSuo5 || rec.RemotePID != 0 {
+		t.Fatalf("台账状态=%s adapter=%s pid=%d", rec.State, rec.Adapter, rec.RemotePID)
+	}
+	var saved Plan
+	if err := json.Unmarshal(rec.DeployParams, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.PayloadFile != payloadFile || saved.SessionKind != "http_php" {
+		t.Fatalf("payload 未持久化: %+v", saved)
+	}
+	wantPath := "/var/www/html/" + saved.PayloadName
+	if saved.PayloadPath != wantPath || saved.PayloadURL != ts.URL+"/"+saved.PayloadName {
+		t.Fatalf("payload 路径/URL 不对: %q %q", saved.PayloadPath, saved.PayloadURL)
+	}
+	if saved.AuthUser != plan.AuthUser || saved.AuthPass != plan.AuthPass || saved.ServerPID != 6161 {
+		t.Fatalf("鉴权/CLI pid 未持久化: %+v", saved)
+	}
+	got, ok := fs.writes[wantPath]
+	if !ok || string(got) != string(payload) {
+		t.Fatalf("WriteFile 未投递到 %s: %q", wantPath, fs.writes)
+	}
+	joinedArgs := strings.Join(gotArgs, " ")
+	if !strings.Contains(joinedArgs, "--auth "+plan.AuthUser+":"+plan.AuthPass) || !strings.Contains(joinedArgs, "-t "+saved.PayloadURL) {
+		t.Fatalf("CLI 参数未内嵌上游 URL/鉴权: %v", gotArgs)
+	}
+
+	rep, err := m.Probe(context.Background(), rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.EntryOK || !rep.DecisiveOK || !strings.Contains(rep.Decisive, saved.VerifyAddr) {
+		t.Fatalf("探活失败: %+v", rep)
+	}
+
+	if err := m.Teardown(context.Background(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !proc.killed {
+		t.Fatal("teardown 未杀平台侧 CLI")
+	}
+	if !fs.sawCmd("rm -f '" + wantPath + "'") {
+		t.Fatalf("teardown 未删远端 payload: %v", fs.cmds)
+	}
+	after, _ := st.Get(context.Background(), rec.ID)
+	if after == nil || after.State != db.TunnelStopped {
+		t.Fatalf("teardown 后状态=%+v", after)
+	}
+	if err := m.Teardown(context.Background(), rec.ID); err != nil {
+		t.Fatalf("teardown 应幂等: %v", err)
+	}
+}
+
+func TestDeploySuo5VerifyFailureRollsBack(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer ts.Close()
+
+	payloadDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(payloadDir, "suo5.jsp"), []byte("<% %>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "suo5")
+	if err := os.WriteFile(bin, []byte("fake"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeSession{id: 4, kind: "http_jsp"}
+	st := newMemStore()
+	plan, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 9, ViaSessionID: 4, ShellURL: ts.URL + "/a/shell.jsp", SessionKind: "http_jsp",
+		PortMin: 34300, PortMax: 34400, UsedPorts: map[int]bool{}, CanListen: CanListen,
+		DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proc *fakeProc
+	start := func(_ string, _ []string, logPath string) (PlatformProcess, error) {
+		_ = os.WriteFile(logPath, nil, 0o600)
+		ln, lerr := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(plan.SocksPort))
+		if lerr != nil {
+			return nil, lerr
+		}
+		// 故意用错误口令：入口能起、鉴权必失败，模拟「入口起≠隧道通」。
+		go serveFakeSocks(ln, true, "wrong", "wrong")
+		proc = &fakeProc{pid: 7171, ln: ln}
+		return proc, nil
+	}
+	m, err := NewManager(Options{
+		Store: st, Sessions: fakeSource{s: fs}, Suo5Path: bin,
+		Suo5PayloadsDir: payloadDir, DataDir: t.TempDir(), StartProcess: start,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Suo5UpWait = 2 * time.Second
+	m.DialEvery = 10 * time.Millisecond
+	m.VerifyTimeout = 1 * time.Second
+
+	if _, err := m.Deploy(context.Background(), plan); err == nil {
+		t.Fatal("socks 鉴权失败应判部署失败（入口起≠隧道通）")
+	}
+	if !proc.killed {
+		t.Fatal("失败回滚应杀 CLI")
+	}
+	wantPath := "/var/www/html/" + plan.PayloadName
+	if !fs.sawCmd("rm -f '" + wantPath + "'") {
+		t.Fatalf("失败回滚应删远端 payload: %v", fs.cmds)
+	}
+	recs, _ := st.ListByTask(context.Background(), 9)
+	if len(recs) != 0 {
+		t.Fatalf("失败回滚应删台账行，剩 %d", len(recs))
+	}
+}
+
+func TestDeploySuo5MissingDepsAndLanguageMismatch(t *testing.T) {
+	payloadDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(payloadDir, "suo5.php"), []byte("<?php"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "suo5")
+	if err := os.WriteFile(bin, []byte("fake"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeSession{id: 1, kind: "http_php"}
+	plan, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 1, ViaSessionID: 1, ShellURL: "http://10.0.0.9/shell.php", SessionKind: "http_php",
+		PortMin: 34500, PortMax: 34510, UsedPorts: map[int]bool{}, DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mNoBin, err := NewManager(Options{Store: newMemStore(), Sessions: fakeSource{s: fs}, Suo5PayloadsDir: payloadDir, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mNoBin.Deploy(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "tunnel_suo5_path") {
+		t.Fatalf("缺二进制应给可操作错误，得到 %v", err)
+	}
+
+	mNoPayload, err := NewManager(Options{Store: newMemStore(), Sessions: fakeSource{s: fs}, Suo5Path: bin, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mNoPayload.Deploy(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "tunnel_suo5_payloads_dir") {
+		t.Fatalf("缺 payloads 目录应给可操作错误，得到 %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(payloadDir, "suo5.jsp"), []byte("<% %>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mismatch, err := PlanSuo5(&Suo5PlanOpts{
+		TaskID: 1, ViaSessionID: 1, ShellURL: "http://10.0.0.9/shell.php", SessionKind: "http_php",
+		PayloadFile: filepath.Join(payloadDir, "suo5.jsp"),
+		PortMin:     34520, PortMax: 34530, UsedPorts: map[int]bool{}, DataDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(Options{Store: newMemStore(), Sessions: fakeSource{s: fs}, Suo5Path: bin, Suo5PayloadsDir: payloadDir, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Deploy(context.Background(), mismatch); err == nil || !strings.Contains(err.Error(), "不匹配") {
+		t.Fatalf("跨语言载荷应拒绝，得到 %v", err)
 	}
 }
