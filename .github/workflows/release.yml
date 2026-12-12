@@ -172,6 +172,7 @@ jobs:
             redteam/knowledge.db
             redteam/pocs
           sparse-checkout-cone-mode: false
+          lfs: true
           path: kb-src
       - uses: actions/checkout@v5
         with:
