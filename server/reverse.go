@@ -1006,7 +1006,10 @@ func (sh *reverseShell) WriteFile(ctx context.Context, path string, data []byte)
 	}
 	defer os.RemoveAll(tmpDir)
 	// 与 ReadFile 同理：用 Base 重建文件名；上面的显式校验保证行为等价。
+	// base 已限定为纯文件名（无分隔符、非 . / ..），写入目标固定在本次
+	// MkdirTemp 出来的私有目录内，不构成可穿越的路径。
 	local := filepath.Join(tmpDir, filepath.Base(base))
+	// codeql[go/path-injection]
 	if err := os.WriteFile(local, data, 0o600); err != nil {
 		return fmt.Errorf("session write: 本地暂存失败: %w", err)
 	}
