@@ -17,6 +17,13 @@
 - 移植 `agent/chainskel/` 九类反问决策链骨架；`add_intent` 支持 `chain_tags`，按维度回退。
 - retester 的漏洞上下文返回按类别的 `verifier_checklist`。
 
+### 内网纵深（ARTEX 0.4.8 移植补全）
+
+- suo5 适配器完整闭环：载荷选择/上传、远端启动、socks 决定性验证、逐层回滚、teardown。
+- 每任务 MITM：独立实例/CA/端口池，上游为最新 alive socks 隧道（suo5 内嵌鉴权），隧道状态变化热切换，任务结束回收。
+- 运营指令（operator directive）：管理员策略文本仅注入执行/对话 Agent，角色标记消毒；不做拒答词表/安全绕过。
+- `kaiyang kb-import`：来源 + SPDX 许可证门禁的外部知识导入，自动脱敏 AKIA/Bearer/口令/私钥/DSN，记录来源与脱敏数；`-dry-run` 可预演。
+
 ### 内网立足点会话（ARTEX 0.4.8 移植）
 
 - `session/`：Session/Registry、PHP/JSP WebShell 驱动、加密通道与加密马模板。
