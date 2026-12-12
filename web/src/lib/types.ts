@@ -1142,6 +1142,9 @@ export interface TrafficHost {
 /** 任务执行沙箱（bubblewrap）状态与三档设置。 */
 
 export interface Settings {
+  notify_on_finding_created?: boolean;
+  notify_on_task_completed?: boolean;
+  notify_on_goal_achieved?: boolean;
   traffic_capture: boolean;
   peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务
   peak_start?: string; // 高峰开始时间 HH:MM（默认 22:00）
