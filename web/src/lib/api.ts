@@ -76,6 +76,7 @@ import type {
   ReportTemplate,
   ResourceManual,
   ResourceStatus,
+  ReviewPendingSummary,
   SystemResources,
   ReportTemplateInput,
   ReportAsset,
@@ -1197,6 +1198,8 @@ export const api = {
 
   // ---- 资源自适应（容量探测 / 计划 / 手工覆盖） ----
   resourceStatus: () => get<ResourceStatus>(`/resource`),
+  // 待审意图汇总：哪些任务在等人工审核（审核开启时 worker 领不到活）。
+  reviewPending: () => get<ReviewPendingSummary>(`/review/pending`),
   // 仪表盘系统资源：CPU / 内存 / 磁盘 + 近一分钟走势（后端 5 秒采样一次）。
   systemResources: () => get<SystemResources>(`/system-resources`),
   updateResource: (patch: {

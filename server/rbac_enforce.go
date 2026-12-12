@@ -97,6 +97,10 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	// 未授权网段审批（ARTEX 0.4.8 期 4）：列表跟随 task:read；decide /
 	// approve-all 是写操作，operator+（task:write）。顶层 /pending-scope 未映射
 	// 会落到默认 admin-only，所以必须显式列出。
+	// 待审意图汇总只读，跟随任务读权限（与 /tasks 一致）。
+	if p == "/review/pending" {
+		return "task:read", true
+	}
 	if strings.HasPrefix(p, "/pending-scope") {
 		return crudPerm(method, "task"), true
 	}

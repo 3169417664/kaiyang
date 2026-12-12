@@ -218,6 +218,8 @@ function TaskDetailInner() {
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState(searchParams.get("tab") || "sessions");
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
+  // 待审意图数：审核开启时 worker 领不到活，没有这个徽标就像「任务卡住了」。
+  const [reviewPendingCount, setReviewPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
 
@@ -260,6 +262,26 @@ function TaskDetailInner() {
     };
     void load();
     const t = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [id, taskMissing]);
+
+  // 待审意图数：失败静默重试（与拦截待审批同一套节奏）。
+  React.useEffect(() => {
+    if (taskMissing) return;
+    let alive = true;
+    const load = () => {
+      api
+        .reviewProposed(id)
+        .then((rows) => {
+          if (alive) setReviewPendingCount(rows.length);
+        })
+        .catch(() => {});
+    };
+    void load();
+    const t = setInterval(load, 8000);
     return () => {
       alive = false;
       clearInterval(t);
@@ -545,6 +567,11 @@ function TaskDetailInner() {
             {TABS.map((t) => (
               <TabsTrigger key={t.value} value={t.value}>
                 {t.label}
+                {t.value === "review" && reviewPendingCount > 0 && (
+                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-sky-500 px-1 font-semibold text-[10px] text-white leading-none">
+                    {reviewPendingCount > 99 ? "99+" : reviewPendingCount}
+                  </span>
+                )}
                 {t.value === "intercept" && interceptPendingCount > 0 && (
                   <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 font-semibold text-[10px] text-white leading-none">
                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}

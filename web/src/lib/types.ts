@@ -3238,3 +3238,9 @@ export interface SystemResources {
   history: SystemResourceSample[];
   error?: string;
 }
+
+/** 待审意图汇总（审核开启时 planner 交到 proposed 池，等人工批准）。 */
+export interface ReviewPendingSummary {
+  total: number;
+  tasks: { task_id: number; task_name: string; count: number }[];
+}

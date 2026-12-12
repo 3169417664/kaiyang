@@ -974,6 +974,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/plan-review", s.planReviewGet)
 	mux.HandleFunc("POST /api/tasks/{id}/plan-review", s.planReviewCreate)
 	mux.HandleFunc("GET /api/tasks/{id}/review/proposed", s.reviewListProposed)
+	// 有待审意图的任务汇总（提醒用）：审核开启时 planner 交到 proposed 池，
+	// 没有这条汇总，任务会表现为「在跑但没动静」。
+	mux.HandleFunc("GET /api/review/pending", s.getReviewPendingSummary)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/approve", s.reviewApprove)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/reject", s.reviewReject)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTaskMetadata)
