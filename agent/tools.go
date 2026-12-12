@@ -122,7 +122,9 @@ type ToolSet struct {
 	// kb 是知识库服务（nil=未启用）。
 	kb *knowledge.Service
 	// sess 是内网会话运行时（server 注入；nil=回落到进程级 defaultSessionRuntime）。
-	sess   SessionRuntime
+	sess SessionRuntime
+	// tunnels 是多层代理隧道运行时（server 注入；nil=回落进程级）。
+	tunnels TunnelRuntime
 	as     *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs     *db.CompanyStore // company store (optional)
 	ts     *db.ExplorationStore
@@ -268,6 +270,10 @@ func (t *ToolSet) SetTaskID(id int64) {
 // SetSessionRuntime 注入本 ToolSet 使用的内网会话运行时（server 装配时调用）。
 // nil 时回落到包级 defaultSessionRuntime（builtinToolsByAgent 的空壳即依赖它）。
 func (t *ToolSet) SetSessionRuntime(rt SessionRuntime) { t.sess = rt }
+
+// SetTunnelRuntime 注入本 ToolSet 使用的隧道运行时（server 装配时调用）。
+// nil 时回落到包级 defaultTunnelRuntime（builtinToolsByAgent 的空壳依赖它）。
+func (t *ToolSet) SetTunnelRuntime(rt TunnelRuntime) { t.tunnels = rt }
 
 // SetProgramProfile 注入任务级 SRC/众测 profile（v0.4.112）。nil/空 profile
 // 会清掉限速与身份头，行为回到基线。必须在 SetTaskID 之后或同时调用；若先于

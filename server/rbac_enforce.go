@@ -173,7 +173,8 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 		strings.HasPrefix(p, "/task-categories"), strings.HasPrefix(p, "/task-templates"),
 		strings.HasPrefix(p, "/task-archives"), strings.HasPrefix(p, "/active"),
 		strings.HasPrefix(p, "/chat"), strings.HasPrefix(p, "/conversations"),
-		strings.HasPrefix(p, "/sessions"), strings.HasPrefix(p, "/side-questions"),
+		strings.HasPrefix(p, "/sessions"), strings.HasPrefix(p, "/tunnels"),
+		strings.HasPrefix(p, "/side-questions"),
 		strings.HasPrefix(p, "/commands"), strings.HasPrefix(p, "/llm-records"):
 		return crudPerm(method, "task"), true
 	case p == "/traffic/retention":

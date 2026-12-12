@@ -2406,3 +2406,29 @@ CREATE TABLE IF NOT EXISTS webshell_commands (
 );
 CREATE INDEX IF NOT EXISTS idx_webshell_commands_session ON webshell_commands(session_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_webshell_commands_task ON webshell_commands(task_id, id DESC);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-TUNNEL  多层代理隧道台账（移植自 ARTEX 0.4.8，P1 最小范围）
+-- deploy_params 存完整部署计划（含 platform/remote pid、auth、远端路径），
+-- teardown 与后续断链重拉都靠它。与 db/tunnels.go 的 tunnelSchema 保持同步。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS tunnels (
+    id             BIGSERIAL PRIMARY KEY,
+    task_id        BIGINT NOT NULL DEFAULT 0,
+    kind           TEXT NOT NULL CHECK(kind IN ('socks','portfwd')),
+    adapter        TEXT NOT NULL DEFAULT 'chisel',
+    listen_host    TEXT NOT NULL DEFAULT '',
+    listen_port    INT  NOT NULL DEFAULT 0,
+    target_host    TEXT NOT NULL DEFAULT '',
+    target_port    INT  NOT NULL DEFAULT 0,
+    via_session_id BIGINT NOT NULL DEFAULT 0,
+    remote_pid     INT  NOT NULL DEFAULT 0,
+    deploy_params  JSONB NOT NULL DEFAULT '{}',
+    state          TEXT NOT NULL DEFAULT 'deploying'
+                   CHECK(state IN ('deploying','alive','error','stopped')),
+    last_check     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tunnels_task ON tunnels(task_id);
+CREATE INDEX IF NOT EXISTS idx_tunnels_state ON tunnels(state);
