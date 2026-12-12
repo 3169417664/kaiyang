@@ -4,6 +4,40 @@
 
 ## [Unreleased]
 
+### 资产与测绘
+
+- 资产页新增「按企业筛选」下拉：列表与 CSV 导出同源过滤，可与 DSL 组合。
+- 资产导出：`GET /api/assets/export`（UTF-8 BOM CSV、分批流式），资产页顶部
+  「导出 CSV」按当前筛选导出，企业行「导出该企业资产」，任务详情「测试资产」
+  页按 task_id + 分类 + DSL 导出——不再需要让模型生成文件再去工作区找。
+- 资产测绘 API 集中配置（FOFA / Hunter / Quake）：key 只存平台侧、接口只回
+  `has_key`，带最小查询验活；新增 `asset_map_search` 工具由平台代查，
+  key 不进 Agent 上下文与 Bash 环境。
+
+### 提示词模板
+
+- 提示词编辑器新增「套用内置模板」：ARTEX 0.4.8 的 planner / worker 提示词原文。
+- 模板库（planner_templates / worker_templates）新增两条内置模板
+  （`artex-048-planner` / `artex-048-worker`，非默认），可按任务选用。
+
+### 内网作战补全
+
+- VPS 跳板：`vps_hosts` 台账 + `vps_exec` 工具（SSH，私钥/口令平台托管、
+  接口掩码、TOFU 主机密钥校验），系统配置新增「VPS 跳板」卡。
+- disable_functions 绕过探测（LD_PRELOAD）：内嵌 freestanding x86_64 .so，
+  exec 系全禁且 `mail()`/`putenv()` 可用时投递探活，结论进会话备注。
+- 载荷实验室新增 `jspx-runtime` / `asmx-process` 两个容器形态载体。
+
+### 安装与发布
+
+- `start.sh`：kaiyang 正常退出（code=0）不再直接结束守护循环，避免留下
+  仍占端口的孤儿进程导致 systemd 反复拉起失败。
+- `install.sh`：覆盖二进制前先停服务并等端口释放（修「服务运行时重跑安装必失败」）。
+- `install.sh --with-kb-tgsec/--no-kb-tgsec`（默认装）：Release 新增
+  `artex-kb-tgsec.zip`，解到 `<install>/redteam/kb-tgsec`，即 tgsec-kb /
+  tgsec-offensive 技能的检索库。
+- CodeQL 不再分析 `skills/`（随包分发的第三方技能与 POC 参考代码）。
+
 ## [0.4.2] - 2026-12-12
 
 ### 反反制改为 ARTEX 0.4.8 方案（移除自研沙箱/Honeyguard）
