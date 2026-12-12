@@ -120,7 +120,9 @@ type ToolSet struct {
 	// nil = 当前进程未装配（工具给可操作错误）；构造期不解引用，seed 壳安全。
 	hostEnv *HostEnvCallbacks
 	// kb 是知识库服务（nil=未启用）。
-	kb     *knowledge.Service
+	kb *knowledge.Service
+	// sess 是内网会话运行时（server 注入；nil=回落到进程级 defaultSessionRuntime）。
+	sess   SessionRuntime
 	as     *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs     *db.CompanyStore // company store (optional)
 	ts     *db.ExplorationStore
@@ -262,6 +264,10 @@ func (t *ToolSet) SetTaskID(id int64) {
 		ConfigureProgramRPS(id, t.programProfile.RPS)
 	}
 }
+
+// SetSessionRuntime 注入本 ToolSet 使用的内网会话运行时（server 装配时调用）。
+// nil 时回落到包级 defaultSessionRuntime（builtinToolsByAgent 的空壳即依赖它）。
+func (t *ToolSet) SetSessionRuntime(rt SessionRuntime) { t.sess = rt }
 
 // SetProgramProfile 注入任务级 SRC/众测 profile（v0.4.112）。nil/空 profile
 // 会清掉限速与身份头，行为回到基线。必须在 SetTaskID 之后或同时调用；若先于
