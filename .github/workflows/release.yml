@@ -197,7 +197,9 @@ jobs:
           ls -lh /tmp/artex-kb-bundle.zip
           # tgsec 知识源单独打一份：它是文件式知识库（技能直接读），不进 PG，
           # 装机时解到 <install>/redteam/kb-tgsec。打包后目录名保持 kb-tgsec。
-          python -c "import shutil;shutil.make_archive('/tmp/artex-kb-tgsec','zip','kb-src/redteam','kb-tgsec')"
+          # 注意：上一条 cd out 在本 shell 里仍然生效，这里必须用绝对路径，
+          # 否则相对路径会被解析成 out/kb-src/redteam 而报 No such file。
+          python -c "import os,shutil;shutil.make_archive('/tmp/artex-kb-tgsec','zip',os.environ['GITHUB_WORKSPACE']+'/kb-src/redteam','kb-tgsec')"
           ls -lh /tmp/artex-kb-tgsec.zip
       - uses: actions/upload-artifact@v4
         with:
