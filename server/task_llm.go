@@ -784,6 +784,16 @@ func (s *Server) invalidateTaskAgents() {
 	s.taskAgentMu.Unlock()
 }
 
+// uaForTask 按任务稳定分配客户端 UA（settings web_ua_pool，hash(taskID)%len）。
+// 未配置/非法时回落默认池；同一任务每次拿到同一个 UA。
+func (s *Server) uaForTask(taskID int64) string {
+	if s == nil || s.m == nil || s.m.PG() == nil {
+		return agent.PickUA(nil, taskID)
+	}
+	raw, _, _ := s.m.PG().GetSetting("web_ua_pool")
+	return agent.PickUA(agent.UAPoolFromSetting(raw), taskID)
+}
+
 func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	s.taskAgentMu.Lock()
 	defer s.taskAgentMu.Unlock()
@@ -825,6 +835,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetNonStreaming(workerRuntime.nonStreaming) // 按任务当前激活 profile 的流式开关(每轮读)
 	wk.SetMaxTokens(workerRuntime.maxTokens)       // 同上,输出上限也跟随当前激活 profile
 	wk.SetNoaEnabled(s.m.NoaCompactionEnabled)     // 实验功能:noa 上下文压缩(平台级开关,每 run 读)
+	wk.SetUAResolver(s.uaForTask)                  // 按任务稳定分配的 UA → Bash/job env
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	wk.SetWebSearch(s.webSearchFor("worker"))

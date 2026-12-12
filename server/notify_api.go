@@ -137,6 +137,11 @@ func (s *Server) notifyMeta(w http.ResponseWriter, r *http.Request) {
 		"enabled":             pg.GetBool(settingNotifyEnabled, true),
 		"public_base_url":     baseURL,
 		"digest_interval_min": digest,
+		"event_switches": map[string]any{
+			"on_finding_created": pg.GetBool(settingNotifyOnFindingCreated, true),
+			"on_task_completed":  pg.GetBool(settingNotifyOnTaskCompleted, true),
+			"on_goal_achieved":   pg.GetBool(settingNotifyOnGoalAchieved, false),
+		},
 		"defaults": map[string]any{
 			"digest_interval_min": notifyDefaultDigestMinutes,
 		},

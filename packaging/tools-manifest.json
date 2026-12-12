@@ -1,0 +1,105 @@
+{
+  "_comment": "KAIYANG 外部工具钉版清单。path 相对 data 目录；env 为可选的路径覆盖环境变量（env 优先）。sha256 空串 = 未钉（不校验）；启动与 `kaiyang doctor` 只校验非空哈希，不匹配只告警不阻断（允许自编译）。",
+  "tools": [
+    {
+      "name": "suo5",
+      "purpose": "HTTP 隧道 CLI：目标无出网时经 webshell payload 建 socks5",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/suo5",
+      "env": "KAIYANG_SUO5_PATH",
+      "category": "tunnel"
+    },
+    {
+      "name": "suo5-payloads",
+      "purpose": "suo5 的 webshell payload 目录（suo5.jsp/php/aspx）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/suo5-payloads",
+      "env": "KAIYANG_SUO5_PAYLOADS_DIR",
+      "category": "tunnel"
+    },
+    {
+      "name": "chisel",
+      "purpose": "反向 TCP 隧道：目标能出网时建反向 socks5 / 单端口转发",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/chisel",
+      "env": "KAIYANG_CHISEL_PATH",
+      "category": "tunnel"
+    },
+    {
+      "name": "gogo",
+      "purpose": "内网端口扫描与服务识别",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/gogo",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "naabu",
+      "purpose": "快速端口扫描（projectdiscovery）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/naabu",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "httpx",
+      "purpose": "HTTP 服务探活与指纹识别（projectdiscovery）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/httpx",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "fscan",
+      "purpose": "内网综合扫描：端口/服务/弱口令",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/fscan",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "nxc",
+      "purpose": "NetExec：SMB/WinRM 等协议执行与口令喷洒",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/nxc",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "impacket",
+      "purpose": "Windows 协议工具集（目录条目只查存在性）",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/impacket",
+      "env": "",
+      "category": "arsenal"
+    },
+    {
+      "name": "mimikatz",
+      "purpose": "Windows 凭据提取",
+      "version": "",
+      "platform": "windows/amd64",
+      "sha256": "",
+      "path": "tools/mimikatz.exe",
+      "env": "",
+      "category": "arsenal"
+    }
+  ]
+}

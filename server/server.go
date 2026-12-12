@@ -4147,6 +4147,10 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		// 三类事件默认值：新漏洞开、任务完成开、每目标达成关。渠道可单独覆盖。
+		"notify_on_finding_created": s.m.pg.GetBool(settingNotifyOnFindingCreated, true),
+		"notify_on_task_completed":  s.m.pg.GetBool(settingNotifyOnTaskCompleted, true),
+		"notify_on_goal_achieved":   s.m.pg.GetBool(settingNotifyOnGoalAchieved, false),
 		// 漏洞情报/回连配置(net_context 工具读取展示给 agent)
 		"egress_hint":     egressHint(s.m.pg),
 		"egress_port_map": egressPortMap(s.m.pg),
@@ -4298,6 +4302,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
+		// 三类事件的全局开关（渠道级优先）。
+		NotifyOnFindingCreated *bool `json:"notify_on_finding_created"`
+		NotifyOnTaskCompleted  *bool `json:"notify_on_task_completed"`
+		NotifyOnGoalAchieved   *bool `json:"notify_on_goal_achieved"`
 		// 漏洞情报/回连:对外可达地址说明与端口映射说明(自由文本,net_context
 		// 工具读取展示给 agent)。null=不改,空串=清空。
 		EgressHint    *string `json:"egress_hint"`
@@ -4418,6 +4426,24 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnFindingCreated != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnFindingCreated, *req.NotifyOnFindingCreated); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnTaskCompleted != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnTaskCompleted, *req.NotifyOnTaskCompleted); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnGoalAchieved != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnGoalAchieved, *req.NotifyOnGoalAchieved); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

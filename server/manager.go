@@ -2119,9 +2119,14 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	if err != nil {
 		return err
 	}
+	prev := ""
+	if old, gerr := m.pg.GetTask(n); gerr == nil && old != nil {
+		prev = old.Status
+	}
 	if err := m.pg.SetStatus(n, status); err != nil {
 		return err
 	}
+	var finished *Task
 	m.mu.Lock()
 	if t := m.tasks[id]; t != nil {
 		t.updateLifecycle(func(state *taskLifecycleState) {
@@ -2136,8 +2141,14 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 				state.CompletedAt = 0
 			}
 		})
+		if status == "done" && !pgdb.IsTerminal(prev) {
+			finished = t
+		}
 	}
 	m.mu.Unlock()
+	if finished != nil {
+		m.notifyTaskCompleted(finished)
+	}
 	return nil
 }
 

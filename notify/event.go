@@ -20,6 +20,17 @@ type Snapshot struct {
 	// 仅 kind=finding_status_changed 时非空。
 	FromStatus string `json:"from_status,omitempty"`
 	ToStatus   string `json:"to_status,omitempty"`
+	// 以下字段由任务完成 / 目标达成通知使用。
+	TaskName        string `json:"task_name,omitempty"`
+	GoalsMet        int    `json:"goals_met,omitempty"`
+	GoalsTotal      int    `json:"goals_total,omitempty"`
+	FindingsTotal   int    `json:"findings_total,omitempty"`
+	FindingsSummary string `json:"findings_summary,omitempty"`
+	AssetCount      int    `json:"asset_count,omitempty"`
+	DurationSec     int64  `json:"duration_sec,omitempty"`
+	GoalName        string `json:"goal_name,omitempty"`
+	GoalIndex       int    `json:"goal_index,omitempty"`
+	GoalTotal       int    `json:"goal_total,omitempty"`
 }
 
 // Item 是一条待推送的漏洞，供渠道渲染。
@@ -37,10 +48,30 @@ type Item struct {
 	// 状态变更事件专用；两项均非空时渲染成「待处理 → 已修复」。
 	FromStatus string
 	ToStatus   string
+	// 任务完成 / 目标达成事件（二者互斥）。任务事件用 TaskName/Goals*/Findings*/
+	// AssetCount/DurationSec；单目标事件用 GoalName/GoalIndex/GoalTotal。
+	IsTask          bool
+	TaskName        string
+	GoalsMet        int
+	GoalsTotal      int
+	FindingsTotal   int
+	FindingsSummary string
+	AssetCount      int
+	DurationSec     int64
+	IsGoal          bool
+	GoalName        string
+	GoalIndex       int
+	GoalTotal       int
 }
 
 // IsStatusChange 报告该条目是否为状态变更事件。
 func (i Item) IsStatusChange() bool { return i.FromStatus != "" || i.ToStatus != "" }
+
+// IsTaskEvent 报告该条目是否为任务完成事件。
+func (i Item) IsTaskEvent() bool { return i.IsTask }
+
+// IsGoalEvent 报告该条目是否为单个目标达成事件。
+func (i Item) IsGoalEvent() bool { return i.IsGoal }
 
 // Title 返回条目的展示标题：优先人工命名的 name，回退漏洞类型 vulnclass，
 // 两者都空时用一个占位符——绝不输出空标题。
