@@ -1,0 +1,28 @@
+# doc.seagm.io 管理面判负记录（2026-11-18）
+
+## 结论
+- 登录动作 = POST /api/admin/auth/login，被 seagm.io 全域 Cloudflare 自定义规则（URI path 含小写 "login"）403 阻断，所有方法/编码/穿越变体无效。
+- 站点不是 NextAuth：/api/auth/providers|csrf|session|signin|callback/credentials 与随机路径逐字节同形 404。
+- 无替代登录路由：signin/token/refresh/verify/otp/sso 等 30 个动作名 404；register 存在但 4031「系统已关闭注册」。
+- 其余管理 API 鉴权正常：projects 4010、users 4030、upload 4010、system(PUT) 4030。
+
+## 已确认存在的真实路由（供后续拿会话后直接验证）
+GET  /api/health → 200 {"code":0,"data":{"status":"ok"}}
+POST /api/admin/auth/logout → 200 + Set-Cookie docsite_session=; Max-Age=0（cookie 名）
+POST /api/admin/auth/register → 403 {"code":4031,"系统已关闭注册"}
+GET|POST /api/admin/projects → 401 {"code":4010}
+POST /api/admin/users → 403 {"code":4030}
+POST /api/admin/upload → 401 {"code":4010}
+PUT  /api/admin/system → 403 {"code":4030}
+
+## 绕过尝试与结果
+- %6Cogin / lo%67in / //login / /login/ / login%2f..%2fprojects → 403（CF 解码后再匹配）
+- Login（大写）→ CF 放行、应用 404（大小写敏感）
+- %256Cogin（双重编码）→ CF 放行、应用 404（Next 只解码一次）
+- 其它 CF 主机（member/pay/cp/openapi/sandbox）同路径 → 403，规则 zone 级非 host 级
+
+## 源站
+crt.sh 25 名 / rapiddns / mnemonic / urlscan：无 doc.seagm.io 历史 A 记录。api.seagm.io=8.219.112.56（华为云，非 CF）是 "Hello, world!" catch-all，Host: doc.seagm.io 不服务 SeeDocs。
+
+## 复核条件
+需要 cf_clearance 或目标本国住宅出口；拿到后直接 POST /api/admin/auth/login {"username":"admin","password":"..."} 做弱凭据验证。

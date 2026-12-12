@@ -1,0 +1,40 @@
+# LyLme Spage v2.7.0 域名授权门：阻断 admin ajax RCE/SQLi 链 + 授权算法部分逆向
+
+## 一、授权门现象（先定性）
+前置条件：能直连源站（平台代理出口常被目标拉黑，用 `curl --noproxy '*' --resolve <host>:443:<源站IP>`），无需任何 Cookie/登录。
+
+判据（未登录也返回授权报错而非登录跳转，说明授权检查在 islogin 之前/独立生效）：
+```
+POST https://TARGET/admin/ajax_link.php?submit=update  file=https://example.com/x.zip
+→ HTTP/2 200 {"code":"-2","msg":"操作失败：当前域名[qeeeu.cn]非预期！请进入[后台 - 网站授权]填写授权码..."}（172B）
+```
+GET /admin/ajax_link.php?submit=geturl、POST /admin/ajax_apply.php 同样返回该 JSON。
+后果：KB 1554（ajax_link zip 任意解压 → RCE 链）与 KB 2205（admin_token 离线伪造）在此版本都被这道门拦死。
+
+## 二、授权混淆层第一段（已离线解出）
+官方 github tag v2.7.0 源码，/tmp/lylme27，include/include.php 为 XOR+base64+gzinflate 混淆，第一段解出：
+```php
+function hfqvgzxk($x){ return md5($x.'NKcontrol channel=#'); }   // 授权密钥散列
+function xuviydxihyi(){ ... return $conf['key'] ... }            // 与 DB conf['key'] 比对
+```
+→ 授权密钥疑似 `md5(<域名或某标识> . 'NKcontrol channel=#')`。
+数据库 `lylme_config` 表相关键：`key`（授权密钥）、`c`（16 位授权码）、`hostmode`（域名获取方式，见 admin/license.php）。
+
+第二段混淆 blob（9192 字符）离线解码尝试管线：PHP 语义 rot13 → base64 → XOR('c;DN|=(UB1F-PT:-zQVXn-[[' 24字节) → gzinflate → **inflate 失败**（结构错），疑管线一步偏差，完整授权校验逻辑尚未解出。继续解时应逐步核对各层长度/魔数。
+
+## 三、其他事实（本目标实测）
+- SYS_KEY 仍硬编码 `'lylme_key'`（include/common.php）；member.php 的 admin_token = md5($conf['admin_user'].$conf['admin_pwd'])，KB 2205 离线伪造算法仍适用，但需先拿到 admin 凭据。
+- /install/ 已锁（install.lock 存在，?step=1..5 均报"您已安装过本系统"）。
+- assets/img/cron.php 未配置密钥（默认禁用），key=lylme 无效。
+- 200/404 面：config.php 200(0B)；.git、README、admin/edit|export|sql|file.php 均 404。
+- 888 宝塔安全入口已探得 403。
+
+## 四、可行后续方向
+1. 解出 include.php 第二段 → 授权码生成式 → 伪造 conf['c']/key 直接过授权门；
+2. 转向 :888 宝塔面板；
+3. 后台弱凭据 + SYS_KEY 伪造链（授权门是否对已登录会话仍拦截待验证）。
+
+## 失败常见原因
+- 不带 --noproxy/--resolve 走了被拉黑的代理出口，把 5xx 误判成门禁；
+- 域名用裸域 vs www 子域回显可能不同（实测本例两者相同）；
+- 第二段解码失败：不要重复同一管线，先验证 XOR key 与 rot13 顺序假设。

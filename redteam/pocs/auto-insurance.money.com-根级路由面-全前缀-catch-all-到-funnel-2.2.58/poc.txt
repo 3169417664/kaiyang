@@ -1,0 +1,11 @@
+信道：curl -A 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' --http1.1，每发随机 ?zzq=<16hex>，串行 sleep 8.5s，失败重试1次。
+
+基线：GET / → 200 8979B istio-envoy text/html，build_ref=2.2.584，base=/form/versions/2.2.584/。GET /zzq<rand> 同页（归一化 UUID/IPv4/country/connection/zipCode/_ts/bundle hash 后 md5 相同）⇒ 全路径 catch-all 回漏斗页。
+
+实测 20 个根级前缀 /api /api/ /v1 /admin /internal /ops /metrics /health /healthz /debug /env /config /actuator /graphql /estimate /rates /sessions /lead /openapi.json 全部 200 + 2.2.584 漏斗页（差异仅 geo/zipCode/connection 与 MemCache↔S3 注释）。
+
+唯一差异：GET /v2（exact，无尾斜杠）→ 200 8817B，build_ref=2.2.588，base=https://auto-insurance.money.com/form/，JS bundle app.6458f54e6101f08093e1.js，无 injectedTests 段。GET /v2/ 与 /v2/form/ 回落 2.2.584 ⇒ 判定为 Istio exact path 匹配到另一上游（疑似灰度/预览版 funnel）。
+
+用法：验证根级路由是否纯 catch-all 时先取 / 与 /zzq<rand> 归一化基线；若二者同页即 catch-all，逐个前缀比对 build_ref/base href/bundle hash 而不是只看状态码与体积（体积差异常只是 geo 字段）。exact 路由要用"无尾斜杠"形式探测，带斜杠会失配落回 catch-all。
+后续高价值方向：diff 2.2.588 与 2.2.584 的 JS bundle 提取新增接口路径，反过来作为 exact 前缀候选。
+边界：/v2 页面引用域外 form.quotewizard.com 与 global.ketchcdn.com，未请求。

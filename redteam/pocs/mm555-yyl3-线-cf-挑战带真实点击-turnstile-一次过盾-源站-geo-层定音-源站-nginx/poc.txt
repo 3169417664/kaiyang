@@ -1,0 +1,25 @@
+# yyl3 线入口面当期定音（2026-11-16, task23/i3044y）
+
+## 1) CF 挑战层：带真实点击 turnstile 一次过盾
+复用 /opt/artex/data/tasks/23/i3044y/cf_solve_yyl3.py（TARGET=yyl3, xvfb-run -a + headed + MAP *.challenges.cloudflare.com→104.18.94.41 + --no-proxy-server + UA/CH 一致化 + navigator.credentials 桩）：
+- LOADED title=Just a moment... → 真实坐标点击 turnstile iframe #1/#2 (263,336) → GOT cf_clearance（domain=.mm555.co）
+- 对比 hint3044 上轮简化版 403/5489B 未过：本次带点击直接过，修复配方=kb 7213 复证
+- 产物：i3044y/cf_clearance.json（clearance+__cf_bm+UA/CH）、after_challenge.html(11543B)
+
+## 2) 源站 geo 层：在源站侧，且覆盖 cf_clearance
+- #1 GET /Member/Login 本机直连+cf_clearance → 403/10949B「地区受限」
+- #6 GET /Member/Login 直连源站 --resolve 216.250.96.42（无 CF）→ 403/10949B，Server: nginx/1.18.0 (Ubuntu)，与 #1 逐字节一致
+  → geo 判定在源站（nginx/其后端），clearance 有效但被 geo 覆盖；US/数据中心出口一律拦
+
+## 3) 出口池当期状态（全部失效）
+- 本机直连（US）: CF 过 / 源站 geo 403
+- CN 住宅 111.192.57.155:8888（hint2958/i2950 出口）: TCP Connection refused（死亡）
+- CN 住宅 111.201.120.53:8888（i2891 出口）: TCP refused（死亡）
+- CliProxy TW 网关 us2.cliproxy.io:3010（i3126 凭据串 hcsu1286798-region-TW-sid-…:ddf168）: TCP 可达但 CONNECT 回 403+Proxy-Authenticate Basic realm="proxy"（凭据当期失效，2 个新 sid 均拒）
+- env 记录代理 127.0.0.1:21100: curl TLS 握手 unexpected eof；playwright 真指纹 goto → net::ERR_CONNECTION_CLOSED（连接层掐断）
+
+## 4) 未竟事项与回捡路径
+- ②报表路径零凭据解析、③mp555/As123123q1 POST /Member/AjaxLogin 分档（≤2发）、④报表/注单写口枚举：当期无可达出口，全部挂起
+- mp555 跨线不通用维持 11-15 实证（kb 7267/7273：yyl3 同凭据 9 发全 Key:01，xy8 对照 State:1）；本日无新证据推翻
+- 回捡条件：白名单地区（TW 类）住宅出口恢复/新出口到手后，跑 cf_solve_yyl3.py 拿新 clearance（或出口声誉干净直接 200），再走 i3126/login_fetch.py（ddddocr+RSA+TOTP 种子 GEZT…）登录
+- 证伪：白名单地区出口恢复后仍 403/挑战页复发 → 本判定作废重开；yyl3 恢复后 mp555 回 State:1 → 跨线账号隔离判定作废

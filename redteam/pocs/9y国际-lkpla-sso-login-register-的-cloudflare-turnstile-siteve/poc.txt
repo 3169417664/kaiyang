@@ -1,0 +1,21 @@
+## 靶标
+Spring Boot 自研博彩 SSO：POST https://h5.9yyl9.com/sso/j/auth/v2.0/login 与 /j/auth/v2.0/pre/register（apiVersion=2.0；同合约 sso.lkpla.com）。
+密码字段必须走前端 nm() 自定义 OAEP（lHash=SHA-256("")、PS=全0x00、MGF1=SHA-1）+ RSA-2048，见 i30895/rsa_nm.py 可复现实现。
+
+## 负面结论（2026-11-09 实测 12 档）
+Turnstile/tencent captcha 在服务端做了真实 siteverify，参数层+校验层双层闸门：
+- ticket/randstr/captcha_type 全空 → login 40002 "login incorrect parameter for tencent"（93B）；register 40002 "验证码参数缺失!!"（76B）——参数层先拒
+- 任意 dummy 字符串或 32hex ticket+randstr（turnstile/tencent/unknown/缺省/none captcha_type）→ 恒 40003：
+  login: "The cf verification code you entered is incorrect. Please try again!"（turnstile 类）
+        / "The verification code you entered is incorrect..."（tencent 类）
+  register: "人机验证失败，请重试" / "验证码校验失败!!"
+- 未知 captcha_type 不跳过校验，默认落 CF 分支；无任何 provider-降级/缺省放行后门。
+- 时序佐证：参数层拒绝 ~770-800ms，带码变体 1564/1690/2840ms 抖动 = 真实出站调用 provider 校验。
+
+## 对后续 worker 的含义
+1. 别再对 /sso/j/auth/v2.0/login|pre/register 发伪造 ticket——至少 12 种形态已穷尽，纯负面。
+2. 无有效 Turnstile token 时，login/register 同时也无法当作用户名枚举预言机（闸门在用户存在性校验之前）。
+3. 身份死结剩余可走轴：/sso/j/auth/v2.0/telegram（tgAuthResult hash 校验，意图 32244 已派）、guest/live/login 的 louisCode（外部投放、客户端不生成）、native 客户端通道（意图 31628）。
+
+## 复现
+python3 i32243/probe_turnstile.py（请求间隔 3.6s，总 12 请求；原始响应落 turnstile_matrix.json / captchatype_variants.json）

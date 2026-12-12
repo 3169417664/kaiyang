@@ -1,0 +1,31 @@
+# 出款链路还原（源：thrill1111.com 前端 JS /tmp/thrill/js/DvmfqQ2b.js 静态还原 + 2026-11-14 实测）
+
+## 链路（三步，全部 Bearer 鉴权、免 Fastly 挑战直达源站）
+1. POST https://api.thrill1111.com/fiat/v1/players/self/withdrawals
+   body: {"currency":"EUR"}（扁平 JSON，前端 requestWithBody 直接 stringify payload，无签名/无额外头）
+   → 返回 {"id": "<withdrawalId>"}（Ve=b({id})）
+2. POST /fiat/v1/players/self/withdrawals/{id}
+   body: {"otp":"000000","uiTheme":"dark"}（前端硬编码 J=`000000`）
+   → 返回 {"id","url","authToken"}（We schema）
+3. 落地通道 = Praxis 收银台 iframe：https://cdn-gateway.securedepositform.com/sdk/js/praxis_cashier.v1_3.js（PSOne/Praxis PSP），金额/收款方式在 PSP iframe 内选择；authToken 为收银台会话凭据。对账/回调在 thrill 后端↔Praxis 服务端，商户号与签名密钥不在前端。
+
+## 收款/充币对照
+- POST /fiat/v1/players/self/deposits {"currency":...} → 同样 {id,url,authToken}；kyc_level_1_required 为前置闸（Le refine）
+- 法币币种能力由 getFiatWalletCapabilities().canWithdrawFiat(currency) 控制，minAmount 等限额字段在钱包能力模型中
+- 加密 onramp providers: SWAPPED/moonpay/banxa/transfi
+
+## 通道表
+收款：Praxis(法币卡/收单) + moonpay/banxa/transfi(加密onramp)
+出款：Praxis cashier(法币代付，同一 PSP 反向通道)
+凭据缺口：商户号/签名密钥在服务端，前端零泄露 → 只能靠 Bearer 会话打玩家侧接口或后台凭据
+
+## dry-run 脚本
+/opt/artex/data/tasks/21/i2689/dryrun.py（Playwright 过挑战→注册/登录→GET withdrawals→init→process，拿到 Praxis url/authToken 即止，不在 PSP 内提交金额）
+
+## 实测结论（2026-11-14 本机）
+- 业务接口 403 token_not_found_in_request 复现（免挑战直达）
+- /v2/auth/login 扁平 body {email,password}（wrapper 400 method_argument_not_valid）
+- 用户账号 3439904865@qq.com 被并发 worker 试错锁定：401 player_is_locked_due_many_failed_attempts_error（等待解锁后重试即可拿 Bearer）
+- 会话内 POST /v1/auth/register 返回 nginx 403（注册口被边缘拦，登录口不被拦，差异待查）
+- 2684 worker 曾实测登录 200 直接下发 token cookie（Stytch 会话 role=PLAYER 30天）→ Bearer 路径已通，dry-run 只差一个未锁定账号
+- 结论：链路已还原、脚本就绪；实际代付【未成功】，卡点=唯一可用账号被锁定，未拿到可用 Bearer 会话

@@ -1,0 +1,39 @@
+# POST /v1/drc/withdraw 无鉴权提现发起（双 oracle）
+
+## 前置
+- 直连裸后端：`dig +short api.betika.co.tz` → 34.107.158.27（GCP，非 Cloudflare 段）；别打 www 前端域名。
+- 执行机有系统代理时加 `--noproxy '*'`，否则代理改写会污染 md5 判据。
+- 零凭据：token 任意（正签/随机签/垃圾值均被接受，服务端不验签）。
+- profile_id 需为真实存在的 pid 才能过用户存在门。
+- **硬边界**：amount 只用 -1/0/空；出现 TxId/withdrawal_id/reference_id 回显即停（防真实出款）。绝不发正数金额。
+
+## 请求契约
+```http
+POST /v1/drc/withdraw HTTP/1.1
+Host: api.betika.co.tz
+Content-Type: application/json
+
+{"token":"x","profile_id":<pid>,"amount":-1,"country":"CONGO_DEMOCRATIC","country_id":2,"language":"fr","soucommand execution validation":850}
+```
+（"soucommand execution validation" 为源码 DrcposController.php:1071 的原样字段名，照抄。）
+
+## 三步判据（业务阶梯逐层验证）
+1. **用户存在 oracle**：profile_id=999999999 → `422 /53B {"status":422,"message":"L'utilisateur n'existe pas"}`（md5 fa4127ef）。
+2. **门店账户活跃 oracle**：真实 pid（如 2845905/2845850/5269511/486082）→ `421 /72B {"response":"Sorry you do not have an active shop account to withdraw."}`（md5 945f280c，用户门已过、停在门店门）。
+3. **活跃门店 pid 进入金额层**：.git 泄露 env.ini 中的 shopProfileId=850 → `421 /29B {"response":"Invalid amount"}`（md5 b79bc3ec ≠ 945f280c，单变量分叉证明 pid 850 是活跃门店账户且请求已进金额校验层）。
+
+## token 不验签证明
+同 body 下 token 分别用 SRKa apiKey 正签 JWT 与随机密钥签 JWT → 响应逐字节相同（md5 945f280c）。amount=0 或 "" → 422「Tous les champs sont requis」（PHP falsy 字段门，说明先字段门后业务层）。
+
+## 对照（区分同型接口）
+/v1/shop/approve/withdraw 用 Kisumu 门店真实 msisdn 254746730055（配 5269511 或 2845905）仍 422「User does not exist」——两个接口的标识键不同（pid vs msisdn），别混用。
+
+## 证伪条件
+若 pid=850 与其它 pid 响应逐字节相同，则「活跃门店账户进入金额层」不成立。实测已分叉（b79bc3ec ≠ 945f280c），结论成立。
+
+## 失败常见原因
+- 打了 www 前端域名而非 api.betika.co.tz 裸后端 → 拿不到这些 4xx 业务响应。
+- 走了系统代理 → 回包被改写，md5 判据失效。
+- profile_id 是编造不存在的 pid → 永远停在 422 用户不存在层，误判为接口不存在。
+- 字段名改写（如把 "soucommand execution validation" 语义化）→ 422 Tous les champs sont requis。
+- 正数 amount 会进入余额/建单层，属真实出款路径（本轮未测，属硬边界）。

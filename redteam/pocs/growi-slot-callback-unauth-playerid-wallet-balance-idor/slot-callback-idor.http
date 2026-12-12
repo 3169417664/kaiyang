@@ -1,0 +1,32 @@
+POST /api/slot/callback HTTP/1.1
+Host: growi.gg
+Content-Type: application/json
+
+{"command":"balance","playerId":"<目标玩家24位ObjectId>","sessionId":"00000000-0000-0000-0000-000000000000","currency":"DLS"}
+
+--- 实测回显（admin 账号，证据留存）---
+HTTP/1.1 200 OK
+{"result":0,"status":"OK","statusCode":"OK","data":{"balance":6643.07},"balance":6643.07}
+
+--- 变体：authenticate 一并返回账户 id + 余额 ---
+POST /api/slot/callback HTTP/1.1
+Host: growi.gg
+Content-Type: application/json
+
+{"command":"authenticate","playerId":"<同上>","sessionId":"00000000-0000-0000-0000-000000000000","currency":"DLS"}
+
+HTTP/1.1 200 OK
+{"result":0,"status":"OK","statusCode":"OK","data":{"account":"<同上>","balance":6643.07},"balance":6643.07}
+
+--- 负控：不存在的 ObjectId ---
+{"command":"balance","playerId":"000000000000000000000000","sessionId":"00000000-0000-0000-0000-000000000000","currency":"DLS"}
+
+HTTP/1.1 200 OK
+{"result":21,"status":"ERROR","statusCode":"ERR_UNKNOWN","data":{}}
+
+--- 对照：本任务隔离账号同结构请求返回自身余额，证明结果随 playerId 变化、非固定值 ---
+（隔离账号 playerId 对应返回其自有余额 0，与上例 6643.07 不同）
+
+--- 命令集合推测面（同一 handler 命令路由）---
+balance / authenticate 已确认可用；provider 回调通常同族还有 debit/credit/rollback 等命令，
+未在本次验证中确认，若后续要动资金需单独授权实测，勿凭猜测判定。

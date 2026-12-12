@@ -1,0 +1,32 @@
+# LyLme Spage v2.7.0 后台弱凭据离线 token 碰撞（阴性）+ 相关复测
+
+## 背景（源码级，供复现）
+- 克隆 github.com/LyLme/lylme_spage（master 即 v2.7.x）逐行核对：
+  - 登录口令 = `md5('lylme' + md5(明文))`
+  - `admin_token = authcode("user\tmd5(user.存储hash)", SYS_KEY)`
+  - `SYS_KEY='lylme_key'` 硬编码于 include/member.php:13，全装通用 → token 可离线合成（伪造器脚本见 KB id 2205/79）
+  - 但 `sid = md5(user.存储hash)` 需要真实凭据（或泄露的存储 hash）才能算对
+
+## 复现步骤（已证失败，勿原样重跑小字典）
+1. 前置：无需任何登录；测试需直连（代理出口对该站 TLS 握手失败，用 `curl --noproxy '*'`）。
+2. 离线生成候选 token：`python lylme_token.py make <user> <pass>`（用户名池 admin/Admin/root/lylme/admin1 × 25 常见口令 = 125 组）。
+3. 验证请求：
+   ```
+   GET https://TARGET/admin/index.php
+   Cookie: admin_token=<generated>
+   ```
+   判据：非 302 即登录成功；302 → `./login.php` 即未命中。
+4. 实测结果：125 组全部 302 → ./login.php，无一命中。
+
+## 登录口防爆破现状（同轮实测，收敛了旧打法）
+- `get_client_ip()` 只信 REMOTE_ADDR，XFF 伪造无效（若走代理出口则命中代理 IP 的计数）。
+- session 失败计数 + 服务端 IP 失败文件双计数：5 次锁 60s，指数递增至 30min。
+- 失败 1 次即强制一次性验证码（../include/validatecode.php）。
+- 注意：session 锁定可新建 PHPSESSID 绕过（见 KB id 2501），但 IP 文件计数无法用 XFF 洗。
+
+## 前台 SSRF 复测确认（详见 KB id 2504 正面条目）
+- `GET /apply/index.php?url=http://127.0.0.1/` → `{"code":"-9","msg":"链接地址不合法"}`（get_head() 环回 IP 黑名单生效，域名形式可绕过）。
+
+## 失败常见原因 / 改打方向
+- 弱口令字典太小：管理员可能用非常见口令；无接口速率限制，理论上可扩字典碰撞，但 ROI 低。
+- 更优路线：① /apply SSRF 做内网域名/其它端口探测；② 数据库泄露面（备份、/install、.git、导出接口）→ 拿到存储 hash 后离线合成 token 直接通杀；③ ajax_link.php 任意 zip 解压（需先过授权门，见 id 2503 负面）。

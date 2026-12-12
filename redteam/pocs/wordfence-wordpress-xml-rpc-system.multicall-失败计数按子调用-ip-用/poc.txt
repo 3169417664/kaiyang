@@ -1,0 +1,16 @@
+# 结论（已实测，不要再假设 multicall 能放大配额）
+Wordfence 对 `wp.getUsersBlogs`（xmlrpc）的登录失败计数是**按每个子调用 +1**，计数键 = **出口 IP + 用户名**（两个维度都参与），**不是按 HTTP 请求 +1**。
+
+实测序列（www.itmo.com，WordPress 7.1.4 / Wordfence / PHP 8.3.36）：
+1. 1 个 HTTP，system.multicall 打包 20 个 `wp.getUsersBlogs(michaelitmo-com, 错口令)` → HTTP 200，body 含 20 条独立 `faultCode 403 Incorrect username or password.`（每个子调用都真实走了 wp_authenticate）。
+2. 紧接 0.4s 后单 subcall 同名 → HTTP 503 / 18953B `You are temporarily locked out`（Wordfence 锁定页）；同一时刻 wp-login.php 错误登录仍 200 "incorrect" → xmlrpc 与 wp-login 是**独立计数桶**。
+3. 换出口 IP 后同名请求又返回 403（跨 IP 不共享计数）；同一 IP 上 1 个 HTTP 打 20 个「不同」用户名各 1 次 → 200 + 20 条 fault 403、无锁，随后继续单发仍 403（按用户名分桶，未记成 IP 级全局 20 次）。
+4. 阈值不稳定：同一用户名 10+10 两发触发 503；另一用户名 19+1 未触发 → 除计数外还有速率/信誉启发式。锁只作用于认证方法（锁定期 demo.sayHello 仍 200），且 ≤8 分钟自动解除（远短于直连 IP 封锁的 retry-after:3600）。
+5. `system.multicall` 的真实收益只是**速度**（N 次校验压进 1 个 HTTP），配额维度无放大；跨用户名喷洒（1 HTTP × 20 个不同用户名）与跨 IP（代理池）才是吞吐杠杆，且与 multicall 无关。
+
+# 通道坑（同一目标）
+多个代理节点对 www.itmo.com:443 的 TLS1.3 握手被间歇 RST：curl 报 `TLS connect error: unexpected eof while reading`，失败要么 ~0.43s 快速 EOF、要么 ~10.2s 卡住；同一节点加 `--tls-max 1.2` 即 100% 稳定（默认 TLS1.3 失败、TLS1.2 返回 200）。遇此现象先降 TLS 版本，别当成封禁或 WAF。
+
+# 复现要点
+- 失败认证必须经平台记录代理（`$HTTPS_PROXY`），并在单一节点上完成一轮对照（`proxy_pool_control action=pin node=GW-xx`）；直连出口若已 503+retry-after:3600 就换代理。
+- 判定特征：成功=`<name>blogName</name>`；失败=`faultCode 403`；锁定=503 页面 title `You are temporarily locked out`。

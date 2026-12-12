@@ -1,0 +1,1 @@
+未加 UserSettingsSecurity 行时 POST /v2/aio/aioPostHandler 返回 401 "permission aioBackend#giftcashCards#getGiftcashCards not belong to the user"；仅补一行 UserSettingsSecurity(id=legacyUserId=290924,status=active) 后同一 JWT 调用返回 201 {"count":705,...}，giftcashUsers 返回 {"count":289667,...} 且 getUserById 含 password/api_token/email_otp/payout_email_interac。

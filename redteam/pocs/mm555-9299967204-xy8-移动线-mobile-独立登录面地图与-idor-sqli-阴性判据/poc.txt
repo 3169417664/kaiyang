@@ -1,0 +1,28 @@
+## 登录
+- 页面 GET /Mobile/Member/Login 200/6181B，jQuery 1.10.2，验证码 /Free/VCode（4位图）。
+- 登录 POST /Mobile/Member/AjaxLogin  body: account, password, code, **mfaCode**（注意大写 C；桌面是 mfacode）
+  成功：200 148B {"State":1,"Msg":"登录成功!","Url":"/Mobile/Notices/Index","LoginInfo":{..,"ValidType":1}}
+- MFA 强制：mfaCode 空 -> {"State":-1,"Msg":"请输入MFA验证码!"}
+- 频控：连续登录返回 {"State":-1,"Msg":"登陆过于频繁!"}，约隔 65s 才再次成功。
+- 会话：同名 cookie `token`；同一脚本内连续请求可用，隔 ~60s 复测即 302 /Mobile/Member/Login（极短 TTL / 绑出口）→ 所有探测必须在一次登录后的同一脚本内连发。
+
+## 已枚举页面与真实接口
+- GET /Mobile/Member/Info 200/182429B（会员：mp555(A盘) 信用额度200 余额196）
+- GET /Mobile/Default/Index?lotteryType=NMCHK6 200/33109B
+- /Mobile/BettingList/{UnCheckBetting 14586B, CheckBetting 12239B, HistoryBetList 11399B}
+- GET /Mobile/BettingList/BetDetail?date=YYYY-MM-DD 200/14214B → 前端 POST /BettingList/BetDetailJson {installNo,startIndex,rows,qsdate,lotteryType,scode}
+- POST /BettingList/getUncheckBetList {installNo,startIndex,rows} 200/1664B 本人未结注单
+- POST /BettingList/getBetChecked 同参 200/222B
+- GET /Mobile/BettingList/TowWeekReport?startDate&endDate 200/103B
+- /Mobile/Member/ChangePassword 9760B → POST /Mobile/Member/ChangePWD {oldpasswd,newpasswd,confirmpasswd}；省略 oldpasswd 返回 {"State":-1,"Msg":"请输入原始密码！"}（移动端强制旧密，桌面 changePass 免旧密不适用）
+- /Mobile/Member/MFASetting 9432B（绑定态页面无 secret 明文）
+- 全站 /Mobile/ 页面无 input type=file / multipart → 移动线无上传面
+- 移动页面 JS 域名跳转族：mm555.co nn888.co yy777.co cc555.co fc166.co 166sport.com 1580q.com 355090.com noc-internal.com pinganxile.co 166test.com dz166api.com kk852a.com ss666.co；广告外链 http://166.tt
+
+## 证否（勿重复）
+- IDOR：getUncheckBetList 对 installNo=9999999/2026318 与 account=admin/mp553 均返回同一 1664B（installNo 被忽略）；BetDetail 加 account/uid/userName/memberId 页面仍是「会员：mp555」；Member/Info 加 account/uid 仍 mp555 → 全部按会话身份取数，无跨账号读取。
+- SQLi：installNo="1'" 与 "1;WAITFOR DELAY '0:0:3'--" 均 1664B、无 3s 延迟；startIndex 注入只造成分页差异（"0;..." 返回更早一条注单，说明存在数值解析但非 SQL 拼接）；BetDetailJson qsdate 带引号被格式校验拦下 → 200 35B {"State":1004,"Msg":"无效参数"}；无报错/布尔/时间分叉。
+- 免 MFA：不成立。
+
+## 会话跨面（已作 finding 413）
+移动 token 可直接 GET 桌面 /Member/Info 200/66447B、/BettingList/UnCheckBetting 200/3544B；桌面 token 反向访问 /Mobile/Member/Info 302。移动登录=全局会员会话（单向共享）。

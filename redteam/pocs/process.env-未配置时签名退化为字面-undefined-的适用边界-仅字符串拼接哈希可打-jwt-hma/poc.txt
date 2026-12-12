@@ -1,0 +1,14 @@
+## 机理
+线上部署常漏配 process.env.X。JS 里若写成
+  crypto.createHash('sha256').update(`${sig}${process.env.X}`)
+则 undefined 被隐式转成字符串 "undefined" 参与哈希，签名可离线复算 → 伪造回调成功。
+
+## 边界（同站实测）
+1) 字符串拼接哈希：可打。候选 key 加 'undefined'（以及 ''、null、None）逐一比对/实测。
+2) HMAC：createHmac('sha512', process.env.X) → key 为 undefined 抛 ERR_INVALID_ARG_TYPE，接口 500，fail-closed，不是 "undefined" 密钥。
+3) createHash('md5').update(process.env.X) → update(undefined) 抛 TypeError，同上。
+4) JWT：jwt.sign(payload, process.env.TOKEN_SECRET)（jsonwebtoken v8）secret==null 直接抛 "secretOrPrivateKey must have a value"；线上能正常签发即说明已配置。若怀疑是字面 "undefined"，用真实 token 离线 HMAC-SHA256(header.payload, 'undefined') 比对，或线上用同一 payload 以 'undefined' 重签发请求做正/负对照（正 token 200 vs 重签 401）。
+5) 三方 offerwall 的 per-user secure_hash（如 CPX md5(ext_user_id+'-'+app_secure_hash)）即便 app secret 未配置也会退化成 md5(uid+'-undefined')，值得对已有 uid→hash 样本离线试；但若回调端点在签名前有来源/IP 门禁（统一 403 forbidden），则无论 hash 对错都不入账。
+
+## 判据
+先看环境变量是「拼接进哈希」还是「当 key 用」——前者才是 undefined 机理的作用域；后者只能靠弱口令/泄露，不能靠 undefined。

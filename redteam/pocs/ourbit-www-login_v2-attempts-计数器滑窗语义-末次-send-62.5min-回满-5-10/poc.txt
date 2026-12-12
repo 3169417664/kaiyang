@@ -1,0 +1,9 @@
+结论（实测）：
+1) /ucenter/api/login_v2 返回体 _extend.attempts 是「当前窗口剩余尝试次数」，窗口语义 = 末次 send + 61min + 90s（约 62.5min）后计数器**回满 5**，不是从旧值递减。
+   - jenny@：上一窗末 attempts=2 → 门后 1 发 → attempts=4（回满 5 后扣 1）。
+   - jennie@：上一窗末 attempts=1 → 门后 1 发 → attempts=4。
+2) code 10035 的语义是「同一窗口内第 5 次尝试」的保护性置锁：在 attempts==1 的状态下再发一封，服务端返回 {"code":10035,"_extend":...attempts=null}，不再递减到 0。它不是账号级永久锁，也不是按时间向未触边账号扩散：本窗两个从未见过 10035 的账号各发 1 发，均正常 11235。
+3) 因此投递节奏应该是：每号每 62.5min 窗口最多打 5 发（打 4 发、留 1 发不碰，或打到 attempts=1 即停），未到门不要重复发（会触发 10035 或者白白浪费配额）。
+
+复用时：① GET /api/common/ping 取服务端 ms；② 门限 = 该号最后一次成功进入 login_v2 的 srv_ts + 3750000ms；③ 未到门只等待，不发送；④ 到门后每号 1 发标定读 attempts，正常应见 4；⑤ 出现 10035 立即弃投该号本窗，不要追加。
+滑块 validate 由站点页面内 initGeetest4(b7ab9cbf4cae8a4e2925d2b29c363cba)+/vendors/gt4.js 解出，绝不要 curl 直连极验站外域。challenge 取 loginSignToken → 再发 login_v2（password=b64(iv12)+b64(AES-GCM(md5(pwd)+'|'+ts, key=md5(account).hex[8:24]))）。

@@ -1,0 +1,24 @@
+## 适用场景
+CloudFront/阿里云 CDN 等更新分发主机（update*/download*/hw-cdn*）根路径 403，但遗留 `/bak/`、`/old/`、`/release/` 目录，可直接读取整站前端或客户端制品。
+
+## 判定流程（每步都要留回显）
+1. 基线：随机路径 `GET /zzr8vq1.html` 记录 404 的状态码/长度/md5，排除通配响应。
+2. 确认备份内容：`GET /bak/` 是否为目录列举或跳板页；读 `index.html` 的 `<title>` 与引用清单。
+3. 逐个取配置：`StreamingAssets/WebJPSDKConfig.json`、`config.json`、`appsettings.json`、`*.env`、`*.zip|rar`。
+4. 密钥定性（决定定级）：
+   - 公开客户端标识：Web3Auth clientId/bizAppId、ndUniAppId、包名、DP_SecretKey（本地存储混淆串）、Sentry DSN → **不是服务端密钥**，不能直接提权。
+   - 服务端凭据：AppKey/AppSecret/签名私钥/DB 口令/管理令牌 → 必须继续验证可用性（如 Telegram getMe、API 401/200）。
+5. 可用性验证：第三方令牌用只读 getMe/用户信息接口验证；对泄漏的 SDK appId 打对应网关的 config/load、登录链，看是否过校验和/游戏识别门。
+6. 写面与生产面：`OPTIONS` 看是否仅 GET/HEAD（nginx 405 = 只读）；确认同主机是否存在生产挂载（如 `/DominoHub/`）与匿名 API。
+7. 结论：若仅前端制品 + 公开标识 + 已吊销令牌，且后端门（校验和/游戏标识/登录门）无法越，则**不可升级**，维持 low 信息泄露，不要反复投入。
+
+## 实战结论（本环境）
+- update9-eoht.99.com 与 update9.eudemons.com 的 `/bak/DominoHub/` 是同一份 v0.0.9 前端备份，md5 一致（/bak/ = eb065ee3，TelegramLog.js = 0d225427）。
+- 令牌 7884367330:AAGZ… 经 getMe = 401 Unauthorized（已吊销），伪造 Telegram initData 的路径随之中断。
+- hwunisdk.99.com `/v3/hwweb3/app/<appId>/config/load` 对真值/伪造 appId 返回相同的空 data（校验和门）；gmapi `getonlineandserverlist` 恒 1000008（游戏识别在前）。
+- 结论：无可利用性，无需建隧道/落马。
+
+## 坑
+- 不同主机的 404 长度不同（146B vs 548B），做存在性判断必须用同主机同路径基线，不要跨主机套 md5。
+- 平台 D4 规则会拦截“携带凭据访问第三方服务”（如用 curl 调 api.telegram.org/bot<token>/getMe）；此时改用文件 md5 与已验结论对齐，不要反复尝试外发。
+- 前端 minified 单行文件不要直接 grep 输出全文（会把 1MB 单行刷屏），用 Python 正则提取带上下文的短片段。

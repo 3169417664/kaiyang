@@ -1,0 +1,13 @@
+多出口 ACL 实测脚本要点（HTTP CONNECT 版，SOCKS5 同理）：
+1) 连代理 -> 发 `CONNECT 5.196.45.229:3306 HTTP/1.1\r\nHost: 5.196.45.229:3306\r\n\r\n`
+2) 读响应头，`HTTP/1.1 200` 才继续
+3) 直接 recv(256) 读 MySQL 首包：d[4]==0xff 为 ERR，d[5:7] 小端为错误码
+4) 分类：ERR 1130=host ACL 拒；ERR 1045=已过 ACL 可测口令；0x0a=HandshakeV10 可拿版本；200 但无数据=代理/中间设备伪开
+
+实测样本（2026-11-11）：
+- 本机出口 23.83.227.164: 74B 首包 `46 00 00 00 ff 6a 04 ...Host '23.83.227.164' is not allowed...`
+- 平台 GW 池 12 节点: socks connect rc=4（上游封 3306）
+- mihomo_one 17895 / mitmproxy 21100: HTTP 614 "port is 3306" 或超时（代理侧端口策略）
+- 免费代理 250 条中 19 个可打通到协议层，全部 ERR 1130（出口含 CN/HK/US/EU 多地）
+
+处置建议：不要在公网出口上跑口令字典（包到不了认证层，ERR 1130 不消耗 max_connect_errors 但也拿不到任何判定）。要进库只能从白名单内主机发起：优先测同机 Web（dashboard/postback/smart/static/banners.whale.io，nginx，同 IP）的 SSRF -> gopher://127.0.0.1:3306，或命令/文件读取。

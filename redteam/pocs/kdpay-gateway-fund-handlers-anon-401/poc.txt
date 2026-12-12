@@ -1,0 +1,32 @@
+## 前提
+APK 内置 api_public.pem 可自造 encrypt_p 越过 426 信封门禁（详见弹药 kdpay-android-apk-oss-pem-...）。目标 host 例：http://191.223.209.47（与 8.210.9.216 同后端）。
+
+## 客户端资金面接口全集（离线，blutter asm: coin_wallet/repository + all.strings）
+- wallet 服务（前缀 /wallet 或 /MaILucV5CZ，StripPrefix 后同一服务）：
+  wallet/withdraw/apply, wallet/withdraw/address, wallet/transfer/apply, wallet/transfer/address,
+  wallet/asset/self, wallet/asset/centralWalletAsset, wallet/asset/usdtAsset,
+  wallet/bank/{list,banks,add,updateRmb}, wallet/approve/bind/promotionCode,
+  wallet/promote/downMember(/detail), wallet/miner/{getInvitationCode,fillInvitationCode,getMinerInfo,getMinerRules,openedMiner,getOperableAmount,transferInSecurityDeposit},
+  wallet/minerPromotion/{getPage,statistic}, wallet/rewardFeedback{,/selfList,/create},
+  MaILucV5CZ/{recharge,coin,coin/can-withdraw}, MaILucV5CZ/transaction/{list,detail,statistic,recharge/list,withdraw/list,transfer/list},
+  MaILucV5CZ/exchange/wallet/{list,address,addressBook,transactions,transfer,question},
+  MaILucV5CZ/payOrder/{pay,fixed-qrcode/pay,fixed-qrcode/info/{id}}, MaILucV5CZ/balanceBao/*
+- otc 服务（前缀 /otc 或 /LPcZurZwlF）：
+  otc/order/v2/{pre,buy,sell,pay,cancel,detail,self,receive,release,appeal,privilegeCancel},
+  otc/remit/{apply,list,getLimit,open,status,unApply,historyAccount,voucherCallback},
+  LPcZurZwlF/{payment/bankAndNetwayList,coin/all,order/v2/{checkBuy,getBuyerPayments,maintenance},advertise/v2/*}
+- trade 服务（前缀 /trade）：
+  trade/{tradePair,tradeMarket/list,tradeOrder/{create,list,detail,cancel,introduce},tradeMemberInfo/{getInfo,getConfigs,bindInviteCode}}
+- admin(SPA /merchApi/system/*，需会话)：withdraw-record/{page,pass,noPass,excel}, recharge/{record,info,rollback}, remitOrder/{list,apply,audit,statistics,excel}, payOrder/{list,statistics,excel}, transfer/address/, member/password/pay/save, coin/transfer
+
+## 实测结论（35 handler × 1 发，间隔 4.7s）
+全部 401，解密体形如 {"timestamp":..,"status":401,"error":"Unauthorized","path":"/withdraw/apply"}（path 已 StripPrefix，证明进入微服务 Spring Security 而非网关兜底）。
+tourists/public 差集（/wallet/tourists/asset/self、/wallet/public/asset/self、/MaILucV5CZ/tourists/coin/can-withdraw、/otc/tourists/payment/bankAndNetwayList、/trade/tourists/tradePair、/wallet/tourists/withdraw/address）也全 401。
+钱包服务登录前配置项 /common/commonCode/openPayUrl、/common/getProvince、/coin 同样 401 —— 该 wallet 服务无匿名 handler。
+阳性对照：/RjPipQorUP/service/message/tourists/history → 200/totalCount=520（信封有效）。
+判读边界：401 在路由前拦截，不能区分 handler 是否存在；但不存在未鉴权资金面这一点成立。
+
+## 复用建议
+- 同产品资金面不要重复逐 handler 探测，直接认定需会员会话；把预算投到「拿会话」。
+- 高价值残留：otc/remit/voucherCallback、MaILucV5CZ/payOrder/fixed-qrcode/* 是回调/支付通知入口，若在其它域名/端口有免网关的独立回调路由则是 13408 面；admin 侧 withdraw-record/pass、remitOrder/audit、member/password/pay/save 是拿到管理员会话后的直接改钱入口。
+- 限流：35 发（4.7s 间隔）后 getVersion 即回 429「访问频率超限」，该族网关限流敏感，建议 ≤30 发/轮并冷却。

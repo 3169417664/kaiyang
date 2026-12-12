@@ -1,0 +1,11 @@
+适用条件：Spring Boot + springdoc/knife4j 微服务，匿名可读 /v3/api-docs、/v2/api-docs、/doc.html。
+步骤：
+1) curl -sS https://T/v3/api-docs -o api.json；python 统计 openapi 版本、paths 数、components.securitySchemes 是否为空。
+2) 遍历 paths，过滤关键词：public/open/anon/user/{id}/account/asset/position/order/config/export/upload。
+3) 对 user-level 接口做三件事：只读 GET 任意 id（含阴性对照 id=999999 → data:null 排除回声）；POST create/update 用无害字段并立即按原值回滚；DELETE 只对自建测试 id 执行。
+4) 判定依据：同前缀随机路径若 403/404（如 Spring 403 JSON）而该接口 200，即逐条 permitAll 过宽，非整体鉴权失效。
+5) 对 actuator 单独探测：health 之外 env/beans/heapdump/loggers 及编码变体（%65nv、env/、health/../env、;x=1）全 400/404 即视为未开放。
+坑：
+- securitySchemes 为空不等于全站无鉴权，只说明该服务的文档未声明；仍要逐接口实测。
+- 写入类接口必须先回滚/自建 id，避免破坏生产数据。
+- 参数多为白名单校验（invalid symbol / invalid param），不要因单引号报错就判 SQLi。

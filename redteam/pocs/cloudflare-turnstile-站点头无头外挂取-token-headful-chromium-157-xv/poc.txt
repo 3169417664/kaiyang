@@ -1,0 +1,39 @@
+const { spawn } = require('child_process');
+const fs = require('fs');
+const OUT = process.argv[3] || './token.json';
+const env = { ...process.env };
+for (const k of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy']) delete env[k];
+env.DISPLAY = process.env.DISPLAY || ':99';
+const args = ['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader',
+  '--ignore-certificate-errors','--user-data-dir=/root/cd_' + Date.now(),'--remote-debugging-pipe',
+  '--disable-blink-features=AutomationControlled','--lang=en-US','--window-size=1366,900','about:blank'];
+const p = spawn('/snap/bin/chromium', args, { stdio: ['ignore','ignore','pipe','pipe','pipe'], env });
+let buf='', id=0; const pend=new Map();
+p.stdio[4].on('data', d => { buf += String(d); let i; while ((i=buf.indexOf('\0'))>=0){ const m=buf.slice(0,i); buf=buf.slice(i+1); try{ const o=JSON.parse(m); if(o.id&&pend.has(o.id)){pend.get(o.id)(o);pend.delete(o.id);} }catch(e){} } });
+function send(method, params={}, sessionId){ const m={id:++id,method,params}; if(sessionId)m.sessionId=sessionId; return new Promise(r=>{pend.set(m.id,r);p.stdio[3].write(JSON.stringify(m)+'\0');}); }
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function ev(s,e){ const r=await send('Runtime.evaluate',{expression:e,returnByValue:true,awaitPromise:true},s); return r.result&&r.result.result?r.result.result.value:JSON.stringify(r.result||{}); }
+(async()=>{ try{
+  const t=await send('Target.createTarget',{url:'about:blank'});
+  const att=await send('Target.attachToTarget',{targetId:t.result.targetId,flatten:true});
+  const s=att.result.sessionId;
+  await send('Page.enable',{},s); await send('Runtime.enable',{},s);
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`Object.defineProperty(navigator,'webdriver',{get:()=>undefined});try{window.chrome=window.chrome||{runtime:{}};}catch(e){}`},s);
+  await send('Page.navigate',{url:process.argv[2]||'https://amcheck.co/login'},s);
+  await sleep(4000); await send('Page.bringToFront',{},s);
+  for(let k=0;k<25;k++){
+    await sleep(2500);
+    const st=await ev(s,`JSON.stringify({tok:(document.querySelector('input[name=cf-turnstile-response]')||{}).value||'',url:location.href})`);
+    let o={}; try{o=JSON.parse(st);}catch(e){}
+    if(o.tok&&o.tok.length>10){ fs.writeFileSync(OUT,JSON.stringify({token:o.tok,ts:Date.now(),page:o.url},null,2)); console.log('GOT len='+o.tok.length); break; }
+    if(k%3===1){
+      const rr=await ev(s,`(function(){var d=[...document.querySelectorAll('div')].find(x=>/flex justify-center/.test(x.className||''));if(!d)return null;var r=d.getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height});})()`);
+      let R=null; try{R=JSON.parse(rr);}catch(e){}
+      if(R){ const x=R.x+30,y=R.y+R.h/2;
+        await send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y},s); await sleep(120);
+        await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1},s); await sleep(60);
+        await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1},s);
+      }
+    }
+  }
+}catch(e){console.error('ERR',e);} p.kill('SIGKILL'); process.exit(0);})();

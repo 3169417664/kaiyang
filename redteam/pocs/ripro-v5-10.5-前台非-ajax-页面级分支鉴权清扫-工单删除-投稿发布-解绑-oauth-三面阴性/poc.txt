@@ -1,0 +1,16 @@
+## 源码（分发包 10.5）页面级非 ajax 分支清单
+1) `template-parts/user/part/ticket.php`：GET `?action=view&id=X&delete=1` → `ZB_Ticket::delete()`，无 nonce（线上已改成 POST + `_bm_nonce`，旧 GET 分支移除）。
+2) `template-parts/user/part/tougao.php`：GET `?action=trash_post|delete_post&post_id=X` → `wp_trash_post`/`wp_delete_post($id,true)`，无 nonce，仅 `post_author==current_user` 或 `delete_others_posts`。
+3) `template-parts/page/tougao.php`：POST `/tougao`，nonce=`update_post_nonce`；存在 `if (!current_user_can('publish_posts') && $post_status=='publish'){ $post_status=='pending'; }` 的**比较代替赋值** bug（无 publish_posts 也能以 publish 发布）。
+4) `template-parts/user/part/profile.php`：GET `?unsetoauth=qq|weixin` → `delete_user_meta(current_user)`，无 nonce（源码 `$meta_key` 未定义，功能实际失效）。
+5) `template-parts/user/part/ticket.php`：`status==2` 时 GET 查看会把状态 update 为 3，无 nonce。
+6) `template-parts/page/login-form.php`：`/lostpwd` 重置表单无 method=post（默认 GET）但提交被 main.min.js 拦截为 ajax（zb_user_restpwd），无页面级 handler。
+
+## 线上实测（www.ljbh1027.xyz）
+- 匿名 8 页 + Subscriber 10 页：唯一非 ajax POST 表单 = 工单删除 `bm_delete_ticket` + hidden `_bm_nonce`（线上新增）。
+- 五态：匿名 302→/login；登录无 nonce 不删；错 nonce（通用 zb_ajax nonce）不删；读他人工单"获取工单信息失败"（同不存在 id）；正确 nonce 真删（历史实测）；nonce 每工单独立。
+- `/user/tougao`、`/tougao` 对 Subscriber 整页能力墙 403/2559B「本账户没有前台投稿权限」（该文案不在分发包，线上新增）；POST /tougao 未写库（搜索 0 结果）。
+
+## 复验触发条件（推翻阴性）
+- 任一变体让 Subscriber 删/改他人数据或发表文章（如能力墙判定可伪造、拿到 contributor 角色、bm_delete_ticket 的 nonce 可跨 id/跨用户重放）。
+- 管理员会话下 GET `/user/tougao/?action=delete_post&post_id=X` 删文（无 nonce CSRF）——未测，属交接线索。

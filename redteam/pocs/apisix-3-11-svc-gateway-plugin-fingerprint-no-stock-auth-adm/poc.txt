@@ -1,0 +1,37 @@
+# 808Pay/988Pay 系 /svc 加密网关的 APISIX 插件层判定（ps.dckjwang.cn 实测）
+
+## 1. 暴露面前提（关键，先看这里）
+- EdgeOne 前置 + Caddy 静态 + APISIX 3.11.0 承载 API。
+- **明文 `/api/*` 不会进入 APISIX**：所有 `/api/*`、`/apisix/*`、`/actuator/*`、`/v3/api-docs`、`/metrics`、`/batch-requests` 明文路径都落到 Caddy 的 SPA 兜底（200 + 7898B text/html，Server: Caddy）。
+- 只有 `GET /key/v3/get`（200，212B 服务器 JWK）和 `/svc/<b64url(AES-256-GCM(path))>`（Server: APISIX/3.11.0）进入 APISIX。此前事实里写的 `GET /api/v1/...` 都是解密后的逻辑路径，不是真实 URL。
+- EdgeOne WAF 对 `/key/v3/get`、`/api/*` 等要求浏览器特征（Origin + Referer，缺则 403 TencentEdgeOne）；整段路径逐字节 %XX 编码可绕过 WAF 到 Caddy，但对 APISIX 只有 /svc 与 /key 有效。
+
+## 2. 插件指纹（黑盒）
+- 自研加解密插件：漏发头 → `500 {"code":-1,"msg":"Missing required headers"}`；X-Key 非 EC JWK → `400 {"code":-100,"msg":"Key derivation failed"}`；X-Encrypt-Ver 非 3 → `Unsupported encryption version`；签名错 → `HMAC verification failed`；密文体坏 → `Body decryption failed`。响应头 `x-sign`=响应 IV，响应体整体密文。
+- APISIX cors 插件在 /svc 生效：ACAO 按 Origin 反射、`access-control-allow-headers: *`、expose-headers 含 Authorization/x-sign、max-age 3600；`OPTIONS /svc/abcd` → 200 空体。
+- **无 stock 鉴权插件**：对受保护 `/api/v1/mms/front/account/info` 分别加 `Authorization: Bearer <alg=none JWT>`、`Bearer 乱码`、`Authorization: hmac username=...`、`apikey`、`Basic admin:admin`、`X-User-Id/X-Consumer-Id/X-Consumer-Username/X-Forwarded-User/X-Userid`、`X-Forwarded-For/X-Real-IP/X-Forwarded-Host`、`X-Consumer-Groups/Labels`，全部返回与无头基线逐字相同的 `401 {"code":10004,"msg":"您未登录或登录已失效","data":null}`（且带 x-b3-traceid=同一后端响应）；`/key/v3/get` 加同类头仍 200。⇒ jwt-auth / hmac-auth / basic-auth / key-auth / forward-auth / opa / openid-connect / attach-consumer-label 均未启用。
+
+## 3. CVE 适配性
+- CVE-2026-39998 / CVE-2026-31908（forward-auth）、CVE-2026-49231（opa）、CVE-2026-63041（attach-consumer-label）、CVE-2026-47341（hmac-auth）：**对应插件不存在 ⇒ 不适用**（与 3.11.0 落在受影响版本区间无关）。
+- CVE-2022-24112（batch-requests 打 admin API）：batch-requests 未在数据面暴露，且 3.11.0 已不在受影响区间。
+
+## 4. 管理面
+- 明文 `/apisix/admin/routes`（含默认 key `edd1c9f034335f136f87ad84b625c8f1`）→ Caddy SPA。
+- 把 `/apisix/admin/routes`、`/apisix/admin/consumers`、`/apisix/admin/plugin_metadata` 等作为**解密路径**经 /svc → 统一插件本地 404（解密后 `{"message":"Not Found"}`，无 x-b3-traceid），无任何 routes/upstreams 数据。
+- `https://host:9180` 与 `http://host:9080` → curl(7) connection refused；来源子域解析到 211.149.177.169 的 80/443/8080/9180/9080 全 TCP 超时。
+
+## 5. SSRF 证否
+- 解密路径为 `http(s)://127.0.0.1:9180/...` 等 → 统一 500 openresty 页（651B，Server: APISIX/3.11.0）。
+- 解密路径为 `host:port/...` 或裸主机名开头（`127.0.0.1:2379/version`、`169.254.169.254:80/latest/meta-data/`、`example.com/`、`1.1.1.1/`）→ 统一 502 Bad Gateway。
+- 对照：含冒号的普通路径 `/foo:bar` → 404。外网可达域同样 502 ⇒ **502 是非 `/` 开头 URI 的形态错误，不是真实出网代理，SSRF 不成立**。
+
+## 6. 反而真实存在的网关层弱点（可带走）
+- X-Encrypt-Timestamp 无新鲜度校验：签名一致的 `ts=0 / now±1h` 均 200。
+- 完全相同请求（同 IV+ts+签名）连续两次均 200 ⇒ 原样重放被接受，可无限重放已捕获请求。
+- POST 明文 JSON/text body 时只签 body 即可被后端受理（HMAC 覆盖面不全，见 kb 记录 13555/13711）。
+
+## 7. 复用方法（换目标只改 HOST/IP）
+1. 先判暴露面：对 24 个常见前缀看 `Server` 头，只有某前缀返回 `APISIX/3.11.0` 才是真数据面。
+2. 用 ECDH(P-256)+HKDF+AES-GCM 客户端打 `/svc/<enc>`，对受保护端做“各插件特征头 vs 无头”A/B，判据=是否与无头逐字相同且带 x-b3-traceid。
+3. admin 面：明文 /apisix/admin 看是否被静态兜底；解密路径 /apisix/admin/* 看是否插件本地 404；9180/9080 直连看 refused。
+4. SSRF：用 `example.com/`（外部可达域）作对照，若也 502 就不是 SSRF。

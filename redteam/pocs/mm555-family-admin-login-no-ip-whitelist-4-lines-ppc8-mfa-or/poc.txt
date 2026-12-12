@@ -1,0 +1,19 @@
+## 前置
+- TW 出口代理（HTTP 网关 us2.cliproxy.io:3010，region-TW 住宅出口）。
+- curl --resolve <vhost>:443:216.250.97.6 强制落源站。
+- 登录页内嵌 RSA 公钥（PUB），python3 rsa PKCS1_v1_5 加密口令。
+- /Free/VCode 取 4 位图形验证码，ddddocr/pytesseract OCR。
+
+## 判型流程（对每个候选 vhost）
+1) GET / → 200/8364B <title>管理员登录</title> = admin 线；200/7974「用户登录」= 用户线；200/0 = default；403/11608 = geo 黑名单页；000 连续 2 次 + TLS unexpected eof = vhost 已死/迁移。
+2) 取验证码：GET /Free/VCode（携 cookie jar）→ OCR。
+3) POST /Member/AjaxLogin，X-Requested-With: XMLHttpRequest，体 account=admin&password=<RSA(wrongpass)>&code=<OCR>&mfacode=
+   → {"State":-1,"Msg":"用户名或密码不正确!"} = 无 IP 白名单，可任意口令尝试（本批 4 条：17766256-ruj / 47900156-wkuj / 80663048-ruj / 91389109-jg8）。
+   → {"State":-1,"Msg":"登入的IP无效!"} = 有白名单（对照线：29931944-frf2 / 43673128-test / 49184475-yd8 / 66758229-yd8）。
+   → {"State":-1,"Msg":"请输入MFA验证码!"} = MFA 前置（40612373-ppc8 / 40895830-ppc8；校验顺序为 账号存在性→验证码→MFA→口令，对照不存在账号 zzzadmin1 回「用户名或密码不正确!」可用作账号枚举 oracle）。
+
+## 失败常见原因
+- 验证码 OCR 错 → State=5 验证码错，重取重试。
+- 出口被 geo 封 → 403/11608B，换 TW 住宅出口。
+- 000/TLS eof ≠ 网关问题：同 sid 打已知活线路 200 即可排除网关。
+- 证伪：若白名单外任意出口复测仍回「登入的IP无效!」则判据不成立；ppc8 若给正确 MFA 后完全不校验口令，则升级为口令绕过。

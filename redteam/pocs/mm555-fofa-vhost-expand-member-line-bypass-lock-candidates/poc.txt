@@ -1,0 +1,26 @@
+# FOFA 扩面取同机/同段会员线 vhost，批量 1 发/线试锁
+
+## 前置条件
+- FOFA 可查询（`domain="mm555.co"`，fields=host,ip,port,title,domain,server）
+- 能过源站 geo 的出口：CliProxy region-tw `http://hcsu1286798-region-tw-sid-<sid>-t-15:ddf168@us2.cliproxy.io:3010`，每发换新 sid（403/11xxx B geo 页=出口抖动，换 sid 即恢复，非封锁）
+
+## 步骤
+1. FOFA 取清单：
+   `domain="mm555.co"` → 255 命中，筛 `title=用户登录` 且 `server=nginx/1.18.0 (Ubuntu)`（=源站直挂，非 cloudflare）的 vhost。
+2. 优先取与已知会员线（如基线线）同 IP 的候选。判据（curl 直连 IP + Host）：
+   - `200 / 7974B / <title>用户登录</title>` → 与基线同规格的会员前台，直连无 CF，零成本试锁对象
+   - `/Member/Login` 200/7024B 且页面无 textarea#pubkey（pubkey 计数 0）→ 会员协议页（7024B=用户登录；7747B=管理员登录含 pubkey，别搞混）
+3. 对每条候选线各发 1 发（account/password 按该线登录协议），按响应分层：
+   - `{"State":-1,"Msg":"用户名或密码不正确!"}`（49B）→ 该线无此账号，换下一条
+   - `Key:04` → 账号存在但锁号，记下线路（说明账号在这个租户库）并转 40s/发轮询等自解
+   - `登入的IP无效!`（39B）→ 管理线，跳过
+
+## 实测样本
+- `GET https://216.250.96.42/` + `Host: 5905866590-bl0.mm555.co` → 200/7974B 用户登录页（与基线线同机、直连无 CF）
+- `https://2788622838-faz.mm555.co`（216.250.97.135）：根路径首发 403/11609B geo 页，同 Host 换 sid 打 `/Member/Login` → 200/7024B 会员协议页 → 403 属出口抖动，换 sid 可复测
+- 未测候选池：3698397418-def8 / 6892273690-pc6 / 5212252687-xyy8 / 1479514678-sd0 / 9895469901-bg0 / 8818553677-xd66 / 9458862886-ruj / 5886571911-ruj
+
+## 失败常见原因
+- 403/11xxx B 大页：出口 geo 抖动，换 sid 重发，别判死线路
+- 7024B vs 7747B 分不清：看 `<title>用户登录</title>` vs `管理员登录` + textarea#pubkey
+- 只在同一条线榨口令：Key04 是持续态，应横向换线（成本 1 发/vhost），核心问题只是「账号在哪个租户库」

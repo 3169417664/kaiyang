@@ -1,0 +1,16 @@
+## 结论
+管理线 admin 的 IP 白名单不按「来源为运营者同 ISP 住宅出口」放行。住宅 TW HiNet/KBRO 出口在 geo 层可通过（200/8364B 管理员登录页），但 AjaxLogin 对 admin 恒回 39B「登入的IP无效!」，不产生 39B→49B 跃迁。
+
+## 证据
+- i3179（2026-11-15T16:25:21Z，30107071-xy8，CliProxy region-TW 住宅动态 IP 采样）：D2..D10 共 8 发 admin/a12345678，全部 `POST=200 39`，退出 IP 含 `180.176.74.22`（KBRO）、`1.170.115.12`（PTR hinet-ip.hinet.net）、`180.176.240.169` 等。
+- 本轮 2026-11-16 13:5xZ：
+  - `curl -x socks4://220.132.41.160:1088 -k -H 'Host: 30107071-xy8.mm555.co' https://216.250.97.6/` → 200 / 8364B / `<title>管理员登录</title>` + `textarea#pubkey`（与 i2944 PUB 逐字符一致）。
+  - 同出口 `GET /Free/VCode` → 200 / 1444B image/jpeg；随后所有请求 Connection timed out（000），POST 未发出；admin/bitop oracle 今日 0 发。
+- 公开 TW 免费代理池采样（proxifly TW 43 条 + TheSpeedX/monosans/proxyspace/openproxylist/geonode 全量按 TW 前缀过滤共 44 条）：TCP 存活仅 3 条 —— 34.81.160.132（GCP 机房）、122.116.125.115:8888（AS3462，HTTP-only，CONNECT 400）、220.132.41.160:1088（AS3462 住宅 SOCKS4，抖动）。
+  
+## 旁路观察（供规划）
+- 经 HTTP-only 代理访问 `http://216.250.97.6/`（Host 任意同族 vhost）回 301 → https，响应头含 `MiCGI-Server-Ip: 192.168.31.1`、`MiCGI-Status: AUTOPROXY`、`MiCGI-Client-Ip: 195.72.188.127`；伪造 `X-Forwarded-For: 180.176.74.22`、`X-Real-IP: 1.170.115.12`、`CF-Connecting-IP` 均不改变 MiCGI-Client-Ip → 该外层不信任客户端 IP 头。192.168.31.1 为小米路由器默认网关，提示 80 前存在未知 MiCGI 反代/端口转发层。
+
+## 复用提示
+- 若后续还要打这条维度，需要「稳定、支持 CONNECT 的 TW 住宅出口」（自建 HiNet VPS/付费住宅代理），公开免费表已榨干。
+- 判据不要用单发 000 当结论；39B/49B 才是白名单判据。

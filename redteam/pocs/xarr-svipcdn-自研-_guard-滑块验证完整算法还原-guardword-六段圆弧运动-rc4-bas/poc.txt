@@ -1,0 +1,53 @@
+# _guard 滑块算法（xarr.target124.example.com 实测还原）
+
+## 触发
+- Host 头绕过授权域名门禁：访问目标时带 `-H "Host: target125.example.com"`（或 www/localhost 等），后端返回 `<script src="/_guard/html.js?js=slider_html">` 即进入滑块挑战。
+- `GET /_guard/slide.png?js=slider_html` 下发 3 cookie：
+ - guard=<12位如 f3c671f0KVWR>
+ - guarddata=<base64>
+ - guardword=a_b_c_initialX_initialY_f（6 段下划线，如 135_-92_264_40_153_72）
+- `/_guard/html.js?js=slider_html` 是挑战页；`/_guard/slide.js`（gzip，gunzip 后约 17.9KB）是逻辑。
+
+## 运动模型（slide.js）
+```
+a,b,c,ix,iy,f = guardword 六段
+startAngle = atan2(iy-b, ix-a)
+isUpward = (iy > b)
+拖到 percentage p 时：
+ angle = isUpward ? startAngle - p*f*pi/180 : startAngle + p*f*pi/180
+ centerX = a + c*cos(angle); centerY = b + c*sin(angle) # piece 沿半径c的圆弧绕(a,b)运动
+ rotation= isUpward ? -(p*f) : (p*f)
+```
+初始点(ix,iy)到圆心(a,b)距离 ≈ c（实测 262.8 vs c=264）。
+
+## guardret 计算（stopDrag）
+```
+key = guard.substr(0,8)
+text = ( Math.round(rotation*100)/100 ).toString
+guardret = base64( RC4(text, key) ) # 标准 RC4；注意是 latin1 字节 base64
+```
+Python 复刻（已验证与前端一致，例 guard=f9383955rBME, rot=-84 → "6BeDk0s="）：
+```python
+def rc4(t,k):
+ s=list(range(256)); j=0
+ for i in range(256):
+ j=(j+s[i]+ord(k[i%len(k)]))%256; s[i],s[j]=s[j],s[i]
+ i=j=0;o=[]
+ for ch in t:
+ i=(i+1)%256;j=(j+s[i])%256;s[i],s[j]=s[j],s[i]
+ o.append(chr(ord(ch)^s[(s[i]+s[j])%256]))
+ return ''.join(o)
+guardret = base64.b64encode(rc4(rot_str, guard[:8]).encode('latin1')).decode
+```
+提交方式：`-b "guard=..;guarddata=..;guardword=..;guardret=<calc>"` 重新请求原页面。
+
+## 校验 oracle / 卡点（关键）
+- 返回 200 / ~54B 且 body 含 `slider_html` = 判失败但 guard 仍有效（可换角度再试）。
+- 返回 HTTP 456 / 0B = 校验失败。
+- **服务端疑似单次/有状态 + IP 级风控**：连续约 50+ 次尝试后，CDN 边 IP 直接 TLS unexpected eof / HTTP 000（临时封禁），连重新取 slide.png 都不通。
+- 正解 rotation 由 slide.png 上「缺口角坐标」决定；本类图为 440x200，左 340px 场景全不透明（缺口是彩色非透明孔），piece 模板在右侧 x≥352，纯 alpha/亮度模板匹配无法唯一定位。
+- 结论：算法可离线算，但需先解出缺口角(离线图像处理)再算，且要控制在极少次数内命中，否则触发封禁。不要盲扫。
+
+## 待续建议（换维度）
+1. 离线解缺口：对 slide.png 取右侧模板(背景-350px处80x80)做主场景滑窗 NCC 模板匹配，取最低相似度中心为缺口→算目标 angle→反推 p→算 rotation→算 guardret，一次命中。
+2. 或换不依赖滑块的信道：admin X-Admin-Token 弱口令、api.php 无鉴权 action、CDN 真实源站直连（crt.sh/FOFA 找 svipcdn 背后的源 IP，绕过 CDN+guard 整体）。

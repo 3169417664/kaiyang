@@ -1,0 +1,12 @@
+# 极简复核脚本（requests 自动走 HTTP_PROXY/HTTPS_PROXY 记录代理）
+import requests, hashlib
+UA={'User-Agent':'Mozilla/5.0'}
+def g(path='/',host=None,method='GET',body=None):
+    h=dict(UA);  h.update({'Host':host} if host else {})
+    r=requests.request(method,'https://epiccash.nonkyc.io'+path,headers=h,data=body,timeout=20,allow_redirects=False)
+    print(method,path,host or '-',r.status_code,len(r.content),hashlib.sha256(r.content).hexdigest()[:12],repr(r.content[:50]))
+g('/')                          # 200 27B cb1b8a2470
+g('/zq8x3v7m')                  # 404 548B d465172175
+g('/',host='epicbox.nonkyc.io') # 200 41B fdb0559db4
+g('/',host='no-such-host-9f3a.invalid') # 200 41B fdb0559db4 (epicbox=default)
+g('/','/','POST',b'')           # 200 27B cb1b8a2470

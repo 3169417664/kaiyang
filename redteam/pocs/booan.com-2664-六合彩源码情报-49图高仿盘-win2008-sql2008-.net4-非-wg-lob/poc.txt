@@ -1,0 +1,7 @@
+booan.com/2664.html《49图源码,六合彩图库源码,六合彩开奖网源码,修复版免费源码下载》提取：
+- 环境：Windows Server 2008 + IIS + .NET 4.0/4.5.2/4.6.1 + SQL Server 2008（宝塔一键装）
+- 后台管理密码（部署教程明贴明文）：a12345678（配置中为加密密文 UixedjqQro6wezEWmA3nPfC5J8/0Y+mqIR8Ii6FAf1eA16RcLG/j+QdeI4FD6FFN4zZGgFWU3O9nh16la3940ezGVHRBVhweXaMTtcLYZC8YyStMIJcQBJnTNBUxen91yHo655VeUaA5ObP3Bo+E+FlpMt/EB5ksCXHseDUFJ04=）
+- 数据库连接串明文：Data Source=.;Initial Catalog=H5KJ;User ID=bitop;Pwd=bitop123
+- 前台请求地址示例：https://admin.549.am（部署时需替换 js 里的 api 地址）
+- 站源本身 booan.com 是 WordPress(zibll 主题)+Cloudflare，资源下载需登录，未取源码包。
+关键判断：该源码与任务23目标 9299967204-xy8.mm555.co（ASP.NET Core MVC / Kestrel / nginx Linux、WG-lobby 白标家族）不是同一产品，不能按其代码结构审计目标；价值仅在于六合彩盘源码市场生态与运营常用默认口令语料（bitop/bitop123、a12345678）。

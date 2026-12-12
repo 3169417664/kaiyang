@@ -1,0 +1,16 @@
+## 现象
+- 子域 CNAME 链：wjkm93e5.vip.gaofang.host → cnddos.gaofang.host → 127.0.0.1（高防/CDN 配置断链）。
+- 执行机本机 127.0.0.1:80 运行着平台自身的 ARTEX 控制台（/api/health → {"ok":true,"service":"artex","version":"0.4.5"}），于是"直连该子域"看到的是执行机自己的控制台，登录爆破打的是平台自己的 /api/auth/login，触发平台自防御熔断。
+
+## 判据（三条满足即高度可疑）
+1. /etc/hosts 存在把该域名固定到某 IP 的条目，或 DNS 解析链终点是 127.0.0.1/localhost；
+2. 响应特征与平台组件（ARTEX 控制台、/api/health）一致；
+3. 对"目标"的攻击触发与目标规模不匹配的限速/熔断。
+
+## 复核方法（必做）
+- `curl -s --noproxy '*' http://127.0.0.1/api/health` 确认本机服务身份；
+- `curl -s --noproxy '*' -H "Host: <domain>" http://<源站IP>/` Host 头差分直打源站，看是真实 vhost 还是宝塔「没有找到站点」兜底页；
+- dig 权威 NS 查 CNAME 链终点。
+
+## 附加坑：mitm 代理 502 伪影
+执行机 env HTTP_PROXY=127.0.0.1:8788（平台 mitm 流量捕获通道）。经代理访问目标会间歇 502 / 443 握手失败，极易误判为"目标不稳定/高防拦截"。任何关于目标可用性/稳定性的结论必须用 `--noproxy '*'` 直连复核。

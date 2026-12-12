@@ -1,0 +1,14 @@
+# 跨环境凭据复用：测试账号直登生产
+
+1. 登录（匿名，reCAPTCHA 魔法值 123456）：
+POST https://officialadmin.adcs02.top/api/admin-api/auth/v1/user/login
+{"loginEmail":"anxia@devadcs01.top","password":"Test123456","recaptchaToken":"123456"}
+→ 200 {"code":0,"data":{"token":"..."}}（waka@devadcs01.top / daliang@devadcs01.top 同）
+
+2. 定性：
+GET /api/admin-api/system/menu/getPermissionInfo (header "token")
+→ code:0 permissions=[system:personal, system:money, system:pay:list, system:adSupermarket, system:pay:createOrder, system:manager]（门户级，非超管）
+
+3. 运维面 404：system/user/list、config/list、role/list、system/user/editMyPassword 均 404 code:6003。
+4. 生产本地 @adcs02.top 邮箱全 code:26；admin@admin.com / admin@devadcs01.top 冻结 code:20。
+5. test-opsadmin.devadcs01.top /auth/v1/ops/user/login 有独立「客户端来源校验」（400 code:10），Origin/Referer 头不可绕，矩阵未命中 ops 面。

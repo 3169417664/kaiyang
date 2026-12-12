@@ -1,0 +1,23 @@
+POST https://www.qitian.me/hall/api/backstage/upload?currency=USDT&language=en&platformType=5&osType=4&siteCode=1169
+Token: <游客静态token>
+Device: <任意UUID4>
+Sitecode: 1169
+X-Device: 1-1
+Domain: qitian.me
+Upload-Business-Id: publicityPlaza
+multipart: uploadfile=@x.png (真 1x1 PNG 69B)
+
+=> 200 {"code":1,"msg":"返回成功","data":{"url":"{$WG_BUCKET_SITE$}/publicityplaza/upload/493558327_20261112000519.287.png?"}}
+
+变体判定表（2026-11-12）：
+- 真PNG(.png)                          -> 200 成功
+- PNG魔数+HTML(.svgz, 224B)            -> 416 {"errorCode":4112416}
+- PNG魔数+gzip(html)(.svgz)            -> 416 4112416
+- PNG魔数+gzip(<svg><foreignObject>)(.svgz) -> 416 4112416   # 旧 KB #812 配方已失效
+- 真PNG字节改名 .svgz                   -> 416 4112416
+- PNG魔数+HTML(.png)                   -> 417 {"errorCode":4112417,"msg":"Upload failed"}
+- 真PNG+尾部HTML(.png, 285B)           -> 200，但回读 90B image/png，尾部 HTML 被裁
+- 真PNG+iTXt(HTML)(.png)               -> 200，但回读 90B，chunks=IHDR(13)/pHYs(9)/IDAT(12)/IEND(0)
+
+回读示例：GET https://qtyl001.com/publicityplaza/upload/493558327_20261112000535.687.png
+=> 200, content-length: 90, content-type: image/png, access-control-allow-origin: *, md5 c4d62f4d3f517429bbfe9b9112675352（与上传件 md5 caa4b2dd... 不同 = 被重编码）

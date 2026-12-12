@@ -1,0 +1,21 @@
+## 观测矩阵（safe.trade / safetrade.com，/api/v2/trade/...）
+
+| 请求 | 结果 |
+|---|---|
+| 无 X-Auth 头 | 401 authz.invalid_session |
+| 仅 apikey / apikey+nonce 无签名 / 空签名 | 401 authz.invalid_session |
+| nonce="abc"/负数/0/30个9 | 401 authz.invalid_nonce |
+| 新鲜 nonce(ms/us, 前导0, +号, ±4900ms) + 任意非空签名(64×0/随机hex/'zz'/'g'×64/63/65/128位) | 404 record.not_found |
+| nonce now-5100ms / now+5100ms | 401 authz.nonce_expired |
+| 同一新鲜 nonce 连发两次 | 两次 404 record.not_found（未消费 nonce）|
+| 重复 X-Auth-Apikey / 逗号多值 / 全大写头 / 混合大小写重复头 | 404 record.not_found |
+| 重复 X-Auth-Nonce | 401 authz.invalid_nonce |
+| X-Member-Id / X-User-Id / X-Consumer-Custom-ID / X-Forwarded-User 注入 | 404 record.not_found（不生效）|
+| query/cookie 传 apikey+nonce+sig | 401 authz.invalid_session |
+| 常见默认/演示 kid 16 个 | 全部 404 record.not_found |
+
+## 结论
+- 校验顺序：nonce 存在/格式 → nonce ±5s 新鲜度 → API key 记录查找（未知→404 record.not_found）→（签名）→（IP 白名单）。
+- 未知 key 下签名内容完全不影响结果，不构成绕过，也拿不到业务数据。
+- 设计弱点（推断，未触发）：签名原文仅 nonce+kid，不绑定 method/path/params/body；nonce 疑似认证成功后才记录。需一次合法签名/有效 key 才能验证跨端点复用与并发重放竞态。
+- 卡点：注册被 Turnstile+captcha 阻断，无法自助创建 API key。

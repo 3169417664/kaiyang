@@ -1,0 +1,7 @@
+载体：
+curl.exe -k -x socks4a://199.102.106.94:4145 --resolve partners.aivora.com:443:104.166.162.42 -H "Host: partners.aivora.com" https://partners.aivora.com/api/code   # 正控 200/75B/sha1 35d74a7d
+curl.exe -k -x socks4a://199.102.106.94:4145 --resolve partners.aivora.com:443:104.166.162.42 -H "Host: partners.aivora.com" https://partners.aivora.com/api/system/user/getInfo   # 200/42B {"code":401,"msg":"Token cannot be empty"}
+curl.exe -k -x socks4a://199.102.106.94:4145 --resolve ws.aivora.com:443:104.166.162.42 -H "Host: ws.aivora.com" -H "X-Forwarded-Host: partners.aivora.com" https://ws.aivora.com/api/system/user/getInfo   # 同上 42B
+负控：/api/zzqprobe<rand> → 404/548B（nginx 未注册）；/api/user/zzqprobe<rand> → 200/78B {"code":500,"msg":"404 NOT_FOUND \"No static resource user/zzqprobe<rand>.\""}
+XFH 把上游从 partners 切到 api 后同一路径 → 404/548（api vhost 不注册 /api/ 前缀）。
+结论：门豁免面（/api/code、/api/auth/** 白名单、/api/user/** 静态兜底）在两个 vhost 原样复现，无新增匿名入口；取 partner 配置仍需真 JWT。

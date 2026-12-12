@@ -1,0 +1,48 @@
+# 背景
+某 ZeroSSL 证书（单证书捆绑 13 个 vhost：本体域 + 12 个 dapi.*.icu）SAN 泄露，反查出 12 个移动端埋点上报线路域，全部 CNAME → Xcdn CDN（jszxxianggang1/2.cdn.dun222.com，解析到 91.110.232.180/186/206/210/222/237），根上下文匿名部署同一 oevent-tracking-service Spring 微服务。与既有 finding（SDK domainList 落定的 ap.dc-report.cc 线、/dcserv 前缀镜像线）完全同构，本条把暴露面扩展到 12 个新生产入口。
+
+# 判据（同时成立才算命中）
+1. GET / → 200 102B text/plain，base64 密文（test-controller ping 响应）
+2. GET /v3/api-docs → 200 57755B（±个别字节），openapi 3.1.0，title "api接口模块 API"，description "oevent-tracking-service 微服务接口文档"，servers[].url 自引用当前域，30 路径 / 70 schema
+3. GET /swagger-ui.html、/doc.html → 200（knife4j 可访问）
+4. 业务读取链匿名受理返回密文（见下）
+5. 证伪：/domains.js、/api/app/ping/check、/dcserv/* 均 404 code:1004（应用级 404，区别于 CDN 404）→ 证明是根上下文部署、非跳转器
+
+# 复现请求
+```http
+GET /v3/api-docs HTTP/1.1
+Host: dapi.06575007f0.icu
+→ 200 57755B {"openapi":"3.1.0","info":{"title":"api接口模块 API","description":"oevent-tracking-service 微服务接口文档","version":"v1"},"servers":[{"url":"http://dapi.06575007f0.icu"}]}
+
+GET /api/health HTTP/1.1
+Host: dapi.06575007f0.icu
+→ 200 102B base64 密文
+
+GET /api/event/adStat/appId/list HTTP/1.1
+Host: dapi.06575007f0.icu
+→ 200 196B base64 密文（报表业务数据，加密体）
+
+POST /api/channel/getChannelRealtimeList HTTP/1.1
+Host: dapi.06575007f0.icu
+Content-Type: application/json
+
+{}
+→ 200 132B base64 密文（渠道实时列表，POST 为接口设计方法）
+```
+
+# 同构交叉验证（尺寸算术）
+同一 OpenAPI 文档模板，正文大小只随 servers[].url 长度变化：
+- ap.dc-report.cc（url 22 字符）→ 57751B
+- api-dc-prod-002.cyou（27）→ 57756B
+- dapi.06575007f0.icu（26）→ 57755B
+差值恰等于 url 长度差 → 三个入口同一后端代码、同一批运营配置。
+
+# 前置条件
+- 无需任何账号/凭据，公网直连即可
+- 流量走 Xcdn CDN 前置，直接按域名 curl 即可（不必绕 CDN）
+
+# 失败/失效常见原因
+- v3/api-docs 增加了鉴权声明（文档含 securitySchemes 且请求开始 401）→ 已修复，本入口集失效
+- ZeroSSL 证书轮换（2026-11-29 到期）后 SAN 移除 dapi 域 → 域名可能被弃用/更换
+- 91.110.232.x 无 SNI 不回证书，属正常现象，改带 -servername 即可
+- 密文解密：#7409 已证客户端侧（APK）无内置密钥，实际数据泄露止于元数据面，勿在客户端侧再花时间

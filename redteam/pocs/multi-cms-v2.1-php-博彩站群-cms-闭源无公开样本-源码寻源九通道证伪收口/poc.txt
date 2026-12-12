@@ -1,0 +1,11 @@
+【指纹（测绘/同款识别判据）】body 含「Multi-CMS v2.1 · 安全登录」(footer)；title=「登录 - CMS管理后台」；/admin/login.php 裸露 POST 表单 username/password（无 CSRF token、autocomplete=off）；登录页含 .install-btn/.warn class（未安装态安装向导逻辑）；主题路径 /themes/<域名去点>/（如 gobaijiacomcn）；资源缓存后缀 -115a36；自研样式 module.css/saishi.css/variant.css/theme.css；tracker /assets/tracker.js data-site="1356"；后端绝对路径 /www/wwwroot/admin.com/core/Analytics.php（宝塔）。
+
+【已证否：公开源寻源路线】2026-11-03 实测 9 通道零命中：
+- GitHub repos API：q="Multi-CMS"(97 全无关)、MultiCMS(15 全无关)、博彩CMS(0)、博彩 站群(0)、bocai cms(0)
+- GitHub Gist 全文 "Multi-CMS"：3 hits 全无关
+- Sourcegraph 全球代码索引：gobaijiacomcn=0、"安全登录" file:login.php=0、"Multi-CMS v2.1"=无
+- Bing 短语（引号）：「Multi-CMS v2.1」「Multi-CMS v2.1 · 安全登录」均降级为通用词（无索引）；ouyangdehua/gobaijiacomcn 零相关
+- 未覆盖（被反爬）：grep.app（Vercel checkpoint）、DDG html/lite（202 anomaly）、searchcode（响应异常）、Gitee（so.gitee.com JS SPA）
+【目标侧佐证】/admin/install.php、/admin/install/、/install.php、/admin/setup.php、/core/Analytics.php 全 404（nginx 标准页）——安装入口已删，core/ 在 web root 之外。
+
+【复用口径】遇 body 指纹匹配的同类靶标：直接跳过源码寻源，走纯黑盒——可复判据：PDO 异常原文回显预言机（display_errors 开时构造超长/类型错输入得 SQLSTATE+列名）、track.php 多字段存储型落库（后台 XSS 面）、/api/* 匿名统一 401。

@@ -1,0 +1,11 @@
+适用场景：目标站群每个站点 HTML 都引用同一个自建 Umami（或其它第三方统计）地址，想一次性把所有站点/页面捞全。
+
+关键点
+- urlscan domain: 查询匹配「该扫描中请求过的任意域名」，所以查统计脚本宿主 = 查所有引用它的页面。q=domain:umami-s2.example.com。
+- CT/证书侧常常只是通配符 *.example.com + 少量内部域，扩不出站点（本例 crt.sh 仅 5 个名字）。
+- 静态资源域（build 主机）单独查一次可补漏。
+- 实测复核：curl -ksSL 每页，grep script.js 与 data-website-id；同 website-id ⇒ 同一 Umami property/同一运营方。
+- 重定向链是活站点来源（本案 131 个 scan URL 落到 47 个当前活跃主机，其余 30x 轮换）。
+- 判据：页面 200 且 HTML 明文字面含该 script src，才算「引用」；JS 动态注入的情况需无 cookie 浏览器 DOM 检查。
+
+产物：umami_sites_catalog.csv（scan_page_url, final_url, site_host, http_code, umami_script, website_id, build, server, iframe_in_html, note=待无 cookie 浏览器 DOM 检查）

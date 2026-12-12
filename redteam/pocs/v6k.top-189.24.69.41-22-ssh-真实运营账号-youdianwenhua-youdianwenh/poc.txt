@@ -1,0 +1,10 @@
+矩阵（10 对，每对独立 SSH 连接经 HTTP CONNECT 出口隧道，单对单投，间隔≥5s）：
+youdianwenhua × {youdianwenhua123, Youdianwenhua123, ydwh888888, youdianwenhua@123}
+root × {youdianwenhua123, admin123, admin888, admin888888}
+admin × {youdianwenhua123, admin888}
+结果：10/10 AUTH_DENIED。
+每次连接先校验 host key = SHA256:J6CyyPKxE70IA34KVRqyA5dnJkDd8RMJzWlarxpqZv4（#5490 建档值，10/10 一致，无 MITM）→ auth_none 取 allowed_types（恒 ["password"]）→ auth_password 投递。
+稳定性证据：banner 恒 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18；零 connection reset、零 auth 层 timeout、同出口三连发无锁定/限速（fail2ban 未触发）；可继续投递但需克制。
+通道情报：111.192.42.61/50.165/58.89/62.72 四出口 CONNECT 189.24.69.41:22 全超时；114.249.210.198:8888、221.221.156.154:8888、111.192.28.24:8888、123.119.179.101:8888 稳定。
+判读：youdianwenhua HTTP 面 2026-11-12 转 AUTH_DENIED（口令疑轮换/封禁）与 SSH 面旧口令被拒时间线一致； SSH 面无用户枚举 oracle（不存在用户与口令错误同文）；publickey 通道未覆盖。
+证伪条件：任一对 auth_password 成功或拿到 shell——当前不成立。

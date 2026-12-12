@@ -1,0 +1,17 @@
+## 能力
+1) 任意 GET 型 SSRF（含 127.0.0.1、169.254.169.254、172.17.0.1、公网）；file:///gopher:// 不支持（500 Error fetching image）。
+2) 只回显 image/* 正文；text/html、application/json、text/csv 一律 400 {"error":"Invalid content type: <上游CT>"}。
+3) 代理会把上游状态码原样透出：401 → {"error":"Failed to fetch image: 401 Unauthorized"}，404 → "...404 Not Found"。因此具备状态码+Content-Type oracle（可做内网接口/服务指纹、端口存在性判断）。
+4) url 支持 data: URI：data:image/svg+xml;base64,<svg onload=...> 被原样回显为 200 image/svg+xml，无 nosniff/Content-Disposition ⇒ 该源内 SVG-JS 执行原语（钓鱼/盗非 HttpOnly Cookie 用）。
+5) 响应带 Cache-Control: public, max-age=604800（可被共享缓存复用）。
+
+## 走不通（别再试）
+- 读 JSON/HTML/CSV 正文：门禁硬拦，Dujiao-Next 管理 API、配置、日志都拿不到。
+- 打 Azure IMDS：169.254.169.254 可达但要求 Metadata:true 头；%0d%0a 在 url 里被编码（404），无法注入请求头。168.63.129.16 同理 400。
+- 同源旁路 /api/proxy/m3u8：只解析改写 m3u8（#EXTM3U 才有输出），对 JSON/HTML 返回空 body；/api/proxy/stream 需已配置 emby 源（404 Source not found）。
+- 容器内 127.0.0.1 只有自身 3000；宿主服务要用 172.17.0.1/172.18.0.1 访问，但仍是文本接口 → 读不到。
+
+## 可用姿势
+- 内网端口/服务指纹：批量 url=http://<ip>:<port>/ 看 400(CT)/401/404/500 的差异。
+- 若内网存在「返回 image/* 且正文含敏感信息」的服务（Grafana /render、对象存储 public 读、截图服务）→ 可直接读图；S3/MinIO 可用 ?response-content-type=image/png 把文本对象 CT 改成 image/* 绕过门禁（本目标未发现 S3）。
+- XSS 验证：url=data:image/svg+xml;base64,... 打开即在该源执行。

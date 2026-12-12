@@ -1,0 +1,7 @@
+判定法（1分钟）：
+1) 阳性对照：POST /v1/responses/probe123（Bearer 平台 key）→ 403 INSUFFICIENT_BALANCE + x-request-id/x-hema-maintenance 应用头。
+2) 单编码（#1933 已证否）：POST /v1/responses/..%2f..%2fprobe → 502 "error code: 502"（16B 无应用头）= Cloudflare 边缘拦死。
+3) 双编码（本条新证）：POST /v1/responses/..%252f..%252fprobe → 403 INSUFFICIENT_BALANCE + 应用头 = 穿透边缘、到达 gin 应用层并匹配 *subpath 路由。
+4) Gemini 路由 /v1beta/*models：..%2f → 边缘 502；..%252f → 源站 nginx 404（带 x-hema-maintenance:0，过了 CF 但被 nginx 拦）——两编码均不可用。
+关键结论：该 Cloudflare 边缘过滤只拦单编码 %2f 形态；双编码 %252f 可穿透到达 /v1/responses 应用 handler。最终上游转发/凭据中继分支被 quota=0 key 的余额门截断，待有余额 key 复测。
+证伪条件：若 %252f 也返回无应用头的 502/400 则穿透不成立；若有余额 key 下穿越请求返回应用层 404/400 路径非法则 fork 已修。

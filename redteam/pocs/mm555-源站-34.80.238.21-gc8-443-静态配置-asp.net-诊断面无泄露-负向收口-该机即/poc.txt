@@ -1,0 +1,17 @@
+# 34.80.238.21（Host: 88777846-gc8.mm555.co）443 零凭据枚举结果
+
+## 通道
+- socks4://175.139.201.193:4153 本轮已死（000/0.37s）；实打用 socks4://202.178.114.61:4145（200/8364B）；备 1.20.254.32:4153 可用；159.192.121.240:4145 → 403/11610 geo 拒。
+- env -u http_proxy/https_proxy/all_proxy；--resolve 88777846-gc8.mm555.co:443:34.80.238.21。
+
+## 结果（全部 404/0B，md5 d41d8cd9…，与随机名同形）
+- GET / → 200/8364B「管理员登录」textarea×2 + id="pubkey" + BEGIN PUBLIC KEY（md5 5994cc094d68780c7afad3b4e71a35ce）
+- 随机名 /zzqnosuch_850128828 → 404/0B；随机 Host → 200/0B（default server）
+- 静态名：/web.config、/web.config.bak、/appsettings.json、/appsettings.Production.json、/.env、/.git/config、/default/adminscript.min.js.map、/App_Data/、/logs/、/bin/
+- 诊断：/trace.axd、/elmah.axd、/elmah.axd/digest、/webresource.axd?d=x、/ScriptResource.axd?d=x
+- 关键词 ConnectionStrings|Password=|BEGIN (RSA )?PRIVATE KEY|DataProtection 在全部 200 体中零命中
+- http://…:80 → 301 Location https://88777846-gc8.mm555.co/（非管理面）
+- HEAD /default/adminscript.min.js → 200 CL=60596 ETag "1dd6f9f0c6d1534" Last-Modified 2026-11-08 16:34:39，Server nginx/1.22.1（同应用构建、不同宿主）
+
+## 判据提示
+- 对同族其它源站做同类枚举前，先用同一出口打一条 ≥7000B 基线，否则 200/0B 可能只是出口伪影而非「该机不承载」。

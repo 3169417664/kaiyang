@@ -1,0 +1,21 @@
+# CF 编码绕过适用性判据（nonkyc.io 实测 2026-11-18）
+## 可绕（仅此型）
+GET /js/pages/admin/user.page.js        -> 403 17B text/plain "error code: 1006"
+GET /js/pages/admin%2Fuser.page.js      -> 200 344967B（源站按解码后路径命中静态文件）
+变体：%2F、%69（字母）、前置 // 均可。
+
+## 不可绕（实测全灭）
+1) 品牌拦截页型（8350B HTML「Request blocked · NonKYC.io」，按解码/归一化路径+主机的规则）：
+   /.env, /%2Eenv, /.e%6ev, /.%65nv, /%2e%65%6e%76, /.env/, /.env%2F, //.env
+   /.git/config, /.git%2Fconfig, /%2egit/config, //.git/config, /.git/conf%69g, /.git/./config
+   -> 全部 403 品牌页；zone 级生效（images.nonkyc.io 上同样 403）。
+2) 主机级整站 block（portainer.nonkyc.io）：/、/%2F、//api/status、/api%2Fstatus、/ap%69/status、
+   /API/STATUS、/api/status/、/api%252Fstatus、/./api/status、/%2E/api/status ... 全部 403，
+   归一化 Ray ID/IP 后 body sha256 与随机不存在路径基线完全相同。
+3) images.nonkyc.io 无目录类 403 规则：/images/ /uploads/ /static/ /assets/ /img/ /image/ /media/ /files/
+   及其 %2F/%69/双斜杠变体全部 404 "Not Found" 9B（Express 基线）。
+4) 注意 /Dockerfile 根本不在拦截规则内：原形与编码变体均为 404 9B "Not Found"。
+
+## 结论
+绕过能否生效取决于规则类型：1006 型按原始路径匹配；品牌页/WAF/主机级规则按解码后值匹配，编码无效。
+侦察时应先 grep 响应体/长度区分规则型号，再决定是否投入编码变体。

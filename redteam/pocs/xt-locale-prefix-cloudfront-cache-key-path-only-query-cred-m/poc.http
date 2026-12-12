@@ -1,0 +1,32 @@
+## 结论
+www.xt.com 的 CloudFront 分布把 /en /de /fr /ja /ko /ru 等小写 locale 前缀划为独立 behavior，其缓存键只含 path：query、Authorization、Cookie、Origin 均不进键，TTL≈60s，302 也按 path 缓存。
+
+## 三类后果（均已实测）
+1. 跨请求数据错配：同一 path 只换 query，第二次 x-cache: Hit 并原样返回第一次请求者的 body。
+2. 私有接口 401 缓存型 DoS：匿名请求写下的 {"code":401} 会被带合法 Authorization 的请求命中，TTL 内所有人被迫 401。
+3. 302 重定向按 path 缓存：resolve 类短链接口的 Location 会被他人请求固化。
+
+## 复现要点（详见 usage）
+- 直连（--noproxy '*'），保证第一发是 Miss（等 TTL 过期或换随机 path）
+- 三发结构：A 写缓存(Miss) → B 换 query(Hit 且 md5 同 A) → 无 locale 对照(Miss 且内容随 query 变)
+- 401 DoS：匿名打私有 path(Miss+401) → 带 Authorization 再打(Hit+401)
+- 判据只在响应头 x-cache + age + body md5 三者同时成立时下结论
+
+## 样本（2026-11-18 实测）
+/en/fapi/trade/v1/public/copy-trade/leader-detail-v2?accountId=A → Miss, md5=7b66babbaccda8f777cb2b610667885e, nickName=wocc.ir
+同 path ?accountId=B → Hit age:3, 同 md5（仍 wocc.ir）
+/fapi/...?accountId=B（无 locale）→ Miss, md5=d015859bd9ac6787981389afceafa522, nickName=DeFiaBull
+
+/en/fapi/strategy/v1/trade-signal/public/getById?id=1 → Miss, result.id=1
+同 path ?id=2 → Hit age:2, result.id=1（整包含 accountId/userId）
+
+/en/uaapi/user/user/collection/list?cb=… → Miss, {"code":401,"msg":"Token expire."}
+同 path + Authorization: Bearer … + Cookie: token=… → Hit age:2, 仍 401
+
+TTL：t+16s 建立 / t+70s age:55 / t+80s Miss ⇒ ≈60s
+
+## 已证否
+X-Forwarded-Host / X-Host / X-Forwarded-Scheme / Forwarded / X-Original-URL / X-Rewrite-URL / X-Forwarded-Uri 带 canary 均不反射、不改路由；Host: canary → CF 403(915B)；X-Forwarded-For 未被 ip-limit 采用；TRACE 被 CF 405；DELETE/OPTIONS 可到达 BFF 但未在真实业务路径验证写语义。
+
+## 利用边界
+只读 GET 无副作用；401 DoS 会真实影响用户，实战中按授权范围控制频次。写接口的同 behavior 缓存错配未验证，禁止在真实业务路径上试写。

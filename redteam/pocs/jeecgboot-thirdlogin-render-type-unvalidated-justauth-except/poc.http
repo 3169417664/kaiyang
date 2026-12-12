@@ -1,0 +1,40 @@
+## 入口与根因
+- 前缀：/jeecgboot（取自 /_app.config.js 的 VITE_GLOB_API_URL）
+- Shiro anon 白名单把 `/sys/thirdLogin/**` **整段**放行（不是逐端点配置）
+- GET /sys/thirdLogin/render/{type} 的 {type} 未做枚举校验：
+  - 任意随机 type 与已知 type 走同一 render 分支（响应字节一致）
+  - 异常链把 JustAuth 内部类名与方法名直出到响应体
+- 顺带：render/github 使用工厂默认占位配置 → client_id 字面量 "??"、redirect_uri 指向 sso.test.com
+
+## 指纹判据（三态字节法）
+```bash
+H='https://admin.dkfvtg.cn'; P='/jeecgboot'
+
+# ① 未带 token 的普通受保护端点：401 / 93B {"success":false,"message":"token为空!"}
+curl -sk --noproxy '*' -o /dev/null -w '[base401] %{http_code} %{size_download}\n' "$H$P/sys/user/list"
+
+# ② anon 但未注册的 handler：200 / 126B "路径不存在"
+curl -sk --noproxy '*' -o /dev/null -w '[anon404] %{http_code} %{size_download}\n' "$H$P/sys/thirdLogin/qaRndAction"
+
+# ③ 真端点：200 / 288B（去时间戳后 md5 稳定）
+curl -sk --noproxy '*' "$H$P/sys/thirdLogin/render/gitee"  -o a.out -D a.hdr
+curl -sk --noproxy '*' "$H$P/sys/thirdLogin/render/qaRndsrczz" -o b.out -D b.hdr
+for f in a.out b.out; do sed -E 's/[0-9]{10,13}//g' $f | md5sum; done
+```
+
+## 实测回显要点
+- render/gitee 与 render/qaRndsrczz 归一化后**逐字节相同**，均 288B ⇒ {type} 未校验
+- 响应中含 `com.xkcoding.justauth...ExtendProperties.getEnumClass()`、
+  `JustAuthProperties.getExtend() is null` 等内部类名/空指针原因
+- GET /sys/thirdLogin/github → 302，Location 中 `client_id=??`、
+  `redirect_uri=http://sso.test.com:8080/...`（工厂默认占位，说明运维未配 OAuth）
+- GET /sys/thirdLogin/github/callback 匿名 200 / 839B，postMessage 的 targetOrigin 为 "*"
+
+## 判定标准
+1. 基线三态可区分（401/93B、200/126B、200/288B）；
+2. 两个不同 type 的 render 响应归一化后同字节 ⇒ type 未校验；
+3. 响应体出现 JustAuth/内部类名 ⇒ 异常未包装。
+
+## 边界
+- 仅证明信息泄露与配置缺失，未验证伪造 OAuth 回调可绑定/接管账号；
+- 若注入 state 参数后仍无 302 参数变化，说明该实例未接真实 IdP。

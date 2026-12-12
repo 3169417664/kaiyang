@@ -1,0 +1,7 @@
+方法论（scan2.py 已落 /data/artex-data/tasks/3/i29977/，断点续跑）：
+1) 自注册 guest：POST /api/usuarios/autenticacion/credenciales {nombreUsuario: 随机, clave: Zz1!q7w2e9,...}，再 POST /api/usuarios/autenticacion/login 拿 Authorization: Bearer。
+2) 头集：X-Fiid, X-Timestamp(ms), X-Request-Id, X-Channel-Id: HB3DE, X-Device-Fingerprint, X-Client-Ip, X-OS/X-Os-Version, X-App-Version: 1.0.18, Origin/Referer=https://hb3.redlink.com.ar/bancomasventas/hb/auth/login。
+3) 判据：GET /api/usuarios/config，200=租户开通（解析 config 里 campoEntidadWebApp/descripcionEntidad）；400 {"code":"USR_VALIDATE_HEADERS_ERROR","message":"El usuario no contiene los permisos para acceder a este recurso."}=租户未开通。
+4) 旁路交叉 oracle：GET /api/v2/ms-config/externo/configuracion-all?canal=WEB&fiid=<fiid>，200 且 datos.MODULOS 为空对象(≈160B)=未开通；有模块(≈9–10KB)=有效租户。
+5) 节拍 ≥5s/请求，token 失效（401 含 token）时重新自注册。
+结论：1000 个 fiid 全量 + 3 位/5 位与 4 位大数抽验，有效租户仅上述 19 个，全部非 Supervielle；该宿主不承载 Supervielle 客户，HB3 侧换绑/migrar 链需先在别处找到 Supervielle 租户实例（hb/hbsrv.supervielle.com.ar 宿主侧丢包无观测面）。

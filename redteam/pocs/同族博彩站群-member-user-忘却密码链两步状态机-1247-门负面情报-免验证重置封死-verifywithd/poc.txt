@@ -1,0 +1,11 @@
+【负面情报 1·免验证口令重置封死】
+resetPassVerify: firstVerify.type 五档——type:5(WITHDRAW_PASS) 恒 74B {"code":1247,"msg":"安全配置有更新，请再次操作"}（withdraw_pass 传创建口令/新口令/任意值零分叉=值不消费）；type:0/缺 firstVerify/type:6+loginPass → 92B {"code":1253,"msg":"请选择正确的验证方式","extra":{"prompt":1}}；type:2/3→1202/1203 未绑定；type:4→2006。
+resetPasswd: {username,password,secondVerify:*} 恒 75B {"code":4020,"msg":"当前页面过期，请返回重新填写"}；带 staticToken 头与不带同形（4020 非会话绑定，无客户端可携带的已验证状态）；仅 {password}→65B/2006，无 body 密文→118B password 格式文案。
+判定：服务端强制「本会话先过 resetPassVerify」两步状态机，且 notLogin 通道内 firstVerify 只做分支路由不做凭据比对 → 免验证重置/账号接管以黑盒能力封死，勿再重测相同组合。
+
+【负面情报 2·verifyWithdrawPass 空实现】
+POST /hall/api/member/user/security/verifyWithdrawPass（chipher 空体或 {withdraw_pass:任意值}）恒 88B 解密 {"code":1,"msg":"返回成功"}——错误值/空串/正确口令/带 token 头四档逐字节同形。注意解密需剥 PKCS7 填充（只 rstrip \x00 会漏判成 None）。该端点无差别 code:1、不返回 key，勿再当「验证 withdraw_pass 的门」或 key 来源。
+
+【正面线索·未收口】
+modifyWithdrawPass {withdraw_pass:"Tst9x2!q",secondVerify:{type:0}} 恒 119B 1247 且 extra.verifyMethods:{loginPass:true}——服务端明示二验要求 loginPass（非 withdrawPass）。loginPass 二验在 notLogin 通道（type:6→1253）不可达；若有登录会话（fastRegister/官方身份），security 组在会话内重测 verifyLoginPass（注意 4024 格式档已出现，字段第二形态 loginPass/userpass 候选）+ modifyWithdrawPass 有翻案可能。
+security/status 空体 → 98B {"code":2006,"msg":"账号异常，请联系客服！(error : <8hex>)"}（新端点档）。

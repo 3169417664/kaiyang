@@ -1,0 +1,8 @@
+适用判据：目标 Help Center 为 Intercom 托管（自定义域 + Cloudflare，404/401 均 ~57KB Next.js HTML，页面含 __NEXT_DATA__）。
+泄露手法（有效，勿重复验证）：对受限集合/未发布文章，GET /en/{collections|articles}/{数字ID}%20 或任意路径前缀（/x/...、/api/v1/...）→ 鉴权前规范化 301，Location 即含 id-slug；遍历 ID 段即可拿全部 slug。
+证否路径（2026-11-05 在 support.peakplay.com 实测全部失败，换靶无需重试）：
+1) slug 直连正文：/en/articles/{id-slug}(html/.json/尾%20) → 404 {"error":"not_found"}；/en/collections/{id-slug}(html/.json) → 401 {"error":"unauthorized"}。
+2) 搜索索引：/en/search?q=草稿标题关键词 / /en/search.json → 只返回已发布文章，草稿/受限不被索引。
+3) 归档副本：web.archive.org CDX url=<host>/* collapse=urlkey → 61 个草稿 slug、6 个受限集合 slug 零快照（站越小越不可能有）。
+4) Next.js 数据路由：从 401 页 __NEXT_DATA__ 取 buildId，GET /_next/data/{buildId}/en/...json → 204，鉴权与 HTML 路由同口径。
+结论：该泄露上限=slug/标题；正文在 HTML/JSON/数据路由/搜索/归档全部强制鉴权，无法升级为内容读取，更无服务器立足点（SaaS 托管）。定性 low/info-leak 即可，不要深挖。

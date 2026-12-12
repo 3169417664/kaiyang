@@ -1,0 +1,18 @@
+## 判据
+- 同一 vhost 下 `/api/<Controller>/<Method>` 为 JSON API（Next.js rewrite → membersite-bf.api）。
+- 响应 `x-middleware-rewrite: http://membersite-bf.api/api/...` 可直接确认后端。
+- 错误码家族：1101=用户名不存在、1102=账号已锁、1103=admin 类保留名、1104=口令错并回显 loginErrorCount（阈值 15）、114=Challenge Default Error（服务端风控挑战）、1143=请填手机号、1144=Affiliate Code 无效、1145=Affiliate ID 找不到。
+
+## 可枚举端点
+- `POST /api/Site/ExistsUserName/{langId}` body `{"username":"x"}` → `data:true/false`
+- `POST /api/Site/ExistsEmail` body `{"email":"x"}` → 仅命中真实注册邮箱
+- `POST /api/Site/SignInV2` body `{"username":"x","userpwd":"base64(口令)"}` → 1101/1104/1102 三态，可替代上者枚举
+
+## 利用限制（已实测）
+- 账户/支付类 API（Account/*、AccountStrict/*、Payment/*、Risk/Detect、Site/GetNumberCaptcha）一律 401/114，服务端强制风控挑战，单纯 JWT 伪造无效。
+- 自注册 SignupV2 被必填手机号/邮箱卡住（字段名不在客户端包中），WAF 对含引号的 JSON 返回自定义 "Access Blocked"。
+- 直连源站 IP + 伪造 CF-Connecting-IP 头对 /api/* 返回 404（需经 Next.js rewrite），Host 伪造成任意域名则 TLS 握手失败。
+- 访问通道：新加坡等非封禁出口代理访问 CF 前端，API 路径不触发 CF 挑战。
+
+## 口令喷洒纪律
+每账号 ≤4 次（阈值 15），先查 1102/1103 判断是否已锁/保留名，避免打锁。

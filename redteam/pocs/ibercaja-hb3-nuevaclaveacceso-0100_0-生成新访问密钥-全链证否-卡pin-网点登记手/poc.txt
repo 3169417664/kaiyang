@@ -1,0 +1,13 @@
+流程复原（2007 年老帮助页 IncidenciasClaves.html + 现网页面一致）：
+1) 输入 DNI + 任一张卡的 PIN；
+2) 选择新的访问密钥（客户自己设定）；
+3) 用银行发到“您本人在网点预留的手机”的一次性短信密钥认证。
+⇒ 成功后生效的是客户自选的密钥，两个因子（卡 PIN、网点登记手机 SMS）均在银行侧，不存在“输入我方可控信息即拿到/重置访问密钥”的分叉。
+
+错误码表（0100_0+IBE，全部 HTTP 200、无 Set-Cookie/302）：
+- 204101117 CLIENTE SIN TARJETAS ACTIVAS（客户存在但无激活卡）
+- 204109854 PIN DE TARJETA BLOQUEADO（卡级硬锁，跨 8000_0+TAR 共享）
+- 204101088 / 1088 DATOS INCORRECTOS（不存在客户 / NIF待补 / 错误 PIN 的通用兜底）
+- 100011016 字段必填；100011017 字段超长（重复大小写键 codidentific+CODIDENTIFIC 会触发）
+- IdOperacion=0100_1/2/3 → 302 Login.asp；/CambioClave/NuevaClaveAcceso1|2|3|Clave.asp → 404；目录 → 403
+绕过矩阵：ValidacionPin=N / 空 / EsExterno=1 / 同时提交 f1+PIN 均不能跳过 PIN 校验；表单 ID 不校验（改成 1 仍正常返回业务码）。

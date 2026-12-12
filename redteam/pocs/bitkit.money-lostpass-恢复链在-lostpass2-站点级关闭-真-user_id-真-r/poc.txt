@@ -1,0 +1,38 @@
+## 结论
+`/lostpass/` 两段式找回链在 `premium_site_action-lostpass2.html` 处站点级关闭，真凭据也无法重置；`status_code=3` 是统一「恢复已关闭」响应，不泄露用户存在性。
+
+## 复现（bitkit.money，2026-11-13 UTC）
+1. 全新匿名 requests.Session（trust_env=False，无任何 wordpress_* cookie）：
+   `GET https://bitkit.money/lostpass/` → 200/67366B，yid=eb8c8e6fc7e9，题面 digit=5，6 图 data-id=[kf4,cV8,aao,eIq,KiW,2mT]
+2. tesseract 多尺度多阈值投票（captcha_sci_multi.py）判 kf4=5、aao=5 → captcha_sci=kf4aao
+3. `POST /premium_site_action-lostpass1.html?meth=post&yid=eb8c8e6fc7e9&ynd=0&lang=ru`
+   body: `email=arxat0dssc0%40fldubai.com&submit=1&captcha_sci=kf4aao`
+   → `{"status":"success","status_code":0,"status_text":"На ваш e-mail выслано письмо с подтверждением"}`
+4. mail.tm 第 1 次轮询（15:36:59）收到 subject「Восстановление пароля」，正文
+   `https://bitkit.money/lostpass/?user_id=16786&recovery_hash=ULXiH6w04Mpv4phP6WDw`
+5. `POST /premium_site_action-lostpass2.html?meth=post&yid=<新会话 yid>&ynd=0&lang=ru`
+   body: `id=16786&key=ULXiH6w04Mpv4phP6WDw&action=rp&pass=Artx145443Rp9xK2mQ&pass2=同值`
+   → `{"status":"error","status_code":3,"status_text":"Ошибка! Восстановление пароля отключено"}`  ← 关键：真值也回 3
+
+## 解耦对照（同一匿名会话内，同 key，只变 id）
+| id | key | pass | status_code |
+|---|---|---|---|
+| 16786（真实，刚收重置信） | H_Y 真值 | 一致 | 3 |
+| 16786 | H_X（他人 hash） | 一致 | 3 |
+| 16786 | ''（空） | 一致 | 3 |
+| 999999999（不存在） | H_Y | 一致 | 3 |
+| 1（WP 默认管理员位，仅状态码探测） | H_Y | 一致 | 3 |
+| 16783（历史自控） | H_X | 一致 | 3（历史同形态曾回 5） |
+| 16786 | H_Y | pass≠pass2 | **2** |
+
+## 判据修正
+- 源码 `shortcode/lostpass.php` 分支顺序：已登录→1；key 正则/action/user_id>0→1；`pass==pass2`（否则 1，目标版映射为 2）；`$ui->sec_lostpass==1`（否则「恢复已关闭」）；`get_row users WHERE ID=id`；`is_pn_crypt(user_activation_key,key)`；成功→0。
+- 目标版把「恢复已关闭」映射为 3（与源码 1 不同），且该 3 对所有 id 一致 → 不能当存在性预言机。
+- 历史 5 只在「yid 取自渲染了 lostpass2 表单的页面」的会话里出现，本轮裸页/maction 页面（len=64066，未渲染表单、无 yid）均复现不出 5。
+- 另：`GET /lostpass/?maction=rp&mid=16786&mkey=H_Y` 未渲染重置表单（与历史「任意 hash 都渲染」不一致，单次观察）。
+
+## 可用旁支（已验证）
+`POST /premium_site_action-loginform.html` 用注册邮件明文初始口令 + captcha_sci 一次通过（status_code=0，下发 wordpress_logged_in_*/wordpress_sec_*）；登录态 `/lostpass/` 无 email 表单（lostpass1 仅匿名可用），`/security/` sec_lostpass 渲染 selected=1 但与 lostpass2 的「已关闭」矛盾。
+
+## 复用建议
+遇到同款 PremiumBox 站点：先打 lostpass2 一发真值判 0/非 0，非 0 立即放弃该轴；`status_code=3` 统一响应不可用于 id 枚举；验证码可 100% 自动过但换不来重置。

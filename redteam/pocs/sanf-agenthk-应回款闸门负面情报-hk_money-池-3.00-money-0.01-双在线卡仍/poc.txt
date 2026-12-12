@@ -1,0 +1,16 @@
+实测结论（UTC 2026-11-14 02:37-02:41，token f9bfa83d…，经 127.0.0.1:7890）：
+
+场景：码商后台 Finance/agenthk「应回款」推款（agenthk_update）始终被拦，想抬 kbBalance 池。
+
+已证否的路：
+1. money ≤ 已支付池 hk_money 合计不成立：池 6 单 pay_status=9、hk_money 合计 3.00、hk_need 全 0 时，money=0.01 仍回「应回款金额不足」。
+2. 换在线收款卡不成立：skbank_id=2（hs达摩名下）与 skbank_id=4（码商 1027 名下）同拦。
+3. order_budan 不幂等：同一单第二次 budan 回「该订单当前状态不可补单」；budan 成功会写 hk_money=real_money 并翻 pay_status=9，但 kbBalance 不动。
+4. agenthk 页 kbBalance 是服务端渲染值，JS 无本地聚合公式可抄（只在 agenthk_update/agenthk_check 成功响应里回填 json.data.kb_balance）。
+
+嫌疑方向（未证）：
+- kbBalance 疑似 SUM(hk_money WHERE hk_status=已结算值)；当前全部已支付单 hk_status=0(待回款)、hk_time=0，全图没有把 hk_status 推走的写口被测过（order_match/order_update/定时任务）。
+- 资金状态机顺序 js_status=2(已结算)→hk 有先后依赖嫌疑（is_rebate/rebate_time 字段同在）。
+- agenthk_list 0 行 = 从未有回款记录落库；agenthk_check 只能审已存在行。
+
+判据：agenthk_update 回 code=1、或 kbBalance 非 0、或 agenthk_list 出现行 = 闸门打开。

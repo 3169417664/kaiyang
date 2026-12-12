@@ -1,0 +1,7 @@
+复现（≤10 行）：
+- 本地 relay 监听：lsof -nP -iTCP:19201 -sTCP:LISTEN → Python socks_relay.py <upstream> 6011 ... 19201
+- relay→203.161.61.2:80：SOCKS greet 0500 → rep 05000001... → 发 GET / 收 HTTP/1.1 301（通）
+- relay→db4free.net:3306：SOCKS greet 0500 → rep 为空（上游直接关闭，~2.3s）
+- relay→203.161.61.2:3306：同样 rep 为空（~2.3s），不能据此判定目标 3306 状态
+
+替代方案：用系统默认路由（本机 Shadowrocket TUN，raw socket）或独立第三方探针（check-host.net check-tcp，同节点先测 80 再测 3306）做同端口对照。

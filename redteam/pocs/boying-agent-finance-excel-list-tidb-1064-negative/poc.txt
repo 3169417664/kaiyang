@@ -1,0 +1,29 @@
+## 结论
+该接口存在"不安全 SQL 拼接 + 数据库错误原文回显"，但**不构成 SQL 注入、无法读数据/写库/落地文件**，仅可作为低危信息泄露记录。
+
+## 实测回显（2026-11-10，jmb1 代理 token）
+```http
+POST /agent/api/v1/finance/excel/list HTTP/1.1
+Host: www.q2i7c4q1n6c9.cc
+Content-Type: application/json
+X-API-SITE: 9037
+X-API-CLIENT: agent_web
+X-API-XXX: a43b2ef166a98e7cd374608dd9da23e7
+X-API-TOKEN: DL_<redacted>
+
+{"commissionDate":"2026-11","pageNum":-1,"pageSize":-1}
+```
+→ HTTP 200
+```json
+{"data":{"Number":1064,"SQLState":[52,50,48,48,48],"Message":"You have an error in your SQL syntax; check the manual that corresponds to your TiDB version for the right syntax to use line 33 column 330 near \"OFFSET 2\" "},"message":"服务器错误","status_code":6005}
+```
+OFFSET 2 == (pageNum-1)*pageSize。
+
+## 为什么升级不了
+1. `commissionDate` 等字符串字段在进 SQL 前被 Go `time.Parse("2006-01")` 解析，任何 `'`/`"`/注释/布尔载荷返回 6008，data 里直接回显 `{"Layout":"2006-01","Value":"...","LayoutElem":"","ValueElem":"'",": extra text"}`。
+2. `pageNum`/`pageSize` 是 JSON→Go int 强绑定，字符串/浮点/科学计数/超 int64 全部 6008；`Sprintf("%d")` 只出数字。
+3. 负数分页只改变分页窗口：`pageNum=-5&pageSize=1` 返回本人团队 1 行（total=5），不越权。
+4. 同入口 `agentName` 引号/通配/分号返回 6000 total=0（参数化/安全 quoting），无 1064。
+
+## 建议
+按低危信息泄露上报即可；修复优先级为参数化 LIMIT/OFFSET + 统一错误脱敏（不要把 TiDB 原始错误返回客户端）。

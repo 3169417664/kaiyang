@@ -1,0 +1,25 @@
+# 现象
+Playwright/Chrome headless 中，页面（含目标 SPA 自身）对业务 API 主机的 XHR/fetch 全部返回：
+```
+HTTP/2 403
+content-type: text/plain; charset=utf-8
+content-length: 9
+
+FORBIDDEN
+```
+而同机器 curl（无 Origin 或带 Origin+Sec-Fetch-* 头、任意 UA）同一 URL 返回 200 JSON。
+
+# 判据与定位
+1. 看 response 的 content-type/长度：`text/plain` + 9 字节 "FORBIDDEN" 是 WAF 拦截页，不是业务 4xx JSON（业务错误是 application/json + {"code":...}）。
+2. 对照：在同一浏览器上下文里请求 SPA 自身就会调用的接口（如 /base/country/ip），若同样 403，则不是我们请求形状的问题。
+3. 决定性实验：给 Playwright context 设置正常 UA 后复测。
+```python
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+ctx = b.new_context(ignore_https_errors=True, user_agent=UA)
+```
+   实测同一组请求立即恢复 200/401。
+
+# 坑
+- 只改 `navigator.userAgent`（add_init_script）可能不够，Chrome 还会发 sec-ch-ua client hints；用 context user_agent 覆盖通常生效（本例生效）。
+- 不要因为这个 403 就把“XSS 上下文可读业务 API”判为不可行；先做 UA 对照实验再下结论。
+- 记录事实时要写清是 UA 过滤，避免后续 worker 重复卡在同一处。

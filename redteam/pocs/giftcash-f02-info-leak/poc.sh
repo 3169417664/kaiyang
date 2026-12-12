@@ -1,0 +1,1 @@
+paramiko 用 /app/data/i3571/PORTAINER_SERVER_SSH_KEY.pem → ubuntu@148.113.212.92:22 成功：uid=1000(ubuntu) groups=...27(sudo); sudo -n docker ps 列出 in_p-api-web-1 等 42 个容器；11 台主机同 key 均 OK（matrix_hits.json）。mysql -h 10.253.100.9 -P 13302 -u giftcash_user -p'g8U77F_^BUXqZyJD' -e 'select 1' → 1|giftcash_user@10.253.100.9。

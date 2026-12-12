@@ -1,0 +1,49 @@
+## 断言
+cardora-ai.hazewang.cn 的 invoice-applications 族：写面漏挂鉴权（已在 finding 3159 确证），但**读面不存在可枚举路径**，写出的记录对写入者不可回读（盲写），无法延伸到遍历他人发票（抬头/金额/接收邮箱/联系方式）。
+
+## 离线契约（0 请求，决定性）
+`i115265/invoice-BsRdNAcD.js` 全文 = 11 个函数 = 该族全部真实路由：
+```js
+function a(i){return n.post("/invoice-applications",i)}              // 按 orderNo+queryPassword 查单
+function c(i){return n.post("/invoice-applications/registration",i)} // 匿名写面（finding 3159）
+function r(i){return n.post("/admin/invoices/list",i||{})}
+function s(i){return n.get("/admin/invoices/order-info",{params:{orderNo:i}})}
+function p(i){return n.post("/admin/invoices",i)}
+function d(i,e){return n.put(`/admin/invoices/${i}`,e)}
+function u(i,e){...n.post(`/admin/invoices/${i}/file`,t,{headers:{"Content-Type":"multipart/form-data"}})}
+function m(i){return n.post(`/admin/invoices/${i}/send`,void 0,{timeout:45e3})}
+function v(i,e){return n.post(`/admin/invoices/${i}/reject`,{remark:e})}
+function f(i){return n.post("/admin/invoices/email/logs/list",i)}
+```
+→ **无 GET /invoice-applications，无 GET /invoice-applications/{id}**。
+客户侧唯一读面：`i117724/chunks/customerAuth-CMRIssQ8.js` 的 `R(e)=r.post("/customer/center/orders/invoice-applications",e)`。
+id 形态：写入回吐 1295→1296 严格 +1 + 服务端时间戳 ⇒ 自增整数主键，非 uuid。
+
+## 实测结果（8 发到达目标，串行 9~11s，零 Cookie/零 Authorization）
+| 请求 | 结果 |
+|---|---|
+| GET /api/invoice-applications/1295 | 404 / 114B Spring 原生 |
+| GET /api/invoice-applications/1296 | 404 / 114B |
+| GET /api/invoice-applications | **405 / 118B / Allow: POST** |
+| GET /api/invoice-applications/1294 | 404 / 114B |
+| GET /api/invoice-applications/999999 | 404 / 116B |
+| GET /api/invoice-applications/zzprobe207 | 404 / 120B |
+| POST /api/customer/center/orders/invoice-applications {} | **401 / 70B** |
+| POST /api/admin/invoices/email/logs/list {"invoiceApplicationId":1295,...} | **401 / 70B 与上行逐字节相同** |
+
+## 枚举 oracle 判据
+五个 /{id} 响应剥 `timestamp` 与 `path` 后归一化 sha256 全部 = `f36eb9a5e3837baa`；原始字节差异完全由 88B 常量模板 + path 字符串长度解释（26/26/26/28/32 → 114/114/114/116/120）⇒ 他人真实记录 1294、我方写入 1295/1296、不存在 999999 三态**无任何形态分叉**，整数主键枚举 oracle 不成立。
+
+## 401 基线（复用价值最高）
+```
+sha256 = dfd0c79aa42f0d8df6624fab0191f065a1c0d40f0a5445fc104bbf03dd866f9b  (70B)
+body   = {"code":401,"message":"登录已过期，请重新登录","data":null}
+```
+客户中心与 /api/admin/** 两组路由逐字节同一 ⇒ 同一套 Security filter 前置拦截。
+
+## 证伪条件
+① 任一 GET /api/invoice-applications/{整数} 返回 200 且含 invoiceTitle/recipientEmail/invoiceAmount/contact；② GET /api/invoice-applications 非 405/Allow:POST 而是 200 记录数组；③ POST /api/customer/center/orders/invoice-applications 零凭据返回非 401/70B。实测三条均未出现。
+
+## 遗留线索
+1. `POST /api/invoice-applications`（orderNo+queryPassword 门）的成功分支从未取得；若用自建单+已知查单密码打通，需看是否回吐该订单关联的发票申请记录（即便回吐也仅限自有订单）。
+2. 管理端 `email/logs/list` 的 body 字段名 `invoiceApplicationId` 证明日志表以发票申请 id 为外键 ⇒ 取得 admin 会话即可按 id 直读发票数据面（当前 401 挡住），该管理端才是目标④的真实数据出口。

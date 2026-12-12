@@ -1,0 +1,1 @@
+POST .../functions/v1/validate-application {"action":"check_email","email":"gc3248probe@mailinator.com"} -> 200 {"valid":false,"errors":["This email address is already in our system..."]}；同一请求换成 random-nobody-987654@example.com -> 200 {"valid":true,"errors":[],"warnings":[]}

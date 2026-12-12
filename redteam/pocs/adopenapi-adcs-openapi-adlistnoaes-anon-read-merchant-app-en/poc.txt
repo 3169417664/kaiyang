@@ -1,0 +1,42 @@
+# OpenAPI 广告配置接口无鉴权读取 + 商户/应用枚举 oracle（unauthorized, high）
+
+## 前置条件
+- 无需任何账号、API-Key、Cookie、签名，完全匿名。
+- 需要至少一个有效的 merchantCode/appCode 组合（可枚举探测，见 oracle）。
+- 5 个 /openapi/* 端点中仅 exportOnShelfUrls 有 X-API-Key/X-Sign/X-Timestamp/X-User-Id 门控，其余 4 个（getAdvertisePageList/getAdvertiseList/getAdvertiseListGzip/adListNoAes）完全无鉴权。
+
+## 复现步骤
+1) 确认文档匿名暴露：
+GET /v3/api-docs
+→ 200 + 约 8KB 完整 OpenAPI 文档（5 端点 + 全部 schema，标题「广告 API 服务文档」）。
+
+2) 验证请求直达业务校验层（无鉴权拦截）：
+POST /openapi/adListNoAes
+Content-Type: application/json
+{}
+→ {"code":3000,"msg":"App应用不存在"}（空 body 直接命中业务校验，说明前面没有任何鉴权层）
+
+3) 无鉴权读取任意商户/应用广告配置数据：
+POST /openapi/adListNoAes
+Content-Type: application/json
+{"merchantCode":"<M>","appCode":"<M>-<ID>"}
+→ 200 code:0，data 为该应用全部广告位 + 广告明细（含广告链接/类型/运营者 updater）。任一有效组合即可，无需 key。
+
+4) 枚举 oracle（批量扫出全运营矩阵商户/应用 code 空间）：
+POST /openapi/adListNoAes {"merchantCode":"X","appCode":"X-NNN"}
+→ 存在 = code:0（data 可为空数组）；不存在 = code:3000「App应用不存在」。
+用固定前缀（如 XX-、X Y- 等运营矩阵 code 模式）+ 数字尾号遍历，可无限制枚举全部商户/应用组合，再逐个拉取广告配置数据。
+
+## 判据
+- code:0 + 有/无 data 数组 = 应用存在（data 空数组也是存在）。
+- code:3000 = 应用不存在。
+- code:3001 = 端点需要鉴权参数（本组仅 exportOnShelfUrls）。
+
+## 附带信息
+- 返回的 updater 字段直接泄露运营内部账号名，可关联其他弱口令/凭据发现。
+- 广告明细含广告名、落地链接，可还原完整运营矩阵与投放内容分布（广告类型字段自曝业务定性）。
+
+## 失败常见原因
+- 401/403/code:3001 出现在其余 4 个端点上：目标已加鉴权，本条路径失效。
+- code:3000 不分叉（一律 3000）：说明校验逻辑变了，oracle 失效。
+- 域名解析变更/下线：test-adopenapi.* 为测试子域，稳定性差，落地前先确认 /v3/api-docs 是否可达。

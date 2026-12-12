@@ -1,0 +1,5 @@
+GET https://api.005077.xyz/dujiao.db --resolve api.005077.xyz:443:<origin-ip>
+GET https://api.005077.xyz/config.yml （同法）
+# dujiao.db: SQLite3 live 业务库（admins bcrypt/users/orders/payments/card_secrets/api_credentials 明文 secret/payment_channels 密钥/site_connections）
+# config.yml: admin token secret（可 HS256 离线伪造超管 JWT）、user token secret、dsn、redis 无密码、default_admin_password
+# 判据：随机路径 404 基线 vs 命中 200+octet-stream；同目录还可试 .env.local/*.sqlite/*.db.bak/*.db-journal/*.tar.gz（本例其余全 404）

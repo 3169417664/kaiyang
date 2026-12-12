@@ -1,0 +1,16 @@
+目标：gameplat/122体育 多租户博彩 SaaS（Spring Boot 2.x 单体，nginx/openresty 前置，接口前缀 /api/）。
+
+一、静态
+- 前端 axios 拦截器默认 x-www-form-urlencoded + body RSA；仅少数 URL 特判 application/json：/api/agent/divide/layer/edit、matchOnHook/invest/mission、bindCard/withdraw 一组。
+- /api/agent/divide/layer/edit 的 DTO（组件 pc.agentcreatesub）：{userName, ownerConfigMap, divideRatio/maxRatio/minRatio, gameType}；服务端响应恒为 application/xml;charset=UTF-8 的 <Result>。
+
+二、动态判据（带合法会员 token）
+- {"userName":[]} → 400 <code>500</code>[516313EX]（Jackson 类型转换异常）；{"userName":123} → 通过（数字→String 强转）；{"userName":"x", → 400 [920653EX]；跨主机 :51668 复现 [496481EX]。
+- {"@type":"java.lang.AutoCloseable"}、{"@type":"does.not.Exist"}、{"@type":"com.sun.rowset.JdbcRowSetImpl","dataSourceName":"ldap://...","autoCommit":true}、{"@class":"java.lang.Object"}、["com.sun.rowset.JdbcRowSetImpl",{...}] → 响应与基线一致（<code>400</code>分红配置参数缺失）→ @type/@class 被忽略，非 fastjson、Jackson default typing 未开。
+- /api/auth/v2/sign_in、/api/tenant/setting/getConfig、/api/config/dial_code：合法 vs 畸形 JSON 回显字节一致 → 不解析 body。
+- Spring4Shell 五件套在 addChild/sign_in/signup 静默忽略，无 bind 异常；/i8175pwn.jsp 与 /api/../i8175pwn.jsp 均为 103168B SPA 首页（nginx 只反代 /api/*）。
+- SpEL ${7*7}/#{7*7} 注入 getConfig/dial_code/divide 均无 49。
+- Log4j：单 UA 注入放行（20003），UA+XFF+device-id+Referer 四头明文 jndi 被边缘 WAF 拦（HTTP 608 + 2669B HTML）。
+
+三、旁证线索
+/api/agent/divide/layer/* 是同 /api 前缀下的独立 XML upstream（自有 trace-id 错误格式），普通会员 token（agentLevel=null）即可到达该写端点的 DTO 参数校验层 → 「按 userName 写他会员分红配置」的跨会员 IDOR 候选（业务逻辑面）。

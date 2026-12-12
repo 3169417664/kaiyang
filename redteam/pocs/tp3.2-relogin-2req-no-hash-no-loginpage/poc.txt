@@ -1,0 +1,14 @@
+KB2076 后续实测（UTC 2026-11-13T20:31-20:33Z）：完全跳过登录页 GET（既省请求又省 __hash__ 抓取），会话 cookie 全由验证码 GET 建立，checklogin POST 直发即可登录。
+
+实测回显：
+- user 口：img0 OCR 8fvxy → 200 {"info":"登录成功","status":1,"url":"/user_Index_index.html"}，total HTTP reqs=2
+- agent 口：img0 OCR xtmte → 同样 status:1，reqs=2
+- 改后 relogin.py agent 复跑：LOGIN OK reqs=3（1 废图 vc GET + 1 有效图 vc GET + 1 checklogin POST；首图命中即 2 请求），PHPSESSID 落盘，面板保鲜正常
+
+脚本改动（/opt/artex/data/tasks/14/i14530/relogin.py，备份 relogin.py.bak-20261114）：
+1. PORTS 删 login_page 字段
+2. 主循环删 rp=s.get(login_page) 与 <REDACTED> __hash__
+3. Referer 改 B+'/'（原指向登录页）
+4. 加 reqcount 计数（log「LOGIN OK reqs=N」）
+
+注意：登录页 GET 原本顺带建立会话 cookie 种子；删掉后 cookie 由 vc GET 建立，实测无影响。

@@ -1,0 +1,7 @@
+实测过程（意图2163，2026-11-11 12:10-12:45 UTC）：
+1. 基线：get_config/asrConfig 读值与 i2122 存档原值逐字段一致；/log WS 积压轮询 SQL 每31s一条 rn=0（需连上后发注册消息"hello,I want monitor IVR"才收实时流，不发只收积压）。
+2. 逐目标实验（T1 http://172.17.70.144:18306/asr、T2 http://172.17.70.143/asr、T3 http://168.168.165.8/asr、T4 http://172.17.49.213:10096/asr）：全36字段提交 set_config（防止部分提交抹坏），ASR_ID=91，写后 get_config 确认生效；同时 POST btnPlaccall/btnRecord/btnPlay 触发（均 200 OK）观察 75s/目标。
+3. 结果：全程仅轮询 SQL 日志、零 ASR 请求/报错行——polling 恒 rn=0（无 pending 录音行），CTI operate 端点"OK"未在 LOG_HD202611 产生新行（btnRecord 不落录音行）。→ 内网端口存活 oracle 无触发载荷，本轮四个目标一个都没探出。
+4. 副作用：set_config 写入（含最终恢复原值写入 12:22:47）之后 /log 轮询日志生成停止（最后一条 192956 内部时间，之后 20+ 分钟零新行，ShowDebug 全开、配置值复读=原值）。与 #2122 观察一致：asrConfig 写入与流水线/日志启停强相关；#2153 曾观察到恢复后轮询回归，本现象疑似暂态。
+5. 已恢复：asrConfig 与原值逐字段一致（RESTORED 验证），无残留破坏。
+结论：该 server-side request validation oracle 依赖「当天真实新通话产生 pending 行」，本日系统无新通话 → 探针通道当前空转。欲触发需真实来电/CTI 有效外呼，或先解决到 172.17.70.144:18306 的网络路径问题。

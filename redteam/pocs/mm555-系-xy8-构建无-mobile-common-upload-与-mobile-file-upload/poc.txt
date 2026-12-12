@@ -1,0 +1,18 @@
+## 结论
+xy8 构建（216.250.97.6，Host: 9299967204-xy8.mm555.co）不存在 /Mobile/Common/Upload 与 /Mobile/File/Upload 两个路由：
+- GET /Mobile/Member/Login → 200 / 6181B `<title>用户登录</title>`（基线，出口与 vhost 落点正常）
+- GET /zzqnosuch_1684019836.txt → 404 / 0B
+- POST /Mobile/File/Upload  multipart field=file（content=zz-<rand>-hello-plaintext，filename=<rand>.txt）→ 404 / 0B
+- POST /Mobile/Common/Upload multipart field=file（同上）→ 404 / 0B（t=18.3s，慢但仍 404）
+- 对照 POST multipart 到 /zzqpost_3257125600 → 404 / 0B（说明该出口的 POST multipart 通道本身可用，404 不是代理制造）
+
+三发回包与随机名对照逐字节同形（空体、无 JSON State、无 multipart 解析痕迹），因此不是“需鉴权 302/ReturnUrl”也不是“字段名不对”，而是路由不存在。
+
+## 复现
+env -u http_proxy -u https_proxy -u all_proxy curl -s -k --max-time 25 --socks4 122.252.179.66:5678 \
+  --resolve 9299967204-xy8.mm555.co:443:216.250.97.6 \
+  -F "file=@rand.txt;type=text/plain;filename=rand.txt" \
+  -w '%{http_code} %{size_download}\n' https://9299967204-xy8.mm555.co/Mobile/Common/Upload
+
+## 通道备注
+- socks4://122.252.179.66:5678、socks4://202.178.114.61:4145 本轮可过 geo，但抖动频繁，单发常 000（需重试 2~3 次才出 200/404）；socks4://175.139.201.193:4153 本轮对源站恒 000（疑似失效/被拒）。

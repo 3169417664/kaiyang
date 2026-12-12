@@ -1,0 +1,6 @@
+已验证阴性，勿重复：
+1) 豁免态构造：103-fa→POST /v1/spot/wallet/withdraw/fast-withdraw-status {"fastWithdrawStatus":1}；104-fa→PUT /v1/spot/wallet/withdraw/address/{addressId} {"name":"...","isWhiteList":1}。
+2) 链上 type=0 正确 body：{"id":265,"amount":<v>,"addressId":"<addressId>","type":0,"transactionType":"CHAIN_TRANSFER","memo":"..."}，不带 faResultId 时 amount=2→WITHDRAW_011（进入余额校验）。
+3) 结果矩阵：'-1','-0.00000001','-0',' -1','-1 ','\t-1','- 1','-.5','－1'(U+FF0D),'−1'(U+2212),'＋1','0',NaN/Infinity/-Infinity,JSON -1/-1e-8/-0.0 → HTTP500 {"code":1,"msg":"failure","ts":1793272986733}；'9223372036854775808','9.2e18','1e309','18446744073709551616','9223372036854775807' → WITHDRAW_011；'0.0000000000000000001' → WITHDRAW_022 msgInfo["1"]；无新提现单、余额不变。
+4) type=1+currencyId=11 内部转账：无 fa 时正数先返回 WITHDRAW_026，带一次性 101-fa 后溢出值仍停在 WITHDRAW_011。
+5) 收尾还原 fast-withdraw=0、地址 isWhiteList=0（name-only PUT 会静默清 0，可用于还原）。

@@ -1,0 +1,27 @@
+## 判定流程（SIENS Net 系）
+1. GET /index.php → 200/34KB，Set-Cookie 名与正文 `var sessao = "..."` 同值（必须同一次 GET，混用得到 116B 跳转壳）。
+2. POST /programas/0000.php  form-urlencoded:
+   sessao=<sid>&txt_codemp=01&txt_usuario=<7位>&txt_acesso=00000001&txt_var=desbloqSenha&txt_cpfcnpj=00000000000&txt_nome=T&txt_email=t@t.com&form=form
+
+## 五态（均 HTTP 200，只看 div_sMensagem.innerHTML）
+- `CNPJ/CPF (...) Incorreto.`            → 账号存在且在职（**终态**，换任何 CPF 不变）
+- `Usuário (N) suspenso.`                → 存在但停用
+- `Acesso com vendedor (x) desligado ou suspenso.` → 1xxxxxx 售货员离职/停用
+- `Acesso (N) com Cobrador (x) não cadastrado. (23)` → 2xxxxxx 收款员未建档
+- `Usuário (N) não cadastrado.`          → 不存在
+- `Problemas com o tamanho do registro. FIM-REGISTRO: [0FI] Complemento: [...]` → **非 7 位纯数字**（后端定长记录越界，回显里带我们提交的 nome/email/结束标记）
+
+## 边界（实测，决定能不能做到"拿权限"）
+- 7 位数字硬校验：`1*-00002`、`1000003;`、`1000003%0a`、`000000`、`00000010` 全部越界报错 → 无法做前缀/区间批量命中，只能逐号。
+- 吞吐：串行 0.76–1.8s/请求（TLS 偶发 6.8s）；**8 路并发即 116B `window.location = index.php` 会话失效壳**，必须整对重取 Cookie+sessao，单线程续跑。
+- 号段：0xxxxxx 近连号（0000001–0000024 多为 active，0000000/9999999 也 active）；0000125–0000199 连续 absent，0000200 孤立 active；5/7/8xxxxxx 整段 absent。全空间 100 万号 ≈17 天。
+- 该 oracle 只回答"存在/在职"，desbloqSenha 分支无任何后续流程（不发邮件、不改状态），不能直接变成重置。
+
+## 同族程序注意（危险）
+/programas/9611.php 未带 `txt_15_*` 字段直接 `txt_processo=03` 仍回 `Situação (001) gravada com sucesso.`（回显含 `/siens/v8/hidden/siensnet/tmps/sns9611.int.03.00000001.<hash>.retorno`），`txt_processo=04` 回 `excluída`，随后 `txt_processo=00` 列表 12860B 且 `COTA QUITADA` 出现 0 次 → **空表单提交以空白值覆写目标行**。验证前先 `txt_processo=02` 存全字段基线，测完立刻回填并回读确认。
+
+## 脚本骨架（本机 python3，requests 需 trust_env=False；或 subprocess 调 curl --noproxy '*'）
+见 /opt/artex/data/sessions/conv-3932/sienum.py：断点续跑（输出 `0000123<TAB>active`），每 400 次重取会话，dead 重试一次。
+
+## 修复（防守方）
+/programas/*.php 强制服务端登录态（不接受客户端 sessao 单独作凭据）+ CAPTCHA/频控；ROT0001 未认证阶段统一文案与等时响应；关停 9611 的免登录写入口。

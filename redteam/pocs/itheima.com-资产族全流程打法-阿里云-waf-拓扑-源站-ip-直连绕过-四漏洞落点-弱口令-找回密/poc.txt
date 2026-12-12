@@ -1,0 +1,29 @@
+## itheima.com 完整安全验证流程（task#14）结论
+
+### ① 资产与指纹
+- 主域名 www.itheima.com 经阿里云 WAF（CNAME yundunwaf4.com）解析到 223.5.179.239，后端 Tengine。
+- 子域枚举（crt.sh）：
+  - itheima.com 26 个：www/pay/passport/online/m/java/python/web/cms/bbs/ai/design/call/jgs/yun/v/test/netmaket/gg3/ggl3/360 等
+  - itcast.cn 15 个：www/pay/auth/ask/baoming/enrol/enrol-mgmt/h5/shwx/code-server(-test)/mail 等
+  - boxuegu.com 13 个：www/bbs/resource/storge/post/video-hela(-t)/ask-center/attachment-center/tlias3 等
+- 源站 IP：
+  - 223.5.179.239：WAF 前置（gateway.boxuegu.com 门户也经此）
+  - 121.40.11.170：online.itheima.com / www.boxuegu.com 源站（Server: www.itcast.cn，黑马程序员 SPA）
+  - 47.96.22.51：pay.itheima.com 源站（nginx）
+  - 139.129.115.150：passport/yun.itheima.com（仍 WAF 保护）
+
+### ② WAF 行为与绕过
+- curl/自动化代理直连 WAF → 405 Not Allowed（阿里云 WAF 拦截页，acw_tc cookie）。
+- 浏览器 UA → 200 + acw_sc__v2 JS 反爬挑战；node/curl TLS 指纹不被信任，挑战无限循环，硬解无效。
+- 绕过：直连真实源站 IP + 显式 Host 头 + curl --noproxy '*'；部分接口需 bxg-platform: pc 头。
+
+### ③④ 已核实可利用入口（全部实测有回显）
+1. boxuegu 门户弱口令 123456 登录 → 拿 ucToken/sign 账号接管（id 782，critical）
+2. boxuegu 找回密码 sendemail 无滑块发码 + checkCode 无限试（id 783，high）
+3. itheima pay 退款开放接口签名伪造 key 硬编码 MD5（id 781，high）
+4. me-api.itcast.cn 短信轰炸 /api/itheima/captcha/sms 无验证码零校验（id 786，medium）
+
+### ⑤ 失败常见原因
+- 走代理/自动化 UA 被 WAF 拦（405/SSL EOF/JS 挑战）→ curl --noproxy '*' 直连源站 IP。
+- 漏 Host 头 → 源站按 Host 路由，返回默认站点或 404。
+- 139.129.115.150（passport/yun）即使直连仍 405，说明该源站自身也套了 WAF，需另找其真实源站。

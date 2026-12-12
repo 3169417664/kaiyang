@@ -1,0 +1,28 @@
+## 适用
+前端请求体统一 AES 封包（{"aes_data": base64url}）+ 极验 V4 + Vue SPA 的白标博彩/代理站群。密钥通常在 app.js 混淆字符串表里（本目标 key396kjjfkdsflahdf9829uihha62hu，AES-256-GCM，格式 base64url(iv12+ct+tag16)）。
+
+## 手工确认三步（顺序不要跳）
+1. 先证明「空值=绕过」而不是「未启用验证码」：
+   - `geeCaptchaData` 四字段(lotNumber/captchaOutput/passToken/genTime)全空 → 若返回 `Password error` 类口令错误 = 已进入口令比对；
+   - 同请求四字段填任意**非空**伪造值 → 必须返回 `captcha verify fail`；两条都成立才算绕过（只做第一条会把「未启用」误判成「绕过」）。
+   - 不传 geeCaptchaData / 传 {} → 应报 `xxx is not set`，说明字段是必填但内容不校验。
+2. 证明无锁定：用**不存在的随机账号**连发 8–10 次错口令（1.5s 间隔），全 Password error 即无 IP/账号闸；别拿真实账号做这个测试（可能真锁）。
+3. 立刻做「注册接口对照」——这是决定能不能继续打的关键：
+   - POST registerByAccount 一般返回 407 need validate + 下发 `specialValidate{id,captchaId,captchaOutput...}`；
+   - 把该对象四字段置空回传 → 实测 `captcha verify fail`（真校验）；只回 geeCaptchaData 不给 specialValidate → 仍 407。
+   - 即：**登录绕过 ≠ 注册可绕**，同厂商极验在注册处为真实二次校验。
+
+## 什么时候止损（血泪）
+这类站通常**没有账号存在性 oracle**，逐个验证过再决定：
+- loginByAccount：存在/不存在账号返回逐字相同的 `Password error` → 无线索；
+- loginByEmail：常恒返回 `Email not exists`（邮箱登录根本没启用）→ 不是 oracle；
+- sendTelCode(businessCase=login/bindTel/findPassword/secondVerify/register)：恒 `success` 且解密 `{"telCode":""}` → 形同虚设，既不发码也不校验账号；
+- registerByAccount：任意账号统一 407，不区分占用。
+→ 四个都不泄露存在性时，账号名只能靠猜。实测 600+ 组(常见 admin/品牌名 × 123456/aa123456/admin123)全灭。此时**不要再堆量**，记为「绕过成立、但不能转成会话」，把预算转给其它面。
+
+## 另两条被证否的捷径
+- Telegram 登录：即便拿到 bot token，按 Telegram WebApp 规范（secret=HMAC_SHA256("WebAppData",token)，key 排序拼接 dcs）构造合法 initData，服务端仍返回 `Tg Params error` —— 这不是标准 TG 校验，别在这上面烧时间。
+- 后台 API 栅：`/agent-api/*` 无 token 一律 `{"code":401,"message":"User not login. "}`，换 business/business_code/source/device_id 全部无效；alg=none 伪造同样 401。没有可绕的签名栅（原始 body '{}' 才会触发 `Request forbid`，那是封包校验不是身份栅）。
+
+## 报告口径
+漏洞级别 high（去掉唯一在线速率闸门 = 口令喷洒基础设施），但要如实写明「未取得会话」，不要把「能喷洒」写成「已打进后台」。

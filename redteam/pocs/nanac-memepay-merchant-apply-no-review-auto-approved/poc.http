@@ -1,0 +1,59 @@
+# 目标：<TARGET>（nanac/memenana 同类自研 Spring Boot 站点）
+# 接口：POST /memenana/pay/merchant/apply（申请）、POST /memenana/pay/merchant/my（回读）、
+#       GET /memenana/pay/merchant/getByCode?code=...（按商户代码查）
+
+## 前置条件
+- 任意已注册普通用户的 Bearer accessToken，admin=false、authStatus=NOT_AUTH 即可
+- 不需要商户资质材料、不需要管理员、不需要人工审核
+- 请求头 Content-Type: application/json
+
+## 步骤
+
+### 0) 确认调用者是普通未实名用户（排除管理员视角）
+curl -sS -H "Authorization: Bearer $TOKEN" "https://<TARGET>/user/my"
+# 期望 200：{"id":"<自己的uid>","admin":false,"authStatus":"NOT_AUTH",...}
+
+### 1) 提交最小申请体（只有 name）
+curl -sS -i -X POST "https://<TARGET>/memenana/pay/merchant/apply" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"probe-<random>"}'
+# 期望：HTTP 200，Content-Length: 0（空响应体）
+
+### 2) 立即回读申请结果
+curl -sS -X POST "https://<TARGET>/memenana/pay/merchant/my" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+# 期望 200：
+# {"id":"<merchantId>","code":"<5位商户代码>","name":"probe-<random>","status":3,
+#  "intro":null,"avatar":null,"pic":null,"contact":null,"address":null}
+# 重复回读应稳定返回同一 id/code/status（证明已持久化）
+
+### 3) 交叉验证：商户状态对外生效
+curl -sS -H "Authorization: Bearer $OTHER_USER_TOKEN" \
+  "https://<TARGET>/memenana/pay/merchant/getByCode?code=<code>"
+# 期望 200：同一商户对象（另一普通用户也能查到）
+
+## 判定依据
+- status=3：应用前端生产 chunk 中用 3 渲染 "Approved ... Merchant ID: <code>"；
+  status=0 才渲染 "Review will be completed within 3 working days" / "Submit for Review"。
+  因此 3 = 已批准，不是待审核。
+- 请求体只需 name；前端标必填的 intro/contact/address/avatar/pic 服务端全部不校验（落库为 null）。
+- 预期行为应创建 status=0 待审记录并进入人工审核，实际直接 Approved。
+
+## 阴性对照 / 常见失败原因
+- 无 Authorization → 401（统一鉴权页，845B 级），说明接口在全局鉴权内，缺陷不是未授权而是审核逻辑缺失。
+- body {} → 500 {"code":-1,"error":"parameter validation failed","message":"参数校验失败：must not be blank"}；
+  只有 name 为空会失败，说明服务端唯一校验就是 name 非空。
+- 空 body → 500 并回显控制器方法签名
+  com.izouma.nineth.web.pay.MEMENANAPayMerchantController.apply(com.izouma.nineth.dto.pay.memepay.MerchantApplyReq,...)。
+- 若 apply 返回 200 但 my 仍为空：可能账号已存在商户记录、或站点已修复为 status=0/需要材料。
+
+## 副作用与注意
+- 该接口是写操作，且未见删除/撤销接口：一次验证会永久留下一条 status=3 商户记录
+  （本次实测生成 id=56262002 / code=91691）。
+- 只读接口 /memenana/pay/getInfo 仅返回 serviceFeeRate/defaultMerchantUserId，未泄露密钥或结算配置，
+  不要期待从这里进一步提权。
+- 商户代码是付款/收款流程中的收款方标识（前端 "recipient Merchant Code ID"），
+  获得商户身份后应继续核对其在收付/提现链路中的实际权限，而不是仅凭 status=3 推断可出款。

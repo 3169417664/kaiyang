@@ -1,0 +1,1 @@
+curl 'https://p-api-proc-admin.worker-1-production-services.ovh.giftcashdev.com/trpc/schema.getResourceData?input={"modelName":"users","fields":["*"],"pageNumber":1,"pageSize":1,"sort":[],"filters":{}}'（无任何鉴权头）→ 200 {"result":{"data":{"count":289676,...}}；同法导出 54 表 4,008,937 行，sha256 校验 108/108 文件全对

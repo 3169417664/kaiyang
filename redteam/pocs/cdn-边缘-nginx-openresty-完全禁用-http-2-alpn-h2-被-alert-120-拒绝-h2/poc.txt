@@ -1,0 +1,8 @@
+实测判据（两边缘一致）：
+1) ALPN: h2 / h2-14 / h2-15 / h2-16 / h2c 单发 → SSL alert 120；h2,http/1.1 → http/1.1。
+2) h2c prior-knowledge :80 → HTTP/1.1 400 Bad Request「请求无效」4193/4194B，Connection: close；Upgrade: h2c :80 → 301、:443 → 200，均无 101。
+3) TLS(ALPN=http/1.1 或无 ALPN) 下裸 PRI preface → 400。
+4) preface 后 HEADERS 带 content-length+transfer-encoding → 400；h1.1 伪头 :method/:path/:authority/:scheme → 400；:path 含 CRLF → 400 单响应。
+5) 同连接管道化 GET / + GET /djson.json → 2 个响应（969B SPA + 43B JSON）一一对应；POST body 内嵌 h2 帧 → 仅 405。
+6) 缓存：.ico MISS→HIT md5 57bb321e00604e6011d489f503e9eb4c；JS md5 3af06e85...；/djson.json no-store md5 6403c0ef... 畸形 h2 后不污染。
+7) 14 个高位 TLS 口 h2 ALPN 全 alert 120。

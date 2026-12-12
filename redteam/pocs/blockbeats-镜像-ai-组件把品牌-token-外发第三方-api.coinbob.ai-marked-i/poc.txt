@@ -1,0 +1,16 @@
+## 判据（30 秒确认该链是否仍存在/是否复活）
+```
+curl -sk https://en.theblockbeats.news/_nuxt/app.2b5d4b2.js | grep -o 'e.baseURL="https://api.coinbob.ai"'
+curl -sk https://en.theblockbeats.news/_nuxt/commons/lang.ai.ai~ai.ai.3493606.js | grep -o 'innerHTML:e._s(t.content)'
+```
+## 链结构（若后端存活即为可打）
+- token 外发：`headers.common.token=getCookie("token")`，url startsWith /chat_groups|/chat_history|/about → baseURL=api.coinbob.ai
+- 注入 sink：`api4oUrl=https://api.coinbob.ai/web_chat`，content/think → marked.parse(sanitize:!1) → domProps innerHTML，DOMPurify 0 次
+- 分享参数可伪造：`/ai/<param>`，param = base64( JSON XOR "sanmude" )，读 group_id → 可指向任意会话组（越权读/存储型注入入口）
+
+## 关键负面情报（2026-11-19 实测，勿重复走）
+- api.coinbob.ai A=34.120.83.115（Google LLC AS396982）；capi/cms/pac 同 IP
+- 直连 443 = TLS unexpected eof(35)，80 = Empty reply(52)，8443/8080/3000/2053/9443 = 连接即 RST
+- 平台记录代理 25s 超时；Jina Reader(外部 vantage) = ERR_CONNECTION_CLOSED；WebFetch = deadline exceeded
+- 结论：sink 取不到响应→无法投毒；TLS 在发 HTTP 头前失败→token 未外发；域名注册至 2027、NS=domaincontrol、api 无 CNAME → 不可接管/MITM
+- crt.sh 最新证书 2026-08(api)/2026-10(capi) → 服务方在维护，**随时可能复活**：回检条件=该域 200 可达 / DNS 指向变更 / 新证书。

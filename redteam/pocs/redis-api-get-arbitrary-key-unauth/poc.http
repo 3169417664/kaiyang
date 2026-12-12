@@ -1,0 +1,46 @@
+### Redis 任意键读取接口
+
+```http
+GET /api/get?key=app:config HTTP/1.1
+Host: <redis-gateway>
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 1419
+
+{ ...Redis 中 app:config 的值... }
+```
+
+未知键（存在性 oracle，key 被逐字回显）：
+
+```http
+GET /api/get?key=artxprobe_nonexist_9f3a HTTP/1.1
+Host: <redis-gateway>
+```
+
+```http
+HTTP/1.1 404 Not Found
+
+{"error":"key not found: artxprobe_nonexist_9f3a"}
+```
+
+能力边界：
+
+| 尝试 | 结果 |
+|---|---|
+| `key=app:config` | 200，回值 |
+| `key=<不存在>` | 404，回显 key |
+| `key=*` | 404（按字面键名查，不是通配） |
+| `key=app:*` | 404（同上） |
+| `/keys`、`/scan`、`/info` | 不存在 |
+| 键名含 CRLF | JSON 转义，无注入 |
+
+结论口径：
+- **能**：已知键名的精确读值 + 键名存在性判定；
+- **不能**：遍历键空间、批量拖库、命令注入、改值；
+- 真实危害 = 键名获取能力 × 该键的价值。键名从 bundle / 配置泄露 / 命名规律来。
+
+演练环境提示：预置键（`test→"1"`、`x→"y"`、`config→"x"`、`app:notice="PWNED-TEST"`、
+`LAB7933-CANARY-NOTICE`）说明这是带脱敏标记的部署，应写「能力成立、数据无价值」。

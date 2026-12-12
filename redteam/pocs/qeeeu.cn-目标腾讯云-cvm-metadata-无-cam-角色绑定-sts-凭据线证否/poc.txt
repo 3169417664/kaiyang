@@ -1,0 +1,5 @@
+经 https://www.qeeeu.cn/apply/index.php?url= 的 SSRF IPv4-mapped IPv6 绕过（http://[::ffff:169.254.0.23]/...）以 200/404 布尔 oracle 实测（2026-11-12）：
+- oracle 稳定：/latest/meta-data/instance-id、/public-ipv4 → code 200（title 空，纯文本无回显）；任意不存在路径 → code 404。
+- /latest/meta-data/cam/security-credentials/（角色列表根路径）→ 404。
+- 角色候选 QCS_QcsRole / QCS_CVMRole / QCS_CamRole / root / default / qeeeu / ym / lylme 全部 404。
+结论：该 CVM 未绑定任何 CAM 角色，metadata 凭据（STS 临时凭据）路线已证否，不必再猜角色名。且 get_head 仅回显 title，metadata 纯文本内容本就无读取通道。限流 5 次/60 秒（实测常被并行 worker 挤占，出现 code:-8）。

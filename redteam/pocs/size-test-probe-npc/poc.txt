@@ -1,0 +1,2 @@
+作废条目（kb_add 载荷体积探针，无技术内容，勿复用）。
+结论：kb_add 单次 content 约 6KB 且总载荷 ~6.5KB 时可写入；content+description+usage+verified_note 合计约 10KB 时整包被截断、工具报 "missing required property title"（参数对象为空），对策是拆成多次同 code 调用：先写 content，再补 description/usage。

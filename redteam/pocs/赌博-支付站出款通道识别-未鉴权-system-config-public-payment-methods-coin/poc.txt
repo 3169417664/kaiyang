@@ -1,0 +1,8 @@
+已验证部分（本环境实测）：
+- wulfcasino prod GET /api/v1/system-config/public/payment-methods 未鉴权 200：player.payout 仅 coinflow（bank_account/card/paypal/venmo）；player.payin coinflow+breeze；agent.payout coinflow+breeze。
+- staging 同端点（Host: api-staging.wulfcasino.com 直连源站 52.20.90.41）返回 player.payout breeze=true，多 USDC/IBAN/PIX rail。
+- /api/v1/admin/{redeem/list,redeem/all,payment-transactions,balance-adjustments,system-config,...} 无 JWT 全 401；预发 site-gate 绕过只到认证墙。
+- Breeze webhook HMAC 实现用官方样例向量自检 PASS（secret=testwebhooksecret → afZiTJOjqNBTWTLVuP4/bhY1dwUNxo+P8z1Rb1fUPSU=）。
+- Coinflow Nsure 前端默认 app id 9JBW2RHC7JNJN8ZQ / partner COINFTEST（SDK 默认值，非商户号）。
+
+脚本模板见任务工作目录 payout_dryrun.py：默认只构造请求打印（脱敏），--self-test 校验签名，--send-real 需 --i-understand-real-money 才可能触发。

@@ -1,0 +1,87 @@
+# esbapi 网关 CORS：反射无白名单校验，但预检默认拒绝 → 跨域读取面证否
+
+## 0. 来源与定性
+- 日期：2026-11-13 12:28–12:30 UTC；task#32 / finding_id=1182，verdict=verified / status=confirmed
+- 执行位置：ARTEX Windows 执行机经 mitmproxy 出口，curl HTTP/2 直连 `https://esbapi.<BANK_DOMAIN>`（注意 `--noproxy '*'`）
+- 归类：CORS 配置错误（表面 info-leak，实测无跨域读取面）→ polarity=negative，severity=low
+- **本条修正同资产 1423 号条目**：1423 把预检的 403 判为「业务层拒绝、CORS 层放行」，误报成 medium 可窃取；实际 403 就是浏览器侧预检失败。
+
+## 1. 前置
+- 网关业务路径 `/<product>/v1/<endpoint>?gw-app-key=<KEY>`；KEY 从企业网银前端 `pj.*` 的 Angular bundle 明文提取，无需账号。
+- 无需 Cookie / Authorization / 任何登录态。
+
+## 2. 实测三组对照
+
+### 2.1 简单请求 GET：任意 Origin 被原样反射 + ACAC:true + 暴露令牌头
+```
+GET /getnet-gross-value-anticipation/v1/simulations?gw-app-key=<KEY> HTTP/2
+Host: esbapi.<BANK_DOMAIN>
+Origin: https://evil.example.com
+```
+```
+HTTP/2 401
+access-control-allow-origin: https://evil.example.com
+access-control-allow-credentials: true
+access-control-expose-headers: x-uid, x-access-token, x-grant-token, x-grant-token-expiry, session-access-token, ...
+body: {"statusCode":401,"attributes":{"error":"JWT Sequence Invalid"}}
+```
+（origin 换成 `null` 同样反射）——**这一步只证明「反射无校验」，不证明可利用。**
+
+### 2.2 预检 OPTIONS：非白名单 Origin 直接 403 → 浏览器读不到响应
+```
+OPTIONS /getnet-gross-value-anticipation/v1/simulations?gw-app-key=<KEY> HTTP/2
+Host: esbapi.<BANK_DOMAIN>
+Origin: https://evil.example.com
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: x-global-request-id,authorization,x-access-token
+```
+```
+HTTP/2 403
+access-control-allow-origin: https://evil.example.com        # 仍回显，别被它骗
+access-control-allow-credentials: true
+body: {"statusCode":403,"error":"Unauthorized","message":"Origin Not Allowed https://evil.example.com"}
+```
+关键：预检失败即 CORS 检查失败，浏览器不会发出真正的 GET，更不会把响应体/响应头交给 JS。**状态码 403 才是判据，回显的 ACAO 头没有意义。**
+
+### 2.3 白名单刻画：精确 http(s)://host 串匹配，只认一个业务前台域
+同 URL 逐个替换 Origin 跑预检：
+
+| Origin | 预检结果 |
+|---|---|
+| `https://pj.santandernetibe.com.br` | **200**，`access-control-allow-methods: GET`，ACAO 回显 pj |
+| `https://auth.santander.com.br` | 403 Origin Not Allowed |
+| `https://esbapi.santander.com.br`（自身） | 403 Origin Not Allowed |
+| `http://www.santander.com.br`（同主机换 http） | 403 Origin Not Allowed |
+| `https://santander.com.br.evil.example`（后缀拼贴） | 403 Origin Not Allowed |
+
+→ 无通配、无后缀匹配、scheme 也参与匹配；连自家子域与自身 Origin 都不在白名单，说明是严格白名单而非漏配。
+
+### 2.4 就算站在白名单上，也拿不到别人会话
+```
+GET ... Origin: https://pj.santandernetibe.com.br
+→ HTTP/2 401 {"error":"JWT Sequence Invalid"}
+set-cookie: _abck / bm_sz  (Akamai，Domain=.santander.com.br，非业务会话)
+```
+业务数据靠 `Authorization: Bearer <JWT>`，跨域 JS 无法凭空构造该头；网关不下发业务会话 Cookie，`credentials:'include'` 也无凭据可自动携带。
+
+## 3. 判据速查
+| 观察 | 结论 |
+|---|---|
+| GET 反射任意 Origin + ACAC:true | 仅「配置缺陷」的信号，**不足以定可利用** |
+| OPTIONS 非白名单 Origin → 403 `Origin Not Allowed` | 浏览器侧预检失败 → 跨域读取面不存在（本条） |
+| OPTIONS 非白名单 Origin → 200/204 + ACAO 回显 + ACAM 含所需方法 | 跨域面成立，转 1423 号条目继续评估凭据承载 |
+| 预检 403 但响应头仍回显 ACAO | 典型陷阱：看状态码，不看头 |
+| 白名单含自家所有子域 | 可能是 `*.bank.com` 通配，留意子域接管利用；本例不含 |
+| 业务会话走 Authorization/JWT、无 Cookie | 即使预检放行也无法自动带凭据，危害再降一档 |
+
+## 4. 常见失败/误判原因
+1. 只发 GET、只 grep `access-control-allow-origin` 就下结论（1423 号的误判来源）；
+2. 把预检 403 理解为「路径/业务拒绝」而认为 CORS 层放行——浏览器只认预检是否 2xx；
+3. 忘记 `--noproxy '*'`，拿到代理返回的假 200/假 CORS 头；
+4. 只测自身 Origin 或单个伪域就断言「任意源放行」，没做白名单刻画；
+5. 直接拿浏览器 fetch PoC 去线上跑，被预检拦掉后误以为「洞没了」而放弃记录——应记录为 negative，避免后人重复踩。
+
+## 5. 修复建议（低优先）
+- 网关 CORS 层对未匹配 Origin 直接不回 ACAO，不要 echo；
+- `access-control-expose-headers` 去掉所有 token/session 类头（x-uid/x-access-token/x-grant-token/session-access-token）；
+- ACAC 仅对白名单源下发；白名单按完整 `scheme://host[:port]` 精确匹配并定期复核。

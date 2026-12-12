@@ -1,0 +1,19 @@
+# hema.beer fork 魔改点黑盒鉴权实测（对上游 v0.2.20 基线 #1986/KB#553 的 diff 复核）
+
+实测（本机 curl --noproxy 直连，Chrome UA，JWT user_id=1146，2026-11-11 02:2x-02:5x +08）：
+
+## ① admin 调账端点 RBAC（重点：admin_update_user_balance 对应路由）
+上游路由 `POST /api/v1/admin/users/:id/balance`（routes/admin.go:311，MCP catalog 工具名 admin_update_user_balance）。低权 JWT 直打：
+- POST /api/v1/admin/users/1146/balance {balance:100,operation:add} → 403 FORBIDDEN "Admin access required"
+- GET /api/v1/admin/users/:id/balance-history、GET /:id、admin/payment/config、admin/payment/orders、admin/redeem-codes、admin/settings/admin-api-key、admin/backups、admin/usage、admin/affiliates/users → 全部 403 同文案。
+- 逐一验证上游存在的真实子路由（risk-control/config、risk-control/status、system/version、ops/runtime/alert、ops/advanced-settings、data-management/config、affiliates/invites、PUT api-keys/:id）也全部 403——此前发现的 404 组（risk-control/system/ops/data-management/api-keys/affiliates 裸路径）系我方路径拼错（这些组上游本无 GET "" 路由），fork 路由面与上游一致，无删减无新增可达面。未登录打上述子路径同为 403/404，无未鉴权路径。
+结论：fork 在 admin RBAC 上无漏洞，admin_update_user_balance/payment.Decrypt 相关端点（admin payment providers/config）均受 adminAuth 保护。
+
+## ② 兑换码枚举复核（HEXA+12hex）
+POST /api/v1/redeem 格式 oracle 测试：HEXA+12hex、32hex、含 g/空格/连字符、XXXX 前缀、上游 XXXX-XXXX-XXXX-XXXX 格式、小写 hexa、HEXA 4字符 → 全部 404 REDEEM_CODE_NOT_FOUND（按精确字符串查库，无格式/长度校验差异）。上游源码为 crypto/rand 16字节→32hex（GenerateRedeemCode），fork 改为 HEXA 前缀；随机源未见削弱迹象，16^12 空间 + 账号级 REDEEM_RATE_LIMITED 限速下穷举不可行。此路线收口。
+
+## ③ webhook 双响应面（已报 finding#178）
+alipay/stripe/airwallex webhook 任意伪造通知（单号不存在→无 provider 实例）→ 200-ACK；单号存在→400 verify failed；订单状态实测不被推动（CANCELLED 保持）。/payment/public/orders/verify 匿名按 out_trade_no 查任意订单状态（out_trade_no=sub2_日期+8位随机，rate limit 20/min）——低危信息泄露 oracle。
+
+## fork diff 结论
+部署侧唯一确认魔改仍是版本串 0.2.20-hema.1 + HEXA 兑换码格式 + 前端 bundle 重构建；后端行为与上游 v0.2.20 一致，无鉴权遗漏。

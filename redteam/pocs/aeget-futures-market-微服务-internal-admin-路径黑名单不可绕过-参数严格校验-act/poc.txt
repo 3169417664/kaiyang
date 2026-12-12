@@ -1,0 +1,30 @@
+适用目标：https://aeget.com/futures/fapi|dapi/market（Spring Boot + springdoc + actuator）
+
+已证否路线（勿重复）：
+1. actuator：仅 /actuator/health 返回 200 {"status":"UP","groups":["liveness","readiness"]}。/actuator、/env、/heapdump、/mappings、/beans、/configprops、/loggers、/threaddump、/health/liveness|readiness|diskSpace|db|redis、/health/ 全部 HTTP 400 空体。show-details=always / show-components=true（需先过 fl_js_validator_269 反爬 cookie 重放）无效果。health/../env、%2e%2e、X-Forwarded-Prefix、X-Original-URL、X-Rewrite-URL 均无法逃逸。
+2. 路由 fuzz：1068 词表覆盖 /、/v1/、/v1/public/、/v1/private/，排除 404 / 278B 反爬挑战 / 7717B SPA 后命中 0 => springdoc 已列全公开路由。
+3. 注入：symbol/direction/id/interval/symbolId/limit 的单引号、and 1=1/1=2、or 1=1、sleep(3)、union、NoSQL 操作符全部 invalid param/symbol/interval，无注入。
+4. 反爬：带 query 参数或敏感词时 nginx 返回 278B fl_js_validator_269 挑战页，需解析 document.cookie 值并在 10s 内重放。
+
+唯一可用数据面（已验证）：GET/POST /v1/public/event/reminder/settings/{user/{userId},create,update} + DELETE user/{userId} 无鉴权；userId=1..300 可读 107 条真实用户配置；create/update/delete 按全局 id 闭环。仅提醒偏好，无 PII/资金/凭据。
+
+复现要点：GET /futures/fapi/market/v3/api-docs（仅 UA）拿全量接口清单；GET .../settings/user/1 直读他人配置。
+
+────────────────────────────────────────
+【2026-11-01 修正：原第 2 条「internal/admin 黑名单不可绕过」结论作废】
+
+原记录称「任何路径段以 internal/admin 开头（含 %69nternal）均返回 ILLEGAL_REQUEST」。同日后继
+实测（megabit.vip 与 aeget.com 双入口）推翻了机制判断：黑名单过滤器只对**原始请求 URI** 做
+字面匹配，而 Spring MVC 按**解码后路径**路由。
+
+- megabit.vip：GET /futures/fapi/market/%61dmin/symbol/all → 200 {"code":-1,"msg":"invalid_tenantId"}
+  （未编码同路径 = 200/55B ILLEGAL_REQUEST）；POST /%61dmin/depositAndOtc/deposite/list body={}
+  → 200 "tenantId不能为空 | endTime不能为空 | userIds不能为空 | startTime不能为空"；
+  /%61dmin/%69nternal/cipherbc/receive/list → 405（已路由到控制器，方法不允许）。
+  158 条 admin 路径未编码 100% 拦，编码后 127 条出控制器参数校验。
+- aeget.com：/%61dmin/symbol/all 同样不再返回 ILLEGAL_REQUEST，但该 build 无 admin 控制器，一律 404。
+
+结论：aeget.com 上「不可绕过」的真实原因是**该构建没有 admin 控制器**，不是过滤器挡住了编码。
+再打该平台时先做编码对照，判据与完整复现见知识库条目 id=507
+（spring-网关-illegal_request-前缀黑名单按原始-uri-字面匹配-单字符百分号编码-admi）。
+另：原记录中 %2569 双编码得 404 属预期——无二次解码，不能据此判「不可绕」。

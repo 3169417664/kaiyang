@@ -1,0 +1,24 @@
+## 前置条件
+- 目标为 esportsbet.io 生产站（CloudFront → nginx/1.27.3 → Next.js 13.5.11 pages router）；无需登录、无需任何凭据。
+- 漏洞点：/my-account/callback/（Discord/Google OAuth 回调页，Discord client_id 1128124362046853250 注册的 redirect_uri）的 getServerSideProps 把 URL 查询参数 state 原样作为 redirect.destination 返回，无白名单/同源校验。
+
+## 请求与判据
+curl -sS -k -A 'Mozilla/5.0 ... Chrome/131.0.0.0 Safari/537.36' -D - -o /dev/null \
+  'https://esportsbet.io/my-account/callback/?state=https%3A%2F%2Fexample.com'
+# → HTTP/2 307 + location: https://example.com + server: nginx/1.27.3 + via: CloudFront（成立）
+
+判定要点（四步，全部实测通过）：
+1) state 被原样写入 Location 响应头，服务端 307 跳任意外部绝对 URL；
+2) 换任意外域仍成立：?state=https%3A%2F%2Fexample.org%2Fphish → location: https://example.org/phish（非硬编码目标）；
+3) 无 code 参数也可触发 → 跳转与 OAuth code 交换无关，纯粹未校验 state；
+4) 阴性对照：?code=ABC（无 state）→ 307 location: /my-account（站内固定路径），证明差异确实源于 state 参数本身而非通用 307。
+（附加：state=javascript:alert(1) 也原样写入 Location，浏览器会过滤该 scheme，但证明零校验。）
+
+## 失败时的常见原因
+- 无 UA 或被 CloudFront/风控拦截 403：带浏览器 UA 重试；
+- 目标前端已升级修复（state 做同源/白名单校验）：?state=外域 会跳站内或 4xx，本条失效，勿再耗包；
+- 判据以服务端响应头 Location 为准——这是 getServerSideProps 下发的 307，不是前端 JS 跳转，别看渲染后的 HTML。
+
+## 利用面
+- 该回调正是 Discord OAuth 应用注册的 redirect_uri → 可当"可信域名跳板"钓鱼（esportsbet.io 出现在跳转链上提升可信度）；
+- 前端把 OAuth state 当 promotion/return URL（非随机 nonce）→ 该回调同时缺失 OAuth state 的 CSRF 语义，可链登录 CSRF / 钓鱼。

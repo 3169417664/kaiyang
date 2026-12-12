@@ -1,0 +1,26 @@
+# am855 充值回调伪造面终局（负性）
+
+## 链路要素（可复用）
+- notifyUrl(唯一): `http://vifeapy.zfpayhf888.com/payment_platform/pay/base/templateplatformN517/callback`（下单 postData 实发为 http，非 https；必须完整 URL，用省略号会算错 sign）
+- 下单向导: `https://vifeapy.zfpayhf888.com/payment_platform/form/toForm`（备用 vifeapy1..4.cbeprfssl.com）
+- 查询: `https://tsapi-huangguan.tsakak.com/api/v1/payment/query`（直连可用）
+- 凭证: mchKey=1010 / paymentMerchantKey=kys3hwpkdx77V9RaSIUogTb / paymentAppid=ff8080815d04db77015d05308ddd0148 / paymentCallbackAppid=ff8080818a1c029f018ba9528b6c23b2
+- 站点侧: /tools/_ajax 无任何 callback Action → 纯推模型，站点被动等支付商回执
+
+## 签名
+sign = md5("&".join(f"{k}={v}" for k in sorted(keys) if k!="sign") + merchantKey)
+- 下单域: amount,mchKey,mchOrderNo,nonce,notifyUrl,product,timestamp
+- 查询域: mchKey,mchOrderNo,nonce,timestamp
+- 校验样本: md5("amount=80000&mchKey=1010&mchOrderNo=OPE1172011310&nonce=8505c6d1&notifyUrl=http://vifeapy.zfpayhf888.com/payment_platform/pay/base/templateplatformN517/callback&product=103&timestamp=1794237861048"+key)=9be26ab2815d65866a9e4b88f202bd77
+
+## 三层判死证据
+1. **回调源站双白名单**（直连 34.92.115.63:443，SNI 回原域名）：
+   - `.../callback` / `...//callback` / `...callback?x=1` → `999 Access Denied: IP`（过 URI 门，卡 IP 门）
+   - `.../notify` / `.../Callback` / `.../callback/` → `999 Access Denied: URI`（不在 URI 白名单）
+   ⇒ URI 门是前缀/正则匹配可绕过变体，但 **IP 白名单是最后一道、不可绕**。
+2. **form/toForm 不建单**：带全量正确签名 POST → 200 空体仅 Set-Cookie route，随后 query 该 mchOrderNo → `611 订单不存在` ⇒ 不落库、不校验归属，不能当脱离白名单的建单口。
+3. **CF 前端域不转发回调路径**：POST tsapi-*.tsakak.com/api/v1/payment/notify → `{"code":"103","msg":"接口不存在"}`（见 KB#742）。
+
+## 结论
+回调伪造全链判死。站点无轮询、入账纯推 ⇒ 只要站点给我们的 mchOrderNo 被支付商侧打成 SUCCESS 余额就会涨，但能让它 SUCCESS 的只有支付商侧真实付款。**唯一解锁=源 IP 落进白名单，或真实付款。**
+回调体真实 SUCCESS 样本仍是唯一未取得的字段集（若后续拿到，按 2–3 种签名字段集枚举可一发即中）。

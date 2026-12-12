@@ -1,0 +1,13 @@
+POST /api/prod-api/home/user
+Content-Type: application/json
+{"nickName":"用户p<tag>","password":"Kq7mTz4bWn9","userName":"00000000000","phoneCode":<payload>,"registerType":"phone"}
+
+payload 与结果：
+""                     -> 200 {"msg":"手机号验证码错误！","code":500}  (48B, md5 9ac6dd3a1f1762396c7da421dcfb4880)
+"'"                    -> 同上，逐字节一致
+"' AND '1'='1"         -> 同上
+"' AND '1'='2"         -> 同上
+64 位纯数字            -> 同上（无独立长度/格式校验文案）
+单引号作为裸 JSON 值    -> 469B Jackson JsonParseException（证明到达 Spring 绑定层，未进 SQL；附带低危异常回显）
+
+注释：该端点匿名可达（网关白名单），phoneCode 走 Java/Redis 层等值比对（或预编译参数）；短信码不可回显（见 finding#496），故不可借注入建号。

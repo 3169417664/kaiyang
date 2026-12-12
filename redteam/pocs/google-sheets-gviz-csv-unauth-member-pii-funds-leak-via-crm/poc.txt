@@ -1,0 +1,62 @@
+# 运营「下单表」Google Sheet gviz CSV 无鉴权导出 → 全量会员 PII + 资金数据泄露
+（信息泄露类；利用点是"第三方云表格的公开导出接口"，不是目标服务器本身的漏洞）
+
+## 一、适用场景 / 识别信号
+- 目标为白标/自研会员管理后台（Node/PHP 均可），后台有「Google 表格同步 / 下单表 / 导入会员」一类功能。
+- 后台 `/api/settings`、`/api/config`、`/config`、`settings.json`、前端 `app.js` 里出现
+ `google_sheets_config`、`sharedUrl`、`sheetId`、`docs.google.com/spreadsheets/d/<ID>`。
+- 站点业务为印尼/东南亚博彩或分销类（金额常为 IDR），表格文件名多叫「下单表 / 首存表」。
+
+## 二、前置条件
+- 拿到 Sheet ID（或整条 published CSV 链接）。来源优先级：
+ 1. 后台登录会话里读 GET `/api/settings` → `google_sheets_config.sharedUrl`
+ 2. 零凭据读前端 `GET /js/app.js`、`/assets/*.js` grep `spreadsheets/d/`
+ 3. 页面源码 / 分享文案 / 邮件模板里 grep `docs.google.com/spreadsheets`
+- 出网可达（Google 未被墙；若本机代理做 fake-ip/DNS 劫持，加 `--noproxy '*'` 直连）。
+- 无需任何认证、无需 API key。
+
+## 三、请求 / 命令
+设 `SID=<表格ID>`，`GID=<工作表 tab 的 gid>`（gid 见表格 URL 的 `#gid=` 或逐个 0 起试）。
+
+```bash
+# 1) 拉 CSV（gviz 导出接口）
+curl -s --noproxy '*' \
+ "https://docs.google.com/spreadsheets/d/${SID}/gviz/tq?tqx=out:csv&gid=${GID}" \
+ -o sheet.csv -w 'http=%{http_code} bytes=%{size_download}\n'
+
+# 2) 解析：表头 + 行数 + 抽样
+head -1 sheet.csv
+python3 - <<'PY'
+import csv
+rows=list(csv.reader(open('sheet.csv',encoding='utf-8')))
+print("cols:",rows[0]); print("data_rows:",len(rows)-1)
+for r in rows[1:4]: print(r)
+PY
+```
+
+其他等价导出形式（任一可用即证明表公开）：
+```bash
+# published CSV（文件>发布到网络>CSV）
+curl -s --noproxy '*' "https://docs.google.com/spreadsheets/d/e/<PUB_ID>/pub?output=csv"
+# 老式 export
+curl -s --noproxy '*' "https://docs.google.com/spreadsheets/d/${SID}/export?format=csv&gid=${GID}"
+```
+
+## 四、判据（实测口径）
+- HTTP **200**、`size_download` 明显 >100KB、`content-type: text/csv`。
+- CSV 表头出现业务语义列，实测样例：`序号,首存日期,ID,状态,会员等级,客户资料,名字,电话号码,上级ID,上级属性,性别,首存金额,帐户余额,理财余额`（另有「内部号」列用于标记运营商自控账号）。
+- 行数达千级（本次 2173 行），抽样含明文姓名、印尼手机号（08 开头 11–12 位）、`IDR xxx.xxx.000,00` 金额 → 真实业务数据而非演示。
+- **交叉确认为真源**：后台审计日志显示 `auto_sync(127.0.0.1)` 每小时从该表导入、`/api/settings` 的 sharedUrl 指向同一 Sheet。
+- 注意：`/edit` 页即返回 200 但会跳 `accounts.google.com` 登录（表只读），**不能**用 edit 页 200 当"可写"证据；能导出 CSV 即证明泄露成立。
+
+## 五、危害与后续用途（只做只读）
+- 拿到：全量会员名册（姓名/手机号/会员ID/性别/等级）+ 资金（首存/帐户余额/理财余额）+ 分销关（上级ID/上级属性）+ 内部号清单。
+- 用途：内部号清单 → 定向找管理员/站长自控账号做凭据复用与社工；上级ID 关 → 分销体系测绘；会员ID/手机号 → 撞库/密码复用验证的输入源。
+- 严禁：修改/发布该表、批量骚扰会员、使用 PII 做非授权操作。
+
+## 六、失败常见原因
+- gid 不对 → 返回只有表头或空表；从 URL `#gid=` 取正确值，或对 0..N 逐个试。
+- 表已设为"仅共享者可见" → gviz 返回 403/HTML 登录页；此路不通，改走其他泄露面。
+- 本机代理 fake-ip/系统代理拦截 `docs.google.com` → 加 `--noproxy '*'` 或显式指定可出网代理出口。
+- 把 `pub?output=csv` 与 `gviz/tq?tqx=out:csv` 混用参数 → 两种接口参数不同，别混。
+- 表格过大被分页 → gviz 默认全量返回，若被截断分 tab（gid）分别拉。

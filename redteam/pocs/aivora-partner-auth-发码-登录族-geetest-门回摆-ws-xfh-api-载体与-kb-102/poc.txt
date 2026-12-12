@@ -1,0 +1,23 @@
+# 复现（阴性标定）
+
+POST https://ws.aivora.com/partners/api/auth/send_verification_code
+Host: ws.aivora.com
+X-Forwarded-Host: api.aivora.com
+Content-Type: application/json
+
+{"account":"<自控箱>@<域>","password":"<64位sha1>","verificationType":"LoginCodeValidate","messageType":"EMAIL","language":"en_US"}
+
+→ HTTP 200 / 73B / sha1 a1dcf815196d412d
+{"msg":"ValidateCodeError","code":10000,"detailMsg":"滑动验证错误"}
+
+对照矩阵（13 发，除注明外全部逐字节同锚 73B）：
+- {} → 200/99B {"msg":"SendEmailParamsNotNull","code":10014}
+- 无 password / UnlockGoogleValidate / BindGoogleValidate / SMS / direct partners / direct api / XFH:partners(405 nginx) / 伪 v4 四元组 / 伪 v3 键 / XFF 127.0.0.1、172.17.0.1、10.0.0.1
+- GET https://partners.aivora.com/api/code → 200/75B {"code":200,"data":"762bb553ca290f8a8e18e9e546797774"}
+- POST /partners/api/auth/google_status {} → 200/73B 同一 ValidateCodeError
+
+# 判据
+只有当出现 200/35B {"code":200,"msg":null,"data":null} 且自控箱实收 subject "Login Verification" 时，才说明门已回摆/被绕过。
+
+# 回检条件
+极验开关回摆、现解真实 GeeTest v4 四元组（i63989/v4real/autosolve.py，注意 #68482/#68500 卡在选择器）、或新增免验证码发信模板。

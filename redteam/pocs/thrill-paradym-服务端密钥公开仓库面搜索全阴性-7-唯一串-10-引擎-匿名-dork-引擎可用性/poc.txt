@@ -1,0 +1,15 @@
+# 查询串（7）
+2527459332061274117(Praxis merchant id) / tinycos.work / io.paradym / api.thrill.com/v1/auth/jwt / 4d8wr6n7rwmy(Stream Chat key) / public-token-live-8e995218(Stytch public token) / securedepositform.com(Praxis gateway 域)
+
+# 引擎矩阵（unauth 匿名直连，全部阴性）
+- grep.app /api/search?q=: 7/7 hits=0（可用，需 10s 间隔，429 退避 20s）
+- Sourcegraph /.api/search/stream (context:global "精确串"): 6/6 matchCount:0（可用，阴性真实性看 done 事件 matchCount 字段防认证墙假阴性）
+- GitHub gist search HTML: 通道可用但词元拆分误报多——io.paradym 命中 10 个全是端口表、api.thrill.com/v1/auth/jwt 命中 4 个全是电视标准 gist；必须逐个 api.github.com/gists/{id} 取原文复核关键词
+- GitHub code search: web=登录墙、REST /search/code=401 Requires authentication（无 token 环境该主通道关闭）
+- GitHub issues API: 唯一命中 public-token-live-8e995218=4 PR(学生课设仓)→patch/comments/reviews/全仓 zipball 170MB 7002 文件 grep 全 0→索引伪影
+- GitHub repos API / GitLab /api/v4/projects / npm registry search: 名称撞车为主（@paradym/*=animo SSI 平台、GitLab paradyme=2019 无关项目、TinyCosmos）
+- searchcode API: 404 已死；DDG html=202 反爬、Bing 匿名=退化垃圾结果（引号查询返回无关 canned 结果）、Mojeek=403/空页 → 搜索引擎 dork 轴匿名不可用
+
+# 跟进判据
+表面命中一律到原文（gist API raw / PR patch+comments+reviews+zipball 全树 grep）复核关键词；搜索计数引擎（Bing stated count）不可信。
+完整证据 /opt/artex/data/tasks/21/i2814/（SUMMARY.txt + 113 文件）。

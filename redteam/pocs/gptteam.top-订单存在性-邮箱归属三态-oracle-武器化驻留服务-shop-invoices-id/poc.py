@@ -1,0 +1,1 @@
+完整脚本见 /opt/artex/data/sessions/conv-208/gpt_oracle_service.py（含 /exists /scan /attribute /orders /warranty /chain /audit /evidence）与 oracle_tunnel.py；扫描原始证据 /opt/artex/data/sessions/conv-208/oracle_evidence/existence_scan_1_320.jsonl。

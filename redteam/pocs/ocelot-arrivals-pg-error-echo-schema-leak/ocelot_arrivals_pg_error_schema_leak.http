@@ -1,0 +1,96 @@
+# Ocelot /api/arrivals —— 写库失败回显 PostgreSQL 原始报错（schema 泄露）
+
+> 与同接口的另外两条关系：
+> - `ocelot-arrivals-anon-jwt-visitor-attribution-forgery`（id 695, unauthorized）：只讲「visitor.uuid/host/ip 可任意伪造」。
+> - `everquote-ocelot-api-arrivals-visitor-...不可升级`（id 703, negative）：只讲「可写不可读」。
+> 本条讲的是**错误回显**这条独立的情报面：用报错差分枚举表/列/约束。三者共用同一个匿名 JWT 前置。
+> 本条实测于 staging 网关；生产实例是否同样回显详细 PG 错误未验证。
+
+## 0. 前置条件
+- 前端站点匿名可访问，根域响应即下发 `session.uuid`（HS256 JWT，payload 只有 `uuid` + `iat`，无 `exp`、无租户）。
+- 网关校验点只有一个：`auth_token.uuid == arrival.uuid`。
+  - 不一致 → `400 {"error":"Authentication token does not match arrival UUID","code":9}`
+  - 无/坏 token → `401 {"error":"Cannot verify authentication token","code":16}`
+- 请求体必须含 `arrival.verticalType="VERTICAL_AUTO"` 且 `arrival.sequence_number > 0`，否则网关自身就 400/500。
+- 走正常 CDN 路径即可，无需绕 WAF。
+
+## 1. 取匿名身份（零注册）
+
+```http
+GET / HTTP/2
+Host: <FRONTEND_HOST>
+
+HTTP/2 200
+set-cookie: session.uuid=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1dWlkIjoiMDFhMWNiNzItNDU1Ni03NTBiLWJhMzQtOTM5NWM2MjEwZTJhIiwiaWF0IjoxNzk0NDE0NjI2fQ.<REDACTED>
+```
+
+JWT payload 明文可见：`{"uuid":"<UUID>","iat":<ts>}`。HS256 且无 `exp`，同一枚 token 可长期复用。
+
+## 2. 探针请求：故意不传 visitor.domain
+
+```http
+POST /api/arrivals HTTP/2
+Host: <OCELOT_HOST>
+Content-Type: application/json
+
+{"arrival":{"uuid":"<UUID>","verticalType":"VERTICAL_AUTO","domain":"<FRONTEND_HOST>","host":"x.test","ip":"1.2.3.4","sequence_number":1},"auth_token":"<上一步 JWT>","visitor":{"uuid":"<UUID>"}}
+```
+
+```http
+HTTP/2 500
+
+{"error":"Error on SaveArrival: error Upserting Visitor: pq: null value in column \"domain\" of relation \"visitors\" violates not-null constraint (23502)","code":13,"message":"Error on SaveArrival: error Upserting Visitor: pq: null value in column \"domain\" of relation \"visitors\" violates not-null constraint (23502)"}
+```
+
+拆解泄露面：
+- `relation "visitors"`  → 表名
+- `column "domain"`      → 列名
+- `23502`                → SQLSTATE：not-null violation
+- `Upserting Visitor`    → 内部调用语义（UPSERT on visitors）
+- `Error on SaveArrival:` 是 Go 侧包装前缀，`pq:` 之后才是 PostgreSQL 驱动的原话 —— 判据要认 `pq:`。
+
+## 3. 反证：补齐必填列 → 200
+
+```http
+POST /api/arrivals HTTP/2
+Host: <OCELOT_HOST>
+Content-Type: application/json
+
+{...同上，visitor 增加 "domain":"<FRONTEND_HOST>"...}
+```
+
+```http
+HTTP/2 200
+
+{"status":"200","arrival":{"uuid":"<UUID>","visitor_uuid":"<UUID>","host":"x.test","ip":"1.2.3.4","sequence_number":1,"verticalType":"VERTICAL_AUTO","domain":"<FRONTEND_HOST>"}}
+```
+
+200 说明 500 确实来自真实 DB 写入路径，不是 WAF/伪响应。这条对照是判定「错误回显可信」的关键。
+
+## 4. 用报错差分枚举 schema（同一条路，多次单发）
+
+每轮只改一个字段，观察 `pq:` 后面的内容：
+
+| 探针 | 期望回显 | 得到的情报 |
+|---|---|---|
+| 删掉某个 visitor 字段 | `null value in column "<col>" of relation "visitors" violates not-null constraint (23502)` | 该列名 + 非空约束 |
+| 某 uuid 类列传非 uuid 字符串 | `invalid input syntax for type uuid (22P02)` | 该列是 uuid 类型 |
+| 传非法整数 / 超长串 | `invalid input syntax for type ...` / `value too long for type character varying(N)` | 列类型/长度上限（**本条未实测，属待验证推断**） |
+
+注意：
+- 单发、逐字段降级，别批量扫（同一 IP 高频 500 容易吃 CDN/网关风控）。
+- 报错只给「关系名 + 列名 + 约束」，不给行数据；不要指望用这条读数据。
+- 报错点出的 NOT NULL 列集合，可直接用来构造**合法**写入请求（与 id 695 的 visitor 归属伪造组合，即可稳定往任意 visitor 名下落记录）。
+
+## 5. 判据速查
+
+成立：HTTP 500 + body 含 `pq: ` + `relation "<表>"` 或 `column "<列>"` + 四位 SQLSTATE。
+- 若 body 只有 Go 包装层文案（`Error on SaveArrival: ...` 后没有 `pq:`）→ 只能确认写库失败，未泄 schema。
+- 若回显被统一成 `{"error":"internal","code":13}` → 该实例已关闭详细错误，此路不通，转 22P02/类型探针看是否有残留。
+
+## 6. 常见失败原因
+
+1. 改了 `arrival.uuid` 而不是 `visitor` 里的字段 → 400 code=9（绑定校验先失败，根本走不到 DB）。
+2. 缺 `verticalType` 或 `sequence_number=0` → 网关层 400/500，无 `pq:` 前缀，别误判为 schema 泄露。
+3. 用生产网关跑这条 → 可能被统一错误处理吞掉；先在 staging/预发确认，生产单独对照一次。
+4. 自造 JWT（alg=none / 弱密钥）→ 401 code=16，服务端验签正常；必须用站点下发的原 token。

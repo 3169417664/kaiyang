@@ -1,0 +1,6 @@
+前提：epay 渠道 merchant_key 弱（如 "x"），pid 已知（超管 /api/v1/admin/payment-channels 明文导出，见条目 2079）。
+1) 找一张 pending/expired epay 支付单的 gateway_order_no（DJP…）与金额（超管 /api/v1/admin/payments）。
+2) 离线签名：p={pid,type, out_trade_no=gateway_order_no, trade_no=自造, trade_status=TRADE_SUCCESS, name=x, money=金额}；sign=md5('&'.join(f'{k}={v}' for k,v in sorted(p) if v)+KEY)，sign_type=MD5。金额按 decimal 比较，"15" 与 "15.00" 等价。
+3) POST /api/v1/payments/callback（application/x-www-form-urlencoded）→ 200 "success"；坏签名回 "fail"（先跑阴性对照确认验签活着）。
+4) 效果：payment 翻 success、订单翻 paid、auto 类 fulfillment 触发卡密预留/交付。
+注意：source 的直接利用已由 worker 完成；只对授权目标使用；占位测试卡密环境下"薅到"的可能只是测试数据，用 /api/v1/admin/card-secrets?product_id=&status=available 先验货架。

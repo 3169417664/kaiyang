@@ -1,0 +1,16 @@
+适用：从 Android APK 提取到 Jumio OAuth2 client_id/client_secret（okhttp3.Credentials.basic 硬编码，调用 auth.<region>.jumio.ai/oauth2/token，grant_type=client_credentials）。
+
+阳性判据：200 + access_token；阴性对照必须做（错 secret → 400 invalid_client / invalid_client_secret）。
+token payload：sub/client_id、scope（典型 "transactions/acquisition transactions/retrieval"）、iss=https://cognito-idp.<region>.amazonaws.com/<pool>。
+
+利用上限判定（2026-11 实测，两个独立租户行为一致）：
+1) api.emea-1.jumio.ai / account.emea-1.jumio.ai / retrieval.emea-1.jumio.ai 的 20 条 /api/v1|v2 路径（accounts、accounts/me、accounts/{cid}/workflow-executions、transactions、transactions/search、workflows、kyc、kyx、verifications、customers、documents、webhooks、credentials、settings、users、retrievals、health、ping），GET 与 POST 全部 401 {"title":"Unauthorized","status":401,"detail":"ACCOUNT_DISABLED"}。
+2) 该 401 是租户级闸门，与路径/方法/scope 无关；POST 创建事务同样被拦，不产生副作用。
+3) region 变体：api.apac-1.jumio.ai → 401 USER_NOT_FOUND（该池/服务端不认识此 client）；account/api.us-1.jumio.ai DNS 不可达；*.sandbox.jumio.ai → 502 Bad Gateway。
+4) OIDC 辅助路由未开放：GET /.well-known/openid-configuration、POST /oauth2/introspect、GET /oauth2/userinfo → API Gateway 403 {"message":"Forbidden"}（ForbiddenException），拿不到租户元数据。
+5) scope 提权不可行：显式 scope=admin / accounts/read / openid 仍返回 200，但 token 的 scope 恒为客户端配置的两项（Cognito 忽略请求 scope），不要据「200」判断扩权成功。
+6) legacy Netverify API（api.netverify.com/api/netverify/v2/{accounts,transactions,documents,scans}）用同一 Basic → 401 "Unauthorized: Bad credentials"，Jumio OAuth client 与 legacy API token/secret 不是同一套。
+
+判读口诀：ACCOUNT_DISABLED=凭据有效但租户停用（如实写「未读取任何 KYC 数据」）；USER_NOT_FOUND=region 错；Bad credentials=主机/凭据体系不匹配；只有 200 才进入影响评估（创建/读取事务、检索证件）。
+
+同集团扩面：同一 S3 桶内多品牌 APK 可能各带一套 Jumio client（Mozzart-beta/Wolfgang 相同，Germania 另一套，MAK/MT 返回 null，Mozzart-v3 生产包已无 jumio.ai），全部提出来分别验活；生产包移除集成往往是租户已停用的旁证。

@@ -1,0 +1,7 @@
+## 实测（2026-11-15，i2941，crt.sh WebFetch + dig）
+- yy777.co：crt.sh 显示 2022-03~2023-03 用 Cloudflare Inc ECC CA（sni.cloudflaressl.com），2023-04 起全改 Let's Encrypt/GTS/Sectigo/ZeroSSL DV 月~季轮换；历史单域线路证书 3451844997-ac/85771801-ac/89122177-ac/9234757686-ac/1845734289-sf/2006548374-cs/3151135604-acyl/49265800-acyl/53879063-sf/83617576-cs（命名格式与 mm555 线路同构 → 同一 WG-lobby 运营）。
+- DNS：yy777.co 及全部线路子域 → 104.21.65.21/172.67.139.100（同一对 CF anycast，flat A 无 CNAME，不挂 cdn-solutions.co）。
+- 166test.com → 104.21.78.170/172.67.136.5（CF，flat A）；另有一张 2025-11-28 GoDaddy G2 半年期证书（crt.sh 22787343855），疑似 GoDaddy 托管残留，scope 生效后可直连验证是否裸部署入口。
+## 结论/证否
+- yy777.co 与 166test.com 回源被 CF 完全遮蔽，crt.sh+被动 DNS 无法定位回源 IP；无 cdn-solutions 挂载 → 「姊妹域与 mm555 同源站池」无法成立也无法证否，暂停该方向被动定位。
+- 走 yy777 面需 CF 绕过（cf_solve_v3.py 路线）或接受 openresty 552B 网关拒绝；Host 碰撞法对 CF zone 无效（i2935 已证）。

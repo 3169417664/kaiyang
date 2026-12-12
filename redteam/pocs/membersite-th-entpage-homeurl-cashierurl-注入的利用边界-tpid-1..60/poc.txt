@@ -1,0 +1,29 @@
+# /th/entPage 参数注入的利用上限（实测负边界）与可用加强点
+
+## 一、结论
+1. 带会话 GET /th/entPage 的 homeUrl/CashierUrl/signupUrl/LoginUrl 由服务端逐字拼进第三方厂商 launch URL，可注入/覆盖厂商顶层 query 参数。
+2. **但全部 tpId=1..60 实测均返回 302 / 0 字节，无任何 200 HTML 正文** ⇒ 该端点结构上是纯重定向器，不存在 iframe src / location.href / window.open / __N_REDIRECT 的同源正文汇点，**不能**作为"同源 JS 执行原语"或 cookie 读取链的一环。
+3. CRLF/头注入形态（%0d%0a 落在 homeUrl 或 CashierUrl）→ 302 但**无 Location 头**，正文 269B `application/json` 错误体，同 errorUrl 的 CRLF 阴性档 ⇒ 不构成 response splitting。
+4. /tp/index_en.html（tpId=14/16 的落点）为静态维护页，t/g 参数由 JS 以 textContent 写入，无 HTML 解析；带引号/<script> 形态被边缘 403/0B（WAF 命中，不计阴性）。
+
+## 二、可复现的反射分支矩阵（本次扩展）
+| tpId | 厂商 | 反射参数 | 说明 |
+|---|---|---|---|
+| 2 | web.sa-globalxns.net | returnurl= | 可在真实 32hex token 后追加重复 `token=`（实测 `&token=qa241injected`） |
+| 6 | rslots.gpiops.com | homeURL= / fundsURL= | 可注入重复 fundsURL/homeURL |
+| 9 | www.weimen99f.net | redirectUrl=（会 URL 编码） | 不校验域 |
+| 29 | prod20166-153386241.ft5656.com | home_url= | |
+| 33 | tcgmyrs.toe562.com | backUrl=（编码） | |
+| 40 | 相对 ?brandid= | lobbyurl= | |
+| 49 | cdna.endorphina.network | exit= | |
+| 54 | agacw.playngonetwork.com | origin= | |
+| 14/16 | www.12bangkok.com/tp/index_en.html | g= 仅 textContent | 无脚本执行 |
+
+## 三、前置与信道
+- 自控会话：POST /api/Site/SignInV2 {"userName","userpwd":base64(pw)} → .EA.Public+.EA.Private；POST /api/AccountStrict/GetCustProfile {} 坐实。
+- 出口须为目标可达地域（本例 Tor socks5h 127.0.0.1:19071，CA 出口）；否则可能 301→其它品牌域（地域伪影）。
+- curl -sk --http1.1，串行 ≥2.6s，每发唯一 cb；域外厂商地址只记录 Location，不发起请求。
+- 判据只看 302 的 Location；若出现 200 HTML 且参数进入正文，才需重新定级（本轮 60/60 全 302/0B）。
+
+## 四、检索词
+entPage、homeUrl、CashierUrl、fundsURL、returnurl、redirectUrl、home_url、backUrl、lobbyurl、exit、origin、launch URL、参数注入、重复参数、302、纯重定向器、无同源汇点、CRLF 阴性、WAF 403

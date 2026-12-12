@@ -1,0 +1,46 @@
+GET /protec/backend/v2/api-docs HTTP/2
+Host: agro.example.com
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36
+Accept: */*
+
+=== HTTP/2 200 ===
+content-type: application/json
+content-length: 263503
+
+{"swagger":"2.0",
+ "info":{"title":"Projeto Rural 3",
+         "contact":{"name":"Sicredi","url":"www.sicredi.com.br","email":"<REDACTED_EMAIL>"}},
+ "host":"protec-back.<env>.<corp-domain>",     # 内部后端主机名，未在公网 DNS 暴露
+ "basePath":"/",
+ "paths":{ /* 208 项 */ },
+ "definitions":{ /* 199 项 */ }}
+# securityDefinitions: 缺失（文档未声明任何鉴权方案）
+
+--- 抽取结果（2026-11-13 实取）---
+title = "Projeto Rural 3"
+host  = 内部后端主机名（protec-back.prd.<corp-domain>）
+paths = 208, definitions = 199, securityDefinitions = None
+高价值端点样例（均已脱敏为客户名无关形式）：
+  GET  /v1/tecnicos/{cpfCnpj}/conta/{idCooperativa}      -> 按 CPF/CNPJ + 合作社查账户
+  GET  /v1/tecnicos/{cpfCnpj}/contas/{codigoCooperativa}
+  GET  /v1/produtores/{id}                               -> 农村生产者档案
+  GET  /v1/produtores/{id}/rendas/efetivas               -> 实际收入
+  GET  /v1/produtor-rural/{idProdutorRural}/renda-efetiva
+  GET  /v1/produtores/{idProdutorRural}/projetos-tecnicos/quantidade
+  PATCH /v1/usuarios                                     -> 写面
+  /v1/acompanhamento/ocorrencia-tipo, /v1/atividades,
+  /v1/categorias-item-orcamento/{...}/objetivos-item-orcamento, /v1/configuracao,
+  /v1/cooperativas, /v1/estimativa-producao/validar-vinculo-produtor-projeto
+
+--- 对照实验（证明文档面开放 ≠ 数据面开放）---
+GET /protec/backend/v1/configuracao  HTTP/2 401  www-authenticate: Bearer  len=0
+GET /protec/backend/v1/estados       HTTP/2 401  www-authenticate: Bearer  len=0
+GET /protec/backend/v1/cooperativas  HTTP/2 401  www-authenticate: Bearer  len=0
+
+--- 复现脚本 ---
+HOST=agro.example.com
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
+curl -sS --noproxy '*' -A "$UA" -o api-docs.json \
+     -w '%{http_code} %{content_type} %{size_download}\n' \
+     "https://$HOST/protec/backend/v2/api-docs"
+python3 -c "import json;d=json.load(open('api-docs.json'));print(d['info']['title'],d.get('host'),len(d['paths']),len(d.get('definitions',{})),d.get('securityDefinitions'))"

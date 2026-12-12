@@ -1,0 +1,27 @@
+【facade/ignition 2.5.2 RunnableSolution 全清单（src/Solutions/ 实测 grep）】
+1. MakeViewVariableOptionalSolution —— run(): makeOptional() 通过则 file_put_contents($viewFile, $output)
+   isSafePath(L74-84) 仅判 startsWith(['/','./']) && endsWith('.blade.php')，不限目录；
+   真门槛是 L95-101 token_get_all 双份编译比对，不一致就 return false（这才是"200/0B 空 body"的真因）。
+2. GenerateAppKeySolution —— 调 Artisan key:generate，重写 APP_KEY ⇒ 全部会话/加密数据失效（破坏性）
+3. RunMigrationsSolution —— 调 Artisan migrate，改数据库结构（破坏性）
+4. UseDefaultValetDbCredentialsSolution —— run() 无参数，硬编码：
+      ensureLineExists('DB_USERNAME','root'); ensureLineExists('DB_PASSWORD','');
+   ensureLineExists 用 Str::startsWith($envLine,$key) 逐行改写后 file_put_contents 整文件重写 base_path('.env')
+5. LivewireDiscoverSolution —— app(LivewireComponentsFinder::class)->build()，目标没装 Livewire 时会抛异常
+
+【Controller / Request 逻辑（src/Http/Controllers/ExecuteSolutionController.php + src/Http/Requests/ExecuteSolutionRequest.php）】
+  $solution = $request->getRunnableSolution();  $solution->run($request->getParameters());  return response('');
+  getSolutionForClass(): class_exists + in_array(Solution::class, class_implements())
+    类不存在或未实现 Solution → abort(404, 'Solution could not be found')
+    未实现 RunnableSolution  → abort(404, 'Runnable solution could not be found')
+⇒ 无任何类名白名单；任何实现 RunnableSolution 的类（含目标 vendor 下其它包或 App\ 命名空间的自定义类）都可被匿名调用。
+
+【意图里常见误判的两点】
+· "UseDefaultValueSolution" 在 2.5.2 中不存在，真名是 UseDefaultValetDbCredentialsSolution。
+· SuggestCorrectVariableNameSolution / SuggestImportSolution / SuggestUsingCorrectDbNameSolution /
+  MissingPackageSolution 只实现 Solution 接口、没有 run()，不构成写原语（命中也是 404 Runnable solution could not be found）。
+
+【HTTP/2 方法改写坑（本族目标实测）】
+同一条 payload：HTTP/2 → 404 MethodNotAllowedHttpException("The GET method is not supported for this route")；
+               --http1.1 → 200/0B 且真实执行。
+不存在的类名在 HTTP/2 分支返回的同样是被改写后的 404，所以该分支不能用作类存在性判据。

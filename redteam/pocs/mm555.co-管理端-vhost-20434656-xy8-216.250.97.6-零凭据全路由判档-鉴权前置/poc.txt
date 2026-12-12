@@ -1,0 +1,31 @@
+# 离线抽取的两套构建
+- i3355b/adminscript.js = 67430B md5 2a01ea6e03c2c94d18abbdf891761cf6（用户线；i3123/i3176/i3005/admpath/i3635 同 md5）
+- i3241b/adminscript.min.js = 60596B md5 f33c86b995986a3a0d7fdd1449aeb78e（管理线；i3269/i3180/i3182/ad.js 同源）
+- i3123/layout.min.js 288669B、i3355b/pagerscript.js 41132B
+
+# 路由表（url:/_root+ 字面量 + 调用形态）
+/System/SysConfig (GET, ReturnUrl)
+/System/Index (GET)
+/OddsManagement/Index (iframe GET; page=HistoryOdds, lotteryType, svrUrlID)
+/ReportNew/BetZcView (jQuery .load(url,data) → POST; Id, lot, qishuDate, duplexType)
+/ReportNew/BetDuplexDetailView (POST; Id, lot, qishuDate)
+/OuterReportNew/BetZcView, /OuterReportNew/BetDuplexDetailView (POST; +topAgentId)
+/Member/Online (ajax POST, 也吃 GET; _urlParams,_) → 无会话返回 81B State:-2
+/Member/RefleshToken (loginId, uid)
+/Agent/GetWaring?_ → 无会话 81B State:-2
+/Cash/Message?_, /Cash/UnCheckedTransfer?AcType=
+/ResultHistory/Index?lotteryType=&page=, /GameRule/Index?page=
+/Notices/Msg|WarningNotification|notification|GetNoticeHis
+/Home/ServerTime?_, /Home/GetHK6Notice, /Home/RedirectLink?LotteryType=
+/PlaceBet/GetCurrentInstall|QueryResult|Topbetlist?lotteryType=
+/OutSite/Recycle|Transfer|Balance|LoadMainAmount
+
+# 线上判档（Host: 20434656-xy8.mm555.co → 216.250.97.6，无 Cookie，只 GET）
+302 → /Member/Login?ReturnUrl=<原路径>：/System/SysConfig, /System/Index, /OddsManagement/Index?page=HistoryOdds&lotteryType=HK6, /ReportNew/BetZcView?Id=1, /ReportNew/BetDuplexDetailView?Id=1, /ResultHistory/Index, /Notices/GetNoticeHis
+200 但 81B {"State":-2,...会话已经超时...}：/Member/Online, /Agent/GetWaring?_=1（md5 3db3065bcdb4ac35d893eaf40d816f91；头 X-RateLimit-Limit:150/Window:60）
+404/0B：/OuterReportNew/BetZcView?Id=1, /Cash/UnCheckedTransfer?AcType=1, /api/System/User
+未定档（跨 4 出口 3-4 次 000 / 25-40s 无响应，非 404）：/GameRule/Index, /Home/ServerTime, /Notices/Msg
+异常观察：GET / 根路径在 3 条不同出口上均 25-30s 超时 000（同 vhost 其他路径正常），未归因。
+
+# 线索
+/api/System/User 路径形态出现在 29931944-frf2.mm555.co 的 CF 挑战 URL（i3206/b_C2_p0*.bin 的 cUPMDTk），但本 vhost 上 404 —— 该 /api/* Web API 面可能存在于 frf2，需单独判型。

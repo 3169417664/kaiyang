@@ -1,0 +1,90 @@
+# 静态站根目录残留 README.md → 内部运维文档非预期公开
+
+## 一句话价值
+一个纯静态前台站的站点根目录里残留了给运维/开发看的 README.md，匿名可读，直接把**web 根、后端服务代码路径、备份脚本路径、nginx 站点配置名与 SSI 开关状态、受 internal 保护的模板目录**全部交出来。这类文档不是"低危页面"，它是后续 **SSI 注入 → 文件读取/命令执行** 与 **备份/数据库定位** 的精准地图。
+
+## 前置条件
+- 目标为 nginx（或任何静态托管）站点，站点根目录 = 仓库根目录，构建/部署时把 README、部署说明一起发布上去。
+- 无需任何凭据：零账号 / 零 Cookie / 零 Token / 零 Authorization。
+- 能解析目标域名，或已知源站 IP（用 `--connect-to` 钉住，避免 CDN/代理干扰）。
+- **全程直连**：`curl --noproxy '*'` 或 `--connect-to` 到源站。走本地/平台 mitm 代理会改写响应或不被录制，是本类目标最常见的假阴性来源。
+
+## 复现步骤
+
+### 0) 先建两条基线（缺这一步就会把 SPA 兜底误判成"泄露"）
+```bash
+T=https://<目标域名>; IP=<源站IP>
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+C=(--noproxy '*' -k -A "$UA")
+
+# 不存在路径 → nginx 统一 404 的字节数与 md5
+curl -sS "${C[@]}" -o /tmp/b404 -w 'baseline404=%{http_code}/%{size_download}\n' \
+  "$T/zz-no-such-path-$(date +%s)"; md5sum /tmp/b404
+
+# 根路径 → 正常首页 / SPA index 的字节数与 md5
+curl -sS "${C[@]}" -o /tmp/index -w 'index=%{http_code}/%{size_download}\n' "$T/"; md5sum /tmp/index
+```
+
+### 1) 主判据：匿名 GET /README.md
+```bash
+curl -sS "${C[@]}" --connect-to <目标域名>:443:$IP:443 \
+  -D hdr_readme.txt -o readme_body.bin \
+  -w 'HTTP=%{http_code} SIZE=%{size_download} CT=%{content_type}\n' \
+  "$T/README.md"
+md5sum readme_body.bin
+head -60 readme_body.bin
+```
+
+**命中判据（三条同时成立）**
+1. `HTTP 200`，且 `content-length` / `size_download` 与 404 基线、SPA index **都不同形**（本例：2227B vs 404 基线 548B vs index 33311B）。
+2. 响应体是**可读的 Markdown 运维文档**（不是登录页、不是 HTML 报错页、不是 SPA 兜底 index）。常见 `content-type: application/octet-stream`（nginx 按未知类型直出），这不影响判定。
+3. 文档里的断言能被站点其它行为**交叉兑现**（见第 3 步），证明它是真实运维文档而非伪造/蜜罐页。
+
+### 2) 扩面：同类残留文档串行探测
+```bash
+for p in /README.md /readme.md /CHANGELOG.md /DEPLOY.md /docs/ /nginx.conf /docker-compose.yml; do
+  curl -sS "${C[@]}" -o /tmp/o -w "$p %{http_code} %{size_download}B " "$T$p"
+  md5sum /tmp/o | cut -d' ' -f1
+  sleep 3
+done
+```
+判读：全部命中同一 md5 = 统一 404 兜底，**无暴露**；出现与 404 基线不同 md5 的 200，才是独立静态文件。注意大小写敏感（`/README.md` 与 `/readme.md` 在 Linux 上不是同一文件）。
+
+### 3) 把文档内容兑现成事实（强烈建议做，决定报告可信度）
+```bash
+# 文档称「partials 目录配了 internal，外部访问 404」→ 应真的 404 且与 404 基线逐字节一致
+curl -sS "${C[@]}" -o /tmp/p -w 'partials=%{http_code}/%{size_download}\n' "$T/partials/topbar.html"
+md5sum /tmp/p
+
+# 文档称「/pay 由后端 Node 渲染并复用同一 topbar 模板」→ 页面里应能 grep 到模板特征串
+curl -sS "${C[@]}" "$T/pay" | grep -c '<模板特征串>'
+```
+
+## 从文档里应当提取什么（每条都能直接接下一步）
+- **web 根绝对路径**（如 `/var/www/<site>`）：给任意文件读取、路径穿越、日志投毒、上传落地定位用。
+- **后端服务代码路径**（如 `/opt/<svc>-pay`）：说明同机还有另一个仓库/进程，是横向与源码审计的入口。
+- **备份脚本路径**（如 `/usr/local/bin/<site>-backup.sh`）：备份产物通常落在固定目录、且往往权限更松，是数据库/凭证的常见旁路。
+- **nginx 站点配置名**（如 `<site>.conf`）：配合配置泄露/包含类漏洞可精准取文件。
+- **SSI 开关**（`location /` 里 `ssi on`）：意味着任何能写入本站静态文件或能控制 `<!--#include -->`/`<!--#exec -->` 内容的点，都可升级为文件读取或命令执行。**这是本类文档泄露最值钱的一条**。
+- **受 `internal` 保护的模板路径**（如 `/partials/topbar.html`）：它本身外部 404，但它明确告诉你"include 目标在哪"，配合 SSI 注入即为稳定的读文件原语。
+- 顺手记录：`last-modified` / `etag` 可作为"该文档是否长期在线"的时间证据。
+
+## 失败/常见误判原因
+| 现象 | 原因 |
+|---|---|
+| 任意路径都 200 且 body 相同 | 前端 SPA 的 catch-all 兜底（或 `try_files ... /index.html`）。**必须比 md5 与字节数**，不是看状态码 |
+| 200 但 `text/html` 且是登录页 | 命中后台路由/WAF 拦截页，不是静态文档 |
+| `/README.md` 404 但 `/readme.md` 200 | Linux 大小写敏感，逐个试，别只试一种写法 |
+| 代理出口下恒 404 / 000 | 走平台 mitm 代理被改写或 TLS 被切；改 `--noproxy '*'` 直连源站，必要时 `--connect-to`/`--resolve` 钉 IP |
+| 一上来就连发十几个文档名全 404 | 可能触发 WAF 归一化；串行 ≥3s，并保留 404 基线 md5 做对照 |
+| 文档内容与站点不符 | 可能是历史残留/别的 vhost 的 README（多站点同根），用第 3 步交叉验证；对不上就不要当成本站证据 |
+
+## 修复建议
+- 部署流程里显式排除 `README*`、`*.md`、`docs/`、`DEPLOY*`、`nginx.conf`、`docker-compose*`、`.git/`；静态根目录只放构建产物。
+- nginx 对 `\.(md|markdown|conf|sh|yml|yaml|bak|sql|log)$` 统一 `deny all` 或 `return 404`。
+- 若确实需要 SSI，至少不要对可写目录开启；`internal` 只保护不被直接访问，不保护被 include 的内容。
+- 关闭 `server_tokens`，避免 404/错误页泄露版本。
+
+## 关联
+- 同类打法（外部来源模板，未实测）：`nuclei-readme-md`（README.md file disclosure）。
+- 本目标的后续链路：SSI 注入（`ssi on` + 可写静态点）、`/opt/<svc>-pay` 源码审计、`/usr/local/bin/<site>-backup.sh` 指向的备份产物。

@@ -1,0 +1,35 @@
+# hdmall /findGoodsList — pageSize 负值触发的 SQL/Mapper 结构泄露
+
+## 原始请求（零凭据）
+POST https://<HOST>/findGoodsList?goodsName=test&goodsNo=&goodsType=1&pageSize=-1&pageNo=1 HTTP/1.1
+Host: <HOST>
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+Accept: */*
+Content-Length: 0
+
+## 响应（HTTP/1.1 500 Internal Server Error，1474B）
+{
+  "timestamp": "...",
+  "status": 500,
+  "error": "Internal Server Error",
+  "exception": "org.springframework.jdbc.BadSqlGrammarException",
+  "message": "### Error querying database.  Cause: com.mysql.jdbc.exceptions.jdbc4.MySQLSyntaxErrorException ...\n### The error may exist in com/kef/mapper/x/MallGoodsMapperX.xml\n### The error involve com.kef.mapper.x.MallGoodsMapperX.findMallGoodsList-Inline\n### SQL: SELECT m.id, m.goods_no, m.goods_name, m.main_image, m.list_image, m.goods_type, m.goods_title, m.goods_subtitle, m.market_price, m.goods_status, m.goods_desc, m.goods_addr FROM mall_goods m WHERE 1 = 1 and (m.goods_name LIKE ? or m.goods_subtitle LIKE ?) and m.goods_status = ? and m.goods_type = ? ORDER BY m.insert_time DESC LIMIT ?,?",
+  "path": "/findGoodsList"
+}
+
+## 从响应里提取到的情报
+- DB 类型：MySQL（Cause 为 com.mysql.jdbc.exceptions.jdbc4.MySQLSyntaxErrorException）
+- 表：mall_goods，字段 12 个（id, goods_no, goods_name, main_image, list_image, goods_type,
+  goods_title, goods_subtitle, market_price, goods_status, goods_desc, goods_addr）
+- ORM：MyBatis，mapper 资源 com/kef/mapper/x/MallGoodsMapperX.xml，
+  命名空间/接口 com.kef.mapper.x.MallGoodsMapperX，语句 id findMallGoodsList-Inline
+- 分页：物理分页 LIMIT ?,? + ORDER BY m.insert_time DESC
+- 触发点：pageSize=-1 → LIMIT 偏移/行数为负 → MySQL 语法错误 → 未捕获上抛
+
+## 关键判断
+SQL 中业务参数全部为 ? 占位符 ⇒ JDBC 预编译绑定，非拼接 ⇒ **本参数不构成 SQL 注入**。
+本条只按 info-expose（后端结构测绘）定性。
+
+## 反例/对照（用来给本条定界）
+- POST /findGoodsList?pageSize=2000 → 200 正常返回商品 JSON（同接口正常路径可用，说明 500 是参数驱动而非接口下线）
+- pageSize=1 / 1' / 1 AND 1=1 → SQL 文本位置仍为 ?，无结构变化 ⇒ 无注入

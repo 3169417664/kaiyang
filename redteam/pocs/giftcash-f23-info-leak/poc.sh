@@ -1,0 +1,1 @@
+openssl 比对：blackhawknetwork-key-prod 公钥 DER sha256 == 镜像 1-1.2-ea88d74 内 prod.crt 公钥 sha256；用该证书 TLS1.2 握手 api.blackhawknetwork.com 成功（HTTP 406），换成 pre-prod.crt 同主机握手失败（curl 000）

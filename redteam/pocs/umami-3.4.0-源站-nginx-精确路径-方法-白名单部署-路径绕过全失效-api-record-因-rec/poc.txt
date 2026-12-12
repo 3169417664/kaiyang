@@ -1,0 +1,13 @@
+实测放行集合（精确路径+方法，其余全 403 nginx 153B）：
+- GET /script.js（nginx 磁盘直供，200/4773B，ETag W/"12a5-1a0ad9a51d8"）
+- GET /_next/*（Next 静态与 404 页）
+- GET /share、/share/<slug>（Next share 页外壳，仅客户端再取 /api/share/<slug>）
+- GET /api/config（200 JSON: cloudMode/privateMode/sessionDeletionEnabled/telemetryDisabled/updatesDisabled）
+- GET /api/heartbeat
+- GET /api/share/<slug>（无效 slug 统一 404 {"message":"Not found"}）
+- GET+POST+OPTIONS /api/record；POST+OPTIONS /api/send
+反例：/api/config/ 尾斜杠 403、POST /api/config 403、POST /api/share 403 → 白名单非前缀而是精确+方法。
+绕过无效（均 403）：//、%2f、%61、%2e%2e、%252e%252e、%00(400)、./、大小写、`;`、`?`、/_next/../、/api/config/../、绝对 URI、X-Original-URL/X-Rewrite-URL/X-Forwarded-Prefix、换 Host（IP/localhost/127.0.0.1/_）。匹配语义：nginx 先解码再精确匹配、归一化点段，转发原始编码 URI，Next 不按解码后路由匹配。
+/api/record（CVE-2026-121582 同型）：POST /api/send 匿名签发 x-umami-cache JWT（claims websiteId/sessionId/visitId/type=cache，签发前校验网站存在）；record 只校验 JWT 内 sessionId/visitId 存在，写入目标取自 body.payload.website，未与 token.websiteId 绑定、未断言 type=cache。本实例目标站点 recorder_enabled=false → record 与 heatmap 均 200 {"ok":false,"reason":"recorder_disabled"}，无落库。若存在另一开启 recorder 的 website-id，即可匿名跨租户写 session_replay/heatmap。
+/_next/image：remotePatterns 未配置远端，仅同源相对 url；远端/协议相对/file:// 均 400，同源非图片返回 "isn't a valid image"，不能回显正文、不能改方法。
+版本：CURRENT_VERSION="3.4.0"（客户端 chunk），Next.js 16.3.4，nginx 1.31.8。

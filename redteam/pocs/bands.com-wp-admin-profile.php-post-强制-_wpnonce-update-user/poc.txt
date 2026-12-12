@@ -1,0 +1,20 @@
+# newuseremail 确认 token 会话语义矩阵（bands.com，2026-11-12）
+
+素材：自建订阅者 A(id=214)/B(id=215)，A 改邮箱到自控 mail.tm 信箱后邮件取到 /wp-admin/profile.php?newuseremail=<32hex>（测试前 A 页面显示 pending，token 未消费）。
+
+| 形态 | 结果 |
+|---|---|
+| 匿名 + token | 302 /wp-login.php?redirect_to=...&reauth=1（token 未消费） |
+| 匿名 + token + user_id=214 | 同上 302 wp-login |
+| B 会话 + A token（无 user_id） | 302 /wp-admin/profile.php?error=new-email（B 无 _new_email，不匹配） |
+| B 会话 + A token + user_id=214 | 500 "Sorry, you are not allowed to edit this user." |
+| B 会话 + A token + user_id=215 | 302 error=new-email |
+| B 会话 + user_id=214（无 token） | 500 同上（跨用户读被 edit_user 阻断） |
+| A 会话 + 自己 token + user_id=215 | 500 同上，且 A 的 pending 未被消费 |
+| A 会话 + 垃圾 hash | 302 error=new-email |
+| A 会话 + 自己 token（正控） | 302 /wp-admin/profile.php?updated=true；随后 email 落库改绑、pending 消失 |
+
+## 结论
+- token 与「当前登录用户」的 _new_email meta 绑定，确认目标从不取 user_id；user_id 非本人时在 newuseremail 处理前就被 edit_user 能力检查 500 拦掉。
+- 无跨会话/跨账号改邮箱原语，CSRF/接管链不成立。
+- pending 新邮箱只在本人 profile 明文回显，32hex 哈希仅邮件可得，页面/同源响应无泄露。

@@ -1,0 +1,51 @@
+# quotex.com 2FA 邮件 PIN 无一次性消费 / 可重放
+
+## 前置
+- 自助注册的 quotex.com 账号，otp_type=email
+- 可读该账号绑定邮箱（能拿到 otp/code 下发的 6 位邮件 PIN）
+- 持该账号 laravel_session；/api/v1 前缀通常不被 Cloudflare 挑战，纯 curl 可用（被拦时用 curl_cffi impersonate=safari17_0）
+- 一个有效期内（实测约 5 分钟）的 6 位 PIN
+
+## 1) 触发一条 PIN
+POST /api/v1/user/profile/otp/code
+Content-Type: application/json
+Cookie: laravel_session=<A_SESSION>
+
+{"keep_code":0}
+
+→ HTTP 202 {}；邮箱收到 "Authentication pincode"
+
+## 2) 同一 PIN 在 action 上可重复使用（无消费语义）
+POST /api/v1/user/profile/otp/action
+Content-Type: application/json
+Cookie: laravel_session=<A_SESSION>
+
+{"option":"login","value":1,"code":"<PIN>"}
+→ HTTP 200 {"data":{"object":"UserProfile","id":<UID>,...,"is_otp_login":false,"is_otp_withdrawal":false}}
+
+同一 body 再发 2 次仍 200；换 option=withdrawal 同码仍 200。
+对照：code=000000 → 422 {"code":["Invalid code"]}
+
+## 3) 无需本流程重新发码，直接在 change/step2 复用同一 PIN 并拿新 TOTP 种子
+POST /api/v1/user/profile/otp/change/step1
+{"new_otp_type":"google"}
+→ 202 {}
+
+POST /api/v1/user/profile/otp/change/step2
+{"new_otp_type":"google","code":"<同一 PIN>"}
+→ 202 {"otp_secret":"<TOTP_SECRET_1>","otp_qr":"https://api.qrserver.com/v1/create-qr-code/?...secret%3D<TOTP_SECRET_1>..."}
+
+同一 PIN 再发 step2
+→ 202 {"otp_secret":"<TOTP_SECRET_2>"}
+
+## 判据（缺一不成立）
+1. 同一 PIN 第二次提交不出现 422/409/失效提示；
+2. step2 接受 change/step1 之前下发的码（无需本流程触发取码）；
+3. 同一 PIN 两次 step2 得到两个不同的 otp_secret；
+4. 随机码 000000 恒 422 Invalid code（阳性/阴性对照）。
+
+## 失败时的常见原因
+- 422 Invalid code：PIN 已过期（约 5 分钟）、邮箱里最新码不是本条、或用了别会话下发的码
+- 403/Cloudflare 挑战：改用浏览器 TLS 指纹（curl_cffi impersonate=safari17_0）或换干净出口
+- action 回 200 但 is_otp_login/is_otp_withdrawal 未翻转：该开关此前已处于目标值（value 是否被忽略仍需新账号复测，不计入本结论）
+- otp/setup 同码回 422 属正常（另一个用途/校验路径），不能据此判 PIN 无效

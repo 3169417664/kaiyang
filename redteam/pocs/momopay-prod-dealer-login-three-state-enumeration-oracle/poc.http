@@ -1,0 +1,41 @@
+# Momopay 生产 /dealer/auth/login 三态 dealer 存在性 oracle
+
+## 原理
+未鉴权登录端点对 dealerCode 返回三种可区分文案，构成存在性枚举 oracle：
+- 403 {"code":403,"message":"Dealer account <REDACTED>"} —— dealerCode 存在但账号被禁用
+- 401 {"code":401,"message":"Dealer does not exist or not enabled"} —— dealerCode 不存在
+- 401 {"code":401,"message":"Invalid credentials"} —— dealerCode 存在且启用（仅口令错）
+
+端点无验证码；无端点级频控（单 IP 连发 ~440 发全程无 429）；锁定策略仅按账号 3 次/900s，不影响换号继续枚举。
+
+## 复现
+请求：
+```
+POST /dealer/auth/login HTTP/1.1
+Host: api.momopay.net
+Content-Type: application/json
+
+{"dealerCode":"CN00001","secret":"12345678"}
+```
+→ 403 {"code":403,"message":"Dealer account <REDACTED>"}
+
+对照组：
+- {"dealerCode":"CN00002","secret":"12345678"} → 401 "Dealer does not exist or not enabled"
+- {"dealerCode":"CN37039","secret":"12345678"} → 401 "Invalid credentials"（存在且启用）
+
+## 枚举脚本要点
+python urllib，3 线程，请求间隔 ~4.2s；建议字典优先密集段 CN00001–CN00300、CN10xxx、CN37xxx、CN53xxx 及格式变体。
+实测命中：CN00001（存在但 <REDACTED>）、CN37039（存在且活跃，试 3 次后按账号锁 900s）；其余密集段全为不存在。
+
+## 前置条件
+- 无需任何账号。
+- 出口 IP 未被目标全局风控拦截（若出现 403/429 与文案不符，先换出口再判断）。
+- 出口 IP 固定：换 IP 可能触发全局风控，建议关自动轮换。
+
+## 判据
+同一段内连续出现三种不同 status/message 组合，且 <REDACTED> 与 not exist 对相邻编号分叉 → oracle 成立，可据此绘制活跃 dealer 名单。
+
+## 失败常见原因
+- 出口 IP 被全局风控：所有请求统一 403/拦截页，文案不再分档 → 停手换出口。
+- 对活跃账号（会回 "Invalid credentials"）连发 3 次会触发按账号锁定 900s，且占用目标锁定计数；枚举时对活跃命中应立即停发。
+- 命中 "Invalid credentials" 即为高价值目标，转后续口令/会话攻击面，不要继续刷同一 dealerCode。

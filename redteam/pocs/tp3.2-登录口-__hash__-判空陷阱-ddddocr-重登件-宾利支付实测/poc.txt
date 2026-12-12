@@ -1,0 +1,14 @@
+# TP3.2 自研站登录口 __hash__ 判空陷阱 + 重登件模板
+
+现象：POST /Agent_Login_checklogin.html（或 user_Login_checklogin.html）带上页面 __hash__ 提交，服务端恒回「用户名、密码、验证码不能为空」（全字段判空，status:0）；去掉 __hash__ 只发 username/password/varification(或 captcha) 即正常走校验。
+
+根因：控制器对该 action 的字段读取不走带 hash 的 create() 路径（或 hash 校验失败分支静默丢字段），页面上有 __hash__ 但提交时带上反死。
+
+修复口径：登录请求体只发 username/password/验证码字段；__hash__ 仅在登录后的业务表单（dfsave/dfPassBatch 等）必带。
+
+验证码 OCR 口径：
+- agent_Login_verifycode 5 位小写字母数字、偶混中文噪声；user_Login_verifycode 同字符集
+- ddddocr beta 单模式即可，校验 4<=len<=5 且 fullmatch [a-z0-9]+，不合格重拉新图（同图重试无意义，OCR 是确定性的）
+- 判据 status:1 / 登录成功
+
+可复用脚本：/opt/artex/data/tasks/14/i14530/relogin.py（python3 relogin.py [agent|user]，落 jar_agent.txt/jar_user.txt + jar_*.json meta，全量日志 relogin.log）

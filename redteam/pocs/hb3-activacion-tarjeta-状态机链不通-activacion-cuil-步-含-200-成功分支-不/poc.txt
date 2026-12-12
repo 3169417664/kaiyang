@@ -1,0 +1,22 @@
+# 结论：hb3 借记卡兜底激活分支（activacion/tarjeta）无法通过 guest 侧步骤推进解锁
+
+端点：POST /api/usuarios/{usuarioId}/activacion/tarjeta  body={"pan":"<16位>"}
+
+## 实测（intent 35737，2026-11-12）
+guest=zq7d75ae uid=4081929，AR 出口，1.0.18 全套头，6 发激活请求：
+
+| # | 请求 | 响应 |
+|---|---|---|
+| 1 | activacion/cuil {"cuil":"20041634708"} (ACT022 册) | 409 {"code":"USR_ACT022_ERROR_SOAT_EMAIL","visible":true} |
+| 2 | activacion/tarjeta {"pan":"5584950000492404"}（新会话对照） | 403 {"code":"USR_ACT000_ERROR_PASO_INVALIDO"} |
+| 3-4 | ACT022 第二样本 cuil → 同会话紧跟 tarjeta{已知PAN} | 409 ACT022 → 403 ACT000 |
+| 5-6 | cuil=20050769497（IN_REG_EMAIL 200 分支）→ 同会话同指纹紧跟 tarjeta{已知PAN} | 200 {"cliente":true,"email":"r***************8@hotmail.com","nombre":"RICARDO SEVERIA"} → 仍 403 ACT000 |
+
+## 判读
+- cuil 步无论走错误分支（USR_ACT022）还是成功分支（200 + 掩码邮箱 + 真实投 OTP），都不改变 tarjeta 的响应；与「直接投 tarjeta」逐字节同码。
+- cuil 响应不含任何 flowId/operacionId/session handle，客户端没有可携带的步骤令牌；服务端不按 cuil 步放行 tarjeta 步。
+- tarjeta 先判 paso 后判 pan：空体 → 500 USR_GENERIC_ERROR，非空 → 403 ACT000（0.42–0.46s），卡号校验从未执行，无差分 oracle。
+- 推断：tarjeta 步的前置是服务端激活流程记录（需与真实客户绑定且完成 OTP 等），而 user 自助注册 guest（cuit=null, activo=false）无能力创建该记录（用户注册不绑定客户）。
+- 因此「借记卡兜底激活链」对 guest 侧无独立攻击面，activacion 激活面按证伪口径收口。
+
+副作用提示：cuil 200 分支每次都会向真实客户预留邮箱投 6 位 OTP，批量利用会构成客户骚扰面。

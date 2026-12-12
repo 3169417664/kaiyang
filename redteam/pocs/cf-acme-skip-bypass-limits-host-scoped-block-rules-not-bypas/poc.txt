@@ -1,0 +1,26 @@
+实测边界（www.kaleoz.com，kaleoz.com zone）：
+
+1) 只跳过 challenge 类规则，不跳过 WAF block
+   - 裸 /.env、/.git/config、error_log → CF 403「Attention Required! | Cloudflare」（5945B）
+   - 用 /.well-known/acme-challenge/..%2f..%2f.env 访问同路径 → 仍 CF 403（4831B，同为 block 页）
+   - 判据：若穿越后仍是 Attention Required 页且无业务正文，说明命中的是 block 规则，此原语无效。
+
+2) skip 规则可能是按 host 限定的，不是整个 zone 生效
+   - www.kaleoz.com 生效；member.kaleoz.com/reset-password 直连与穿越均为 403+cf-mitigated: challenge
+   - 结论：换子域前先在目标 host 单独做基线 + 穿越对照，别假设 zone 内通用。
+
+3) POST 语义保留 ≠ 应用受理
+   - 穿越后可向受挑战路径发 POST 与任意 body，但本例只读端点回 {"code":400000,"message":"参数错误"}，无写入。
+   - 判据：POST 穿越后要看业务 JSON code；400000/参数错误只证明到达应用，不证明有写面。
+
+4) 不穿透应用层鉴权
+   - 穿越到 /seller/order、/seller/dashboard、/admin 仍 302 member.kaleoz.com/login?from=<原路径>；
+     带 X-Requested-With: XMLHttpRequest 时返回 {"selector":"jQuery","redirect":[[login_url]]}。
+   - 尾斜杠/%2f/双斜杠/大小写/./ 等 12 种路径变体同样 302 → 鉴权中间件对原始与归一化路径一致生效。
+
+5) 挑战覆盖面要先测绘再谈利用
+   - 约 95 条候选路径仅 /seller/statistics/customer-reviews 命中 Managed Challenge，其余 200/302。
+   - 该端点 GET 可匿名分页导出（seller 2064657 total=136325，pageSize 固定 50，2727 页；limit=500 被压回 50），
+     字段含未脱敏买家名 name 与 order_id；尾斜杠绕过与 acme 穿越返回逐字节相同响应 → 两者在数据读取上等价。
+
+一句话：此原语的价值是「保留原路径与 POST 到应用层的可达性」，不是通用越权；先用基线+穿越+应用响应三态判据确认目标路径确实被 challenge 且应用能给出业务响应，再评估数据面。

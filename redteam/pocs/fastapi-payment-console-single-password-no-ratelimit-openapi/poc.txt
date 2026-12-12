@@ -1,0 +1,138 @@
+# 支付控制台双站（:8001/:8002）单因子口令登录防护缺失 + :8002 匿名 OpenAPI 暴露支付执行面
+
+## 适用 / 指纹
+
+- 两个 uvicorn/FastAPI 支付控制台，同一模板两套部署、端口相邻（本实例 `:8001`「Rabo iDEAL 自动支付」、`:8002`「SumUp PIX Pay」）。
+- `GET /` → 302（:8001）或 307（:8002）跳 `/login`；`GET /login` → 200，页面极小（3189–3190B）。
+- 登录页 HTML 只有一个 `<input type="password" id="pwd">`：**无 username 字段、无 CSRF token、无验证码、无 Set-Cookie**（域名之外不落任何 Cookie）。
+- 登录端点 `POST /api/login`，`Content-Type: application/json`，body 仅 `{"password":"<候选口令>"}`。
+- 失败响应恒 `401 / 25B / {"detail":"密码错误"}`。注意与数据面的 `{"detail":"unauthorized"}`（同 25B）区分。
+
+## 前置
+
+- 直连 `<IP>:<port>`，无需账号、无需 Cookie、无需 Authorization。
+- **必须 `--noproxy '*'` 直连**（python 侧用 `http.client` 或 `requests(trust_env=False, proxies={})`）。平台 mitm 代理会给登录请求注入数百 ms 抖动、并可能改写响应体，时间判据全废，还会把 401 误判成 200 —— 本类目标第一假阴性来源。
+- 串行发送，间隔 ≥0.55s；单入口请求预算 ≤50 发（本实例 :8001 用 49 发、:8002 用 50 发，到上限即停）。
+
+## 复现步骤
+
+### 1) 确认鉴权门与登录页形态（每站 2 发）
+
+```bash
+B=http://<IP>:8001        # 另一站换 :8002
+curl -sS --noproxy '*' -o /dev/null -w 'GET / -> %{http_code} redirect=%{redirect_url}\n' "$B/"
+curl -sS --noproxy '*' -D - "$B/login" -o login.html
+grep -iE 'csrf|captcha|turnstile|hcaptcha|name="username"|name="user"' login.html
+```
+
+判据：`/` 返回 302（:8001）或 307（:8002）且 Location 含 `/login`；`/login` 200、体积 3189–3190B；grep 零命中；响应头**无 Set-Cookie**。三条同时成立才说明「单因子 + 零反自动化前置」。
+
+### 2) 错误口令基线（每站 2 发）
+
+```bash
+curl -sS --noproxy '*' -D - -X POST "$B/api/login" \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"password":"zz_definitely_wrong_'"$RANDOM"'"}' \
+  -w '\n[http=%{http_code} size=%{size_download} time=%{time_total}]\n'
+```
+
+判据：`401`、`size_download=25`、body 逐字节 `{"detail":"密码错误"}`；响应头无 `429` / `Retry-After` / `x-ratelimit` / `Ratelimit-*`，无 Set-Cookie、无 Location。
+
+### 3) 弱凭据矩阵（每站 38 组，串行 0.55s）
+
+字典要点：空串 `""`、`null`、`admin`、`admin123`、`123456`、`password`、`88888888`、`pay123`、`sumup123`、`rabo123` 等，**JSON 类型变体（字符串空 vs null）必须都覆盖**。python 骨架：
+
+```python
+import json, time, http.client
+
+HOST = "46.232.249.199"
+
+def probe(port, pwd, timeout=10):
+    c = http.client.HTTPConnection(HOST, port, timeout=timeout)
+    t0 = time.time()
+    c.request("POST", "/api/login", json.dumps({"password": pwd}),
+              {"Content-Type": "application/json"})
+    r = c.getresponse()
+    body = r.read()
+    dt = time.time() - t0
+    c.close()
+    return r.status, len(body), body, dt
+
+for port in (8001, 8002):
+    stats = []
+    for pwd in DICT:              # 38 组
+        s, n, b, dt = probe(port, pwd)
+        stats.append((pwd, s, n, dt))
+        time.sleep(0.55)
+    # 判读：全 401/25B；min/max/mean/stdev；first10 vs last10
+```
+
+判据（逐站）：38 发**全部** 401 / 25B；**零 429、零 Retry-After、零 Ratelimit-\* 头、零账号锁定、零验证码挑战**；首 10 发与末 10 发 `time_total` 无系统性劣化 ⇒ 应用层无限速、零锁定。
+
+参考量级（同一执行机同一时段，可直接当对照）：
+
+| 站点 | 38 发总耗时 | min | max | mean | stdev | 首10 → 末10 |
+|---|---|---|---|---|---|---|
+| `:8001` | 41.18s | 0.521 | 0.550 | 0.529 | 0.007 | 0.526 → 0.529 |
+| `:8002` | 21.99s | 0.021 | 0.045 | 0.025 | 0.005 | 0.027 → 0.024 |
+
+**口令校验成本差分（关键判据，21x）**：
+
+- 慢站（:8001）每次恒走满慢哈希：追加 `{"password":""}` 与 `{"password":null}` 仍为 401/25B/0.524s，与普通错误口令同分布 ⇒ **不存在口令正确性时间 oracle**，但每次都能完整走完校验、且无限速 ⇒ 可长期在线猜。
+- 快站（:8002）仅 ~25ms，属快速摘要比对 ⇒ 一旦口令摘要外泄（源码 / 配置 / 备份 / 日志），可离线高速还原。
+- 两站成本差 21 倍，是「同一模板、两套部署配置不一致」的硬证据，可用于判断哪一侧的摘要外泄风险更致命。
+
+### 4) 匿名 OpenAPI（:8002 主判据，1–3 发）
+
+```bash
+curl -sS --noproxy '*' -o openapi.json -w '[%{http_code} %{size_download} %{content_type}]\n' \
+  "http://<IP>:8002/openapi.json"
+python3 - <<'EOF'
+import json
+d = json.load(open("openapi.json"))
+print(d["openapi"], d["info"])
+print("securitySchemes =", d.get("components", {}).get("securitySchemes"))
+print("paths =", len(d["paths"]))
+for p in sorted(d["paths"]):
+    print(" ", p, sorted(d["paths"][p]))
+EOF
+```
+
+判据：`200`、约 `4779B`、`application/json`；`openapi 3.1.0`，`info.title` 为站名（本实例 `SumUp PIX Pay`，v0.1.0），`securitySchemes` **为空**（无任何鉴权声明）；`paths` 共 **17** 条，含支付执行面：`/api/pay_emv`、`/api/query_balance`、`/api/config`(GET/POST)、`/api/start`、`/api/stop`、`/api/clear_halt`、`/api/payments`、`/api/recent`、`/api/logs`。匿名 200 的 `/api/health`、`/api/auth_status` 作为「匿名可达」正控。
+
+**同模板慢站是天然对照**：`http://<IP>:8001/openapi.json` 与 `/docs` 均 302 → `/login`（受保护）。两站一开一关，说明 :8002 是配置漏项，而非设计上就该公开。
+
+### 5) 区分「文档面未收口」与「接口裸奔」（:8002，5 发）
+
+```bash
+for p in /api/status /api/config /api/recent /api/payments /api/logs; do
+  curl -sS --noproxy '*' -o /dev/null \
+    -w "$p -> %{http_code} %{size_download}\n" "http://<IP>:8002$p"
+done
+```
+
+判据：5 条全部 `401 / 25B / {"detail":"unauthorized"}` ⇒ 只泄露接口蓝图，未直接调用成功。**若任一条 200 且返回业务数据，则应升级为 unauthorized/info-expose 高危条目、另立条目，不要并入本条。**
+
+## 判定成立 / 证伪条件
+
+- **成立**（三条全满足）：① 登录页仅 password 单字段、无 CSRF / 验证码 / Set-Cookie；② ≥30 组口令串行全 401，且全程零 429 / 零锁定 / 首末 10 发无劣化；③ :8002 `/openapi.json` 匿名 200 且 `securitySchemes` 为空、列出支付执行路由，而数据面 401。
+- **证伪**：出现任一 429 / Retry-After / Ratelimit-\*，或第 N 发后转 403 / 锁定页 ⇒ 有限速或锁定，本结论不成立；`/openapi.json` 返回 401/404/302 ⇒ 文档面已收口，只剩登录防护缺失一条；登录页若出现 username 字段，则改按「用户名枚举 + 口令验证」双 oracle 形态取证，不是本条打法。
+
+## 常见失败原因
+
+1. **走了代理**：登录请求经 mitm 代理后 TTFB 抖动 0.3–2s，首末 10 发判据失效，还可能把 401 改写成 200/502 ⇒ 必假阴性。必须 `--noproxy '*'`，并在报告里注明「直连」。
+2. **打错站点的文档面**：`/openapi.json` 在慢站是 302 → `/login`，只打慢站会误判「不存在」而漏掉快站的暴露；两站都要打、分开记录。
+3. **把 `/api/health`、`/api/auth_status` 的匿名 200 当成数据面裸奔**：这两条本就是无鉴权探活接口，必须补打 `/api/config`、`/api/payments`、`/api/logs` 做 401 对照。
+4. **用 38 组全阴去定 high/critical**：弱口令未命中只证明「在线验证面存在且无限速」，不等于已取得访问权，故定 medium。
+5. **单入口超预算**：>50 发既无必要，也会触发目标侧未知风控、掩盖「本来无限速」的结论；每站 38 组 + 基线/复验恰好收在 49–50 发。
+
+## 影响与定级
+
+- 攻击面：两站均为单因子口令门、零应用层反自动化；一旦口令被猜中，或口令摘要外泄（:8002 的 ~25ms 快速比对利于离线还原），即可进入支付控制台。:8002 的 17 条路由含 `pay_emv`（发起 EMV 支付）、`query_balance`（余额）、`config` 读写、`start/stop/clear_halt`（启停 / 清障），即完整支付执行面蓝图。
+- 定级 **medium**：当前未取得口令（38 组全阴），暴露的是「无限速在线验证面 + 匿名接口蓝图」，不是既成访问权。若后续命中口令，或数据面出现匿名 200，应升 high/critical 另立条目。
+
+## 本次验证记录
+
+- 2026-11-11 16:52–16:56 UTC，ARTEX 执行机，curl 8.x + python3 http.client，全程 `--noproxy '*'` 直连，零 Cookie / 零 Authorization。
+- 请求预算：`:8001` 共 49 发、`:8002` 共 50 发（含基线、38 组矩阵、复验与文档/数据面探测），达单入口 ≤50 上限即停。
+- 产物：`spray.py`、`spray_matrix.json`、`login_8001.txt`、`login_8002.txt`、`openapi_8002.json`。

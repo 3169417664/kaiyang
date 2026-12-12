@@ -1,0 +1,40 @@
+# 目标域「子域/旁站收敛」三路交叉排查（结论：仅一个真实站）
+
+## 前置条件
+- 执行机可出网直连（curl 一律 --noproxy '*'，代理出口会被目标 ban / 污染判定）
+- 已知源站 IP（本例 124.222.52.161，来自主域 A 记录）
+- 环境外网 DNS 限制：仅 dnspod 系列权威 NS 可达，8.8.8.8/1.1.1.1/119.29.29.29 全部超时 —— 子域枚举必须直接指定权威 NS，且先挑可用节点（可用：111.13.13.35 / 1.14.119.35 / 117.89.178.35；不可用：1.12.0.4 / 220.196.136.35 超时）
+
+## 三路交叉（全部命中才可下收敛结论）
+
+### ① DNS 面：权威 NS 直查子域枚举
+dig NS <主域> @可用节点        # 先拿权威 NS，多 A 时逐个试活
+dig +short <word>.<主域> A @111.13.13.35   # ~150 个高频候选词逐一
+候选词表：game/api/admin/app/panel/bt/pma/mail/dev/test/shop/live/upload/cdn 及拼音缩写
+判据：仅 www 有 A 记录（→源站IP），其余全部 NXDOMAIN/无记录 ⇒ DNS 面无隐藏子域
+失败常见原因：NS 节点超时（换节点）；走了系统 DNS（被劫持/不可达，必须 @指定 NS）
+
+### ② 证书面：443 SAN
+openssl s_client -connect <源站IP>:443 -servername www.<主域> </dev/null | openssl x509 -noout -text | grep -A1 'Subject Alternative Name'
+判据：SAN 仅 主域 + www.主域（Let's Encrypt），无其它绑定域名 ⇒ 无其它 HTTPS vhost 线索
+坑：443 TLS 间歇握手失败（实测 3 连测 2 次 code=000 1 次 200），必须带重试循环（如 for i in 1 2 3 4 5; do curl -sk --retry ...）
+
+### ③ vhost 面：8888 Host 差分
+for h in www.<主域> <主域> localhost 127.0.0.1 <game/admin/panel等>; do
+  curl -s -o /dev/null -w "$h %{http_code} %{size_download}\n" -H "Host: $h" http://<源站IP>:8888/
+done
+路径补一刀：/pma /phpmyadmin /phpMyAdmin /sql /admin /login /panel /default /.well-known
+判据：所有 Host/路径统一返回 nginx 404 len=146 ⇒ 独立空 server 块，无 phpMyAdmin/面板入口
+
+## 三路结论模板
+三路全收敛 ⇒ 源站上唯一真实业务 = www.<主域> 的站点（本例 LyLme Spage v2.7.0 导航页）。
+「游戏源码」一类目标不在 DNS/vhost/旁站维度，只可能藏在：
+1) 主站后台数据（待审链接/附件）
+2) 服务器文件系统（需先 getshell）
+后续不必再分兵做子域/旁站枚举，火力集中在主站应用与其后台。
+
+## 失败常见原因
+- HTTPS 测试没带重试 → TLS 间歇失败误判为服务下线
+- 走代理出口 → 被 ban，用 --noproxy '*'
+- 公共 DNS 全超时 → 只能直打权威 NS
+- 注意与自环陷阱区分：CNAME→127.0.0.1 的子域直打会命中执行机本机（见知识库 id=2523 五步判定链）

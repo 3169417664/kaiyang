@@ -1,0 +1,26 @@
+# 阴性结论（别再重复打）
+
+目标：POST https://interac.express-connect.com/x-api/<resource>
+信封：{"body":{},"context":{},"operation":"read","params":{},"resource":"<resource>"}
+必须带：Content-Type: application/json, X-Requested-With: XMLHttpRequest, Origin: https://interac.express-connect.com
+
+## 三分类 oracle
+- 500 900B {"output":{"message":"Unauthorized User"}} → 已注册且被会话闸拒（受保护）
+- 400 ~2.2KB HttpError: ... not registered / Unsupported ... operation → 解析层拒绝（早于鉴权）
+- 200 {"data":{...}} → handler 真实执行（仅匿名资源，如 ecsProcessors.read / ConfigurationService.read）
+
+## 已证否的绕过面（全 500/900）
+1. context 注入：user:{id,username,role,admin,authenticated}、session、merchant、cpi、entityId、req.session、passport、cookies{connect.sid,Authorization}、sid/sessionID/jwt/token/isLoggedIn
+2. params / body 内同名身份字段
+3. HPP：duplicate operation / params / resource（JSON last-wins，鉴权与分派取值一致，无 split-brain）
+4. 原型污染：顶层 __proto__、context.__proto__、constructor.prototype
+5. Content-Type 混淆：x-www-form-urlencoded 或 text/plain 载 JSON → 400 "No resource specified"；真表单 resource=transaction&operation=read 会被解析并仍被闸拒
+6. unicode 转义键名/值（con\u0074ext / re\u0061d）等价，无差异
+7. 命名归一化：resource "transaction.read" 仍进同一会话闸；"transaction:read"/"Transaction"/尾部空格、"READ"/" read"/"update " 全部 400
+
+## 唯一可用的解析层差异
+- resource 为数组 ["transaction"] → 500 2191B TypeError: name.split is not a function at Function.isRegistered (/usr/src/app/node_modules/fetchr/libs/fetcher.js:406:46) → 版本/路径指纹，无绕过
+- duplicate resource 反向（transaction→ecsProcessors）→ 200 仅匿名队列数据
+
+## 结论
+goal59 的 transaction.update 置 PAID 在「身份采信 + 解析绕过」面不可达；需先拿到真实 express-session（登录面另见负面情报）。

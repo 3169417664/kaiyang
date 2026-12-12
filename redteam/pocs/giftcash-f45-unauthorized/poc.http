@@ -1,0 +1,1 @@
+POST /cards/v1/submit (Bearer canary JWT uid=290921, x-origin-app:aio) -> 500 {"message":"Invalid `prisma.cardsPending.createMany()` invocation ... cardId: 0, cardNumberReference: \"3ae4...\", createdBy: 290921 ... Argument `cardBalance` is missing."}

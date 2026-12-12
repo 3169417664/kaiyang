@@ -1,0 +1,25 @@
+## 访客页入口
+http://47.94.236.251:28080/ut_webcall/ut_chat/guest_mobile.html?cmd=group&uid=1&group=1&client=2&userid=<enc>&brUid=<enc>&channelKey=2
+userid=AES-ECB-PKCS7(uid, key=8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B) base64url 无填充；brUid 同法加密手机号。group 模式下前端 Bs.uid = "webcall_"+uid（历史查询 FROM 要带 webcall_ 前缀）。
+
+## 无鉴权 API 清单（POST form，全部 200）
+- /webcall/chat/user/getAiQaInfo（bruid,channelKey）→ AI 机器人凭据+敏感词黑名单【见 finding 225】
+- /webcall/chat/guest/getGuestInfo?guest=<encPhone> → mci_ip/dfs_url 等（实测 bairong.allytel.com=39.107.141.153, dfs https://bairong.allytel.com:19000 403）
+- /webcall/chat/user/getGuestChatHist {cmd:Get,data:"FROM=<uid>;TO=<gid>;LIMIT=n;SDATE=;"} → 任意 FROM/TO 可查，当前实例全部返回空 data
+- /webcall/chat/guest/getNickname / getSystemMsg / getWbcPhone / saveCaptrueImg / saveGuestOrigin（"记录已提交"）
+- /webcall/chat/user/getCurWorkTime → true；addFeedback → 内部 AI 400001
+- /webcall/chat/robot/getRobotHotTopic / saveRobotAnwser / saveRobotScore
+- /ut_webcall/ut_chat/leave_msg.html（留言页）
+
+## 需会话（401 未授权用户请求登录）
+/main/getUidLevel、/ut_tools/upload、/webcall/popup/getSelectChat（500 不允许访问）
+
+## 消息加密协议（bundle 还原，已实测）
+postChatInfo: cmd=AddNew, data=SM4-CBC-PKCS7(消息串, key="ZkR_SiNoSOFT=568", iv="GJwsXX_BzW=FTAPP") base64。消息串格式 cmd=CHAT_INPUT;from=<gid>;to=<uid>|<uname>;msg=<b64>;time=...;callid=...;project_id=1000;ghid=...;destType=..;curCmd=guest;;sn=<机器人SN>;
+注意：是 SM4 不是 AES。实测无有效 callid 时服务端回 data:"EOOR"——写消息需先经 UltraMCI 建立会话。
+
+## UltraMCI 通道
+wss/http bairong.allytel.com(39.107.141.153):5055(http挂)/15055(https)。POST /sendWebcallMsg 无 token → {"msg":"FAIL","data":"非法访问"}；GET /getWebcallMsg?guest=<gid>&callid=<id> 长轮询。token=myString.toToken(uuid-timestamp)。
+
+## 负面结论
+getGuestChatHist 对 FROM=1..10000/手机号/webcall_* × TO=1,2,3,5,10 全空——该实例经此查询无历史聊天数据可拉，聊天记录大概率在 172.17.70.144:18306 MySQL（已有 root 凭据）。

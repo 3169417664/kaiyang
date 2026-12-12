@@ -1,0 +1,66 @@
+# HugoHub / Payload CMS 3.x：payload-migrations 501 回显内部容器 URL（可复现记录）
+
+## 指纹
+- 响应头 `x-powered-by: Next.js, Payload`；前置可能是 Cloudflare（`server: cloudflare`），但仍透传应用 5xx body。
+- REST 前缀形如 `/<base>-api`（本例 `/hugohub-api`），`/<base>-api/access` 匿名 200 即为 Payload ACL 基线。
+
+## 步骤 1：命中泄露
+```http
+GET /hugohub-api/payload-migrations HTTP/1.1
+Host: 4.hugohub.net
+Accept: application/json
+
+HTTP/2 501
+content-type: application/json
+x-powered-by: Next.js, Payload
+
+{"message":"Cannot GET https://8fb2e1397087:3000/hugohub-api/payload-migrations"}
+```
+- `8fb2e1397087` = 容器内 hostname（Docker 12 位短 ID）
+- `:3000` = 容器内监听端口（与 Payload/Next 默认一致）
+- 整个 URL 是服务端拼接出的「内部请求 URL」，被原样塞进 message
+
+## 步骤 2：确认回显的是完整内部 URL
+```http
+GET /hugohub-api/payload-migrations/up HTTP/1.1
+Host: 4.hugohub.net
+-> 501 {"message":"Cannot GET https://8fb2e1397087:3000/hugohub-api/payload-migrations/up"}
+
+GET /hugohub-api/payload-migrations?limit=1 HTTP/1.1
+Host: 4.hugohub.net
+-> 501 {"message":"Cannot GET https://8fb2e1397087:3000/hugohub-api/payload-migrations?limit=1"}
+```
+子路径与 query string 都回显 → 是服务端按请求重建的绝对 URL，不是静态文案。
+
+## 步骤 3：对照实验（判定边界，必做）
+```http
+GET /hugohub-api/zz-1794508235   -> 404 {"message":"Route not found \"/hugohub-api/zz-1794508235\""}
+GET /hugohub-api/payload-preferences -> 403 {"errors":[{"message":"您无权执行此操作。"}]}
+GET /hugohub-api/payload-jobs        -> 403 {"errors":[{"message":"您无权执行此操作。"}]}
+GET /hugohub-api/access              -> 200 权限矩阵
+GET /hugohub-api/users               -> 403
+```
+- 普通未知路径走 404 且只回路径（无 host/port）
+- 只有 `payload-migrations` 前缀走 501 并回显内部绝对 URL
+- 因此 501 是 migrations 路由特有分支，不是全局错误页
+
+## 步骤 4：多实例横向
+```http
+GET https://4.hugohub.net/hugohub-api/payload-migrations
+-> 501 {"message":"Cannot GET https://8fb2e1397087:3000/..."}
+
+GET https://9.hugohub.net/hugohub-api/payload-migrations
+-> 501 {"message":"Cannot GET https://a36cd44b9595:3000/..."}
+```
+每个实例回显自己的容器短 ID → 产品级缺陷，可用来给「实例 ↔ 容器」建立对应关系。
+
+## 复现要点
+- `curl --noproxy '*'`：本机代理会把 5xx/404 换成本地代理页，直接造成误判。
+- 判据看 body：必须出现 `https://<12hex>:<port>/` 这种非目标域名的内部 URL；状态码单看 501 不够（CDN 也会给 501）。
+- 只读 GET。不要对 `payload-migrations` 发 POST/（该路由在生产被禁用，别试探迁移执行）。
+- 前缀要先定位：从首页 HTML 与 `/_next/static/chunks/*.js` 里找 `/<base>-api`、`NEXT_PUBLIC_*`，别硬猜单词。
+
+## 影响与后续
+- 泄露项：容器主机名（Docker 短 ID）+ 内部监听端口 + 该服务在容器内的 URL 形态（协议/端口/前缀）。
+- 用途：内网/容器拓扑定位锚点；与 `/<base>-api/media` 回显的 `<uuid>.hugohub.net` 直链域名互相印证实例归属。
+- 不涉及业务数据读写，故定级 low。

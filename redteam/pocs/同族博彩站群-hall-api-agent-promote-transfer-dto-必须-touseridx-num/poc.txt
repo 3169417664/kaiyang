@@ -1,0 +1,27 @@
+## 定性
+介质可复现（zero-cred 直达 agent-server 业务层），但本站（siteCode 1565）该写叶被运营开关关闭，**不构成资金通道**。属负面情报：不要再在 1565 上换键名/换类型重投。
+
+## 动态证据（5 发串行，间隔 2.9s）
+S1 POST /hall/api/finance/user/accountTotal {} → 200/576B code:1 balance="2000"（guest 试玩账户）
+S2 POST /hall/api/agent/promote/transfer 六键 DTO（toUseridx=559772682 数值）
+   → 200/65B {"errorCode":41060,"code":0,"msg":"代理转账功能已关闭","time":1794496104}
+   X-Env-Go-Biz-Agent-Server: 0
+S3 POST /hall/api/finance/user/accountTotal（qzghyuilgp, k2=md5(sk+uid)[:16]=f64a21c6f8002408）
+   → 200/576B balance="0"，16 项全 "0"
+S4 POST /hall/api/finance/pay/orderListV4 {page:1,limit:20}（同会话）
+   → 200/4544B totalAmount=0，7 条全 payKind=200 充值单（2 待支付 / 5 超时），无划转行
+S5 POST /hall/api/finance/user/accountTotal（guest 交易后）→ 200/576B balance="2000"（与 S1 相同）
+
+## 对照（同站历史，同 DTO 但 toUseridx 为字符串）
+200/87B {"errorCode":41060,"code":0,"msg":"解析包异常(error : <每发随机 hex>)"}
+⇒ 单变量类型分叉，DTO 契约就此定案，不需要再逆向。
+
+## 开关真值（GET /hall/api/gohal/getSysInfo，134 键）
+agentDisplayAgentTransfer = 2        ← 唯一为 2 的 agentDisplay* 键
+agentDisplayEntrance / CreateAccount / Tutorial / Parent / AgentSetting = 1
+free_training_switch = 1, directFinancial / directTake / directOrder / directNewAccount = 1
+modifyPromoteCurrency = 0
+
+## 转向建议
+- 别在本站补字段；改为在同族其他 siteCode（1932 / 3531 / 1565 同族部署）上先读 getSysInfo 的 agentDisplayAgentTransfer，为 1 再原样投本 DTO。
+- 判据顺序：**先读开关、再打写叶**，可省掉整轮逆向。

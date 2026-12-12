@@ -1,0 +1,29 @@
+# 测试矩阵（按优先级）
+
+1) 基线与回读
+   POST multipart file=PNG → 200 + URL；GET URL → 看 Content-Type / Content-Disposition / X-Oss-Force-Download / CORS。
+2) 键名可控性（决定能否覆写/投毒）
+   - filename: ../../x.png、..%2f..%2fx.png、a/b.png、a\b.png、/etc/x.png、a.png\0.jpg
+   - 参数 fuzz: fileName/filename/name/key/objectKey/objectName/path/dir/folder/prefix/bucket/md5/fileMd5/hash
+   - 对比返回 URL 中的 key 是否变化（本靶：全不变，恒为 wallet/<module>/tourists/<date>/<date>-<snowflake>.<ext>）
+3) 类型/渲染可控性（决定存储型 XSS / 恶意文件）
+   - 扩展名: .php/.phtml/.jsp/.aspx/.html/.svg/.js/.hta/.shtml/.png.php/.php.png/.png;.php/.png.(尾点)/.png␠/大小写
+   - multipart 分部 Content-Type 覆盖为 text/html、image/svg+xml，再回读对象真实 Content-Type
+   - 查询覆盖: ?response-content-type=text/html&response-content-disposition=inline（阿里云 OSS force-download 桶会 400）
+4) 目录/模块穿越
+   - 业务参数 module/bizType/type 传 ../../、a/b、未开放值，观察 key 前缀与报错
+5) 去重与覆盖
+   - 同字节不同文件名重复上传：同 key 返回 = 内容寻址，无法指定覆盖
+6) 注入面
+   - filename/module 放 ;sleep 5、$(sleep 5)、`sleep 5` 测延时；非 multipart（JSON/form/raw/base64）是否被 405
+7) 资源滥用量化
+   - 10 个唯一 ~1MB 文件连续上传，统计成功率/耗时/429；检查对象生命周期头（X-Oss-Expiration）
+
+# 判读
+- key 不可控 + 类型不可控 + force-download ⇒ 上限为"匿名 OSS 写/托管 + 存储费用滥用"，不要硬报 RCE/XSS。
+- 若 key 可控或 Content-Type 可控 ⇒ 才继续验证对象覆写/存储型 XSS/供应链投毒。
+- 若 module 可写 config/version 等命名空间，需再找确定性 key（如版本清单）才构成投毒。
+
+# 坑
+- 高频投递 php/html/url 载荷会触发云 WAF 按源 IP 封禁（全站 405，连正常 GET 也 405）；换平台记录代理出口即可恢复，且应 ≥1s/请求降速。
+- 云 OSS 桶级 ACL 私有但对象可 public-read 很常见：匿名 PUT 403 不代表"不可写"，要区分"桶直写"与"服务端代理写"。

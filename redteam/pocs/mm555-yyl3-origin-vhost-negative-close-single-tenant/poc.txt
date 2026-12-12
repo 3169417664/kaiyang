@@ -1,0 +1,25 @@
+## 前置
+- 可出网代理（TW 出口佳）：http://<user>-region-TW-sid-<rand>-t-15:<pass>@us2.cliproxy.io:3010
+- 源站 216.250.96.42:443 可达，curl -k + Host 头直连。
+
+## 判据与请求
+1) 确认承载 vhost：
+curl -s -m 25 -k https://216.250.96.42/ -H 'Host: 8936097313-yyl3.mm555.co' -o r.html -w '%{http_code} %{size_download}'
+→ 200 7974，<title>用户登录，Server: nginx/1.18.0 (Ubuntu)，响应带 X-RateLimit-Limit:30/Window:60，无 cf-* 头（=已绕 CF 达源）。
+
+2) 同机其他 vhost 碰撞（13 个已知同族名：7 条 admin 线 + 6 个族域）：
+同命令改 Host → 全部 200 0B default server（title 空）→ vhost 不在本机。
+
+3) 部署泄露 8 路径：/appsettings.json /appsettings.Production.json /.git/HEAD /swagger/v1/swagger.json /web.config /.env /health /robots.txt → 全 404/0。
+
+4) 管理路由：/Admin/Login /System/Login /Manager/Login /admin/ /ad/ /default/ /api/ → 全 404/0。
+
+5) 报表未登录门：GET/POST /Mobile/BettingList/TowWeekReport?startDate=..&endDate=.. → 302 Location: /Mobile/Member/Login；桌面 /BettingList/HistoryBetLists GET 405（仅 POST）；/Mobile/.../HistoryBetLists 404。
+
+## 结论
+该机 = 纯用户登录面单 vhost；管理/部署/免登录报表面均不在本机，连接串/管理面立足点需另找机器。
+
+## 失败常见原因
+- 挂系统代理时必须显式 -x 走指定出口，否则可能被源站 geo 403 拦（US 出口会出现「访问地区受限」）。
+- 200/0B 空响应是 default server，不是业务页，别误判为在线 vhost。
+- 证伪：若某未枚举 vhost 落此机返回 8364B 管理登录页，或登录态下 TowWeekReport 可读他人数据，则子结论重开。

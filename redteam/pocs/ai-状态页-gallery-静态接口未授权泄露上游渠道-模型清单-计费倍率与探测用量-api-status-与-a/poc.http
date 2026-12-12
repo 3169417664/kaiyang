@@ -1,0 +1,19 @@
+## 目标
+- 状态页：status.<域名>/api/status
+- 作品评估页：pelican.<域名>/api/gallery
+
+## 复现（无认证）
+GET /api/status HTTP/2
+Host: status.<域名>
+（HTTP/2 200, body 约 498KB，JSON 含 items[].channel.provider="openai"、
+ primary_model="gpt-6.1-sol"、items[].billing.base_multiplier=0.1/peak_multiplier=1、
+ items[].runs[].results[].usage.input_tokens=314 等探测用量与 http_status）
+
+GET /api/gallery HTTP/2
+Host: pelican.<域名>
+（HTTP/2 200, body 约 7618 字节，data 数组 20 条，
+ 每条含 group_name、model="gpt-6.1-sol"/"gpt-6-astra"、latency_ms、assessment_source）
+
+## 判定
+两个接口均在零凭据（无 Cookie / 无 Authorization）下返回 200 + JSON 内部运营数据 → 未授权信息泄露成立。
+价值：泄露上游 provider、模型清单、计费倍率与真实调用量，为攻击上游模型/渠道、分析成本结构提供情报；不含密钥凭据。

@@ -1,0 +1,11 @@
+实测命令与回显摘要（tvd-packages.tradingview.com / 桶 tradingview-desktop-packages, us-west-2）：
+- curl -i https://tvd-packages.tradingview.com/latest.json
+  → 403 application/xml，Server: BunnyCDN-LA1-953，CDN-PullZone: 1741621，CDN-RequestPullCode: 403，
+    Message: User: arn:aws:iam::018127618291:user/-robot-s3-desktop-packages-cdn is not authorized to perform: s3:ListBucket on resource: "arn:aws:s3:::tradingview-desktop-packages"
+- curl -i -H "Range: bytes=0-64" https://tradingview-desktop-packages.s3.amazonaws.com/stable/latest/win32/TradingView.msix
+  → 403 AccessDenied
+- curl -i "https://tradingview-desktop-packages.s3.amazonaws.com/?list-type=2" → 403 AccessDenied, x-amz-bucket-region: us-west-2
+- HEAD /stable/latest/win32/TradingView.msix → 200 application/msix, Content-Length 168100895, ETag "3a72ea0db7c18e0b5d6e5618b40a0d7f", SSE AES256
+- HEAD /stable/latest/darwin/TradingView.dmg → 200 application/octet-stream
+- 其余 18 个候选键（latest.yml/app-update.yml/RELEASES/TradingView.exe/latest-mac.yml/AppImage/config.json/manifest.json/package.json/index.html/robots.txt/desktop/latest.yml/beta/snapshots/目录/穿越）全部 403 application/xml
+- Host: tradingview-desktop-packages.s3.amazonaws.com 发给 Bunny 边缘 → 403 "Domain suspended or not configured"

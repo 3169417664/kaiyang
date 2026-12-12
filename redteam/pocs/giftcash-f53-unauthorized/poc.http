@@ -1,0 +1,1 @@
+POST /rest/v1/rpc/order_status_counts（普通消费者 JWT，本人 0 订单）→ 200 {"fulfilled":43713,"refunded":2131,...}；GET /rest/v1/gc_payment_processors → 200 ACH percentage_fee 0.8

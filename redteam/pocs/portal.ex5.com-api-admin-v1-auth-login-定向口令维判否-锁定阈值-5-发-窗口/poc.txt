@@ -1,0 +1,21 @@
+# portal.ex5.com admin 登录口令维 — 负面情报
+
+## 接口
+POST https://portal.ex5.com/api/admin/v1/auth/login
+Header: Content-Type: application/json, X-Requested-With: ex5i
+Body: {"email":"info@ex5.com","password":"..."}
+
+## 观测
+- 缺 X-Requested-With:ex5i → 403 {"error":{"code":"csrf_failed"}}
+- 干净态（未锁）：不存在邮箱 与 真实邮箱+错口令 均 401 {"error":{"code":"invalid_credentials"}}（无稳定耗时差分；慢响应是服务端限速非账号差分）
+- 连续失败约 5 发后 → 423 {"error":{"code":"account_locked","message":"too many failed attempts; try again later"}}
+- 锁定窗口 >5 分钟（等待 300s 仍 423）
+
+## 结论
+- 口令维判否：每窗口只能试约 5 个口令，暴力/字典命中概率可忽略。
+- 反复触发会锁死唯一已确认真实 operator 账号 info@ex5.com（DoS 副作用 > 收益），不要再打这个面。
+- #18865 的 423 vs 401 oracle 仅在"打到锁定后"才显现，本质上就是本锁定机制的副作用，非独立可利用的账号枚举（干净态无差分）。
+
+## 若确要复测
+- 需先确认账号处于解锁态（一发 401 invalid_credentials，非 423）
+- 每次窗口最多 5 发，间隔不要过密，锁定后等待 >5min

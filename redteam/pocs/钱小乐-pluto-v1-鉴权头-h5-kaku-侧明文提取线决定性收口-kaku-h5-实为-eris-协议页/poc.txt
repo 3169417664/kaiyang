@@ -1,0 +1,15 @@
+# 钱小乐 pluto /v1/ 鉴权头 —— H5(Kaku) 侧明文提取线收口（i2344 实测）
+
+## 结论
+1. kb 566 建议的「经 H5(Kaku) 侧找明文 token 头」路线证否：pluto /v1/ 的 Authentication 鉴权头**不存在于任何 H5/Web JS**。
+2. Kaku H5（h5.shurongdai.cn/Kaku，v0.7.0）是「相关协议/协议详情/用户协议/隐私协议/faceprotocol」展示页，只调 **eris** `/h5/v1/agreement/list`、`/h5/v1/agreement/content`，签名=objKeySort(键排序,逗号转下划线)+timestamp+md5(o).toUpperCase()（z()=md5），**无鉴权头、无 pluto、无 AES**。APP 通过 webHost 打开它时带 `#/agreeList?pageType=X&token=Y`（token 由 APP 原生生成，属 eris 协议上下文，非 pluto）。
+3. pluto /v1/ 唯一客户端 = APP 本身：`NativeNet.nativePostPromise(url, params)` / `nativeHttpPromise(url,'GET',params)` 原生加头；RN bundle 里只有 appId=17 + AES-ECB(ts,key)+md5(data+blurString) 签名常量，无 Authorization/Authentication/appToken/deviceToken 头构造（bundle 内 deviceToken 仅为 iOS 推送 token）。
+4. 全量 H5 bundle 交叉 grep：wallet H5 2.0.0/2.1.0 → armani .do（borrow/getLimit.do、applyinfo/authInfoAuthorize.do）；h5Loan 3.3.0 → SPORE(8443)/PRADA/MOON + headers.common.accessToken（用户级会话）；三者均非 pluto /v1/ 客户端。grep -rl pluto 仅 highlight.js Lua aliases 假阳性。
+
+## 判定
+- 鉴权头性质：**native 生成、设备级**（NativeNet/通付盾 SecShell 持有，不随登录态变化），与 kb 658 一致；用户级会话/密钥均不在任何 JS 层。
+- 该头名与格式仍未公开；唯一取证路径 = Frida hook NativeNet（#2345 并行线）或脱壳 libxloader.so/内层 so。
+- 无鉴权头则 /v1/idcard/info、/v1/bankcard/get/bind/list、/v1/loan/get/list 恒 10201「miss Authentication param」，不可经 H5 侧补齐 39 纯下款用户的 姓名/身份证/地址。
+
+## 复现（接手者勿重走）
+curl -sk --noproxy '*' --resolve h5.shurongdai.cn:443:103.41.0.227 https://h5.shurongdai.cn/Kaku/src/p/index/index.html → 200；再拉 sc.shurongdai.cn/Kaku/src/p/index/0.7.0/index.873d0c1457.js grep eris/signParams。

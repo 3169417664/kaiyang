@@ -1,0 +1,19 @@
+实战记录（2026-11-05）
+
+订单样本（同一商户 XMF 前缀）：
+- XMF2026110508005768250cac → ready, payUrl=https://yy.fuyoushoumi.xyz/pay/submitwap/2026110508023142464/
+- XMF2026110508005926b6a9b → 初始 pending（30 分钟前创建、页面 50s 轮询早已超时）
+- XMF202611050826575319b489 → startPay 后 2s ready, payUrl=https://basj.taosirenli.top/pay/zfb_h5/20261105qd4Ro9I2
+- XMF2026110508281694723048 → 8 并发 startPay 仍只生成一条：https://api33.mengshangkj.cn/pay/OGKeXBQ2P2xO?expires=...&signature=...
+
+关键一步（强推旧 pending 单）：
+pre:  {"status":"pending"}
+POST /api/pay/startPay  orderId=XMF2026110508005926b6a9b
+resp: {"code":200,"msg":"已开始匹配支付通道","data":null}
++2.8s: {"orderId":"XMF...","payUrl":"https://st.hbdevdv.cn/ali/h5/CSP20261105083014581213333738485/z1u028yom6","timestamp":...,"status":"ready"}
+上游 st.hbdevdv.cn 200、title=支付宝支付、金额 100.00。
+
+orderPage 对任意/不存在 id 都 200（模板），存在单会服务端渲染「¥100.00」「8011播放器专用支付宝 支付」；未知单无金额块——可作存在性弱判据。
+幂等与无校验：ready 单再 startPay 回 {"code":200,"msg":"已有支付链接",data:{原链接}}；完全编造 id 也回「已开始匹配支付通道」。
+
+相邻面：actuator 仅 health/info；mch./sys. 全路径 nginx 403（疑 IP 白名单）；api. 全路径 302 Location: =444；/api/pay/order 商户开放接口存在（merchantNo/amount 可绑定，amount 非数字触发 Spring BigDecimal 400），订单号字段名 50+ 候选未命中；/api/pay/channels 需 merchantNo+time，merchantNo=XMF → 商户不存在。

@@ -1,0 +1,10 @@
+入口: https://8.216.58.205/__line/30107071-xy8.mm555.co/  (Host: bmw9899.com)
+逐发原文落盘 /opt/artex/data/tasks/23/i3380/，索引 SHOTS.tsv
+B0 200/39 IP无效（镜像 admin 无头）
+B1/B2/B3/B4 200/39 同文（XFF127 / True-Client-IP127 / Client-IP127 / 四头叠加）
+R0~R3 真站 30107071 同四组 → 200/39 同文
+S2 XFF=8.216.58.205、S5 CF-Connecting-IP=8.216.58.205、S6 XFF=180.176.74.22 → 39B
+A_bitop 200/49、A_booan 200/49（免白名单账号直达口令层）
+S1 9299967204-xy8 + admin → 200/60 {"State":-1,"Msg":"用户名或密码不正确!","Key":"01"}
+Z0 code=0000 → 200/48 State:5；Z1 同码+XFF127 → 仍 48B；Z2 空账号 → 200/40
+V3.hdr /__line/8.216.58.205/Free/VCode → HTTP/2 404, 0B

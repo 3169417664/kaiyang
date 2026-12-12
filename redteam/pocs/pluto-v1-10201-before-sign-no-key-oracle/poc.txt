@@ -1,0 +1,19 @@
+# pluto /v1 10201 先于签名校验：无黑盒密钥 oracle
+
+## 对照实验（2026-11-11，本机 python requests 直连 https://103.41.0.227，Host: pluto.shurongdai.cn，form 编码）
+
+POST /v1/index/uniteProduct：
+- 合法签名（data=AES-ECB(ts, 8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B) URL-safe base64 + sign=md5(data+blurString)）→ 200 {"code":10201,"message":"miss Authentication param"}
+- sign 全零 → 同 10201
+- 完全不带 data/sign 字段 → 同 10201
+- data=AAAA 乱值 → 同 10201
+
+POST /v1/tourist/index/uniteProduct：
+- 任意 key（全零 key）、任意 sign、甚至损坏 blurString → 全部 200 {"code":200,"message":"请求成功","data":[]}
+- 该接口完全不校验 data/sign
+
+## 结论
+1. 网关对需鉴权接口的 10201「miss Authentication param」发生在签名校验**之前**——KB 566 / finding 200 的「返回 10201 = 签名协议被网关接受、仅缺鉴权头」推断不成立（无法区分签名对错）。
+2. 游客接口不校验签名 → 不存在「用响应差异筛 AES key」的黑盒 oracle；意图 2113 设想的 Part2 拼钥枚举 oracle 路线原理性不可行。
+3. 唯一能改变 10201 的是 native 层注入的鉴权头（字段名与取值均在通付盾加固层，黑盒拿不到）；form 参数名/头名枚举（token/accessToken/uid/unionId/Authorization 等 20+ 候选，form+header+JSON body 三位置）全部恒 10201。
+4. 修正后含义：即便拿到正确完整 AES key，也换不来任何 /v1 数据接口的访问——key 的意义只剩加密 data 内容本身。后续火力应转向鉴权头本身（脱壳/H5/模拟器三条在跑路线），别再在拼钥上花预算。

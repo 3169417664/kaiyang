@@ -1,0 +1,9 @@
+curl -s -i http://161.33.169.155:3000/api/admin/overview
+HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: *
+Content-Security-Policy: default-src 'none'
+Cannot GET /api/admin/overview
+
+同结果接口：/api/market/overview /api/assets/overview /api/gateway/overview /api/auth/me /api/dashboard /api/orders /api/market/rotation /api/market/switches
+GET / → 200 (170KB Vue 前端，标题 Momopay交易平台 OTC 币商后台，Last-Modified 2026-10-20)

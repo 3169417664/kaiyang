@@ -1,0 +1,26 @@
+目标指纹：响应体 {"Response":"Error","Message":"Path does not exist","Type":0,"Data":{}} 的 cc-api-auth（Azure App Service，20.76.253.175）。
+
+一、权威路由表（最省事的判据）
+GET https://auth-api.coindesk.com/data/json/path   -> 200, 217165B
+- 列出全部端点（Simple 字段为 auth-api.cryptocompare.com/<path>），含每个端点的 Name/Description/参数 schema/required/defaultVal/extraValidation。
+- 2026-11 共 95 条 /cryptopian/* 路由；与 auth-api.ccdata.io、auth-api.cryptocompare.com 的该文档字节数一致、路由集合 diff 为空。
+- 只有两个登录/建号端点：/cryptopian/login/auth0、/cryptopian/login/okta，Description 为 "Login or register with an auth0/okta account key"，唯一身份参数是 access_token（第三方令牌），其余 referrer/campaign/reg_page/action/first_visit/total_visits 为归因字段（ValidateXSS）。
+- 无 register、signup、pass/reset、login/google、login/web 路由。
+
+二、未部署但前端在用的路由（实测 404/71B，与随机路径同字节）
+/cryptopian/register/web、/cryptopian/login/web、/cryptopian/login/google、/cryptopian/pass/reset/request、/cryptopian/pass/reset、/cryptopian/register、/cryptopian/signup
+- 版本头 X-API-Version:2/3、Accept-Version:2、X-Version、X-Client-Version、路径前缀 /api /v1 /v2 /v3 /web /auth 均不改变 404。
+- 注意 OPTIONS 对随机路径也返回 200（catch-all），不能当作"路由存在"的证据。
+
+三、登录端点行为（拿不到会话）
+- /cryptopian/login/auth0|okta：空 body -> 406 ParamWithError=access_token；给 access_token -> 406 要求 referrer；再给 -> 406 要求 campaign；带全字段+伪造 token -> 406/180B "There is a temporary problem with our data source"，无 Set-Cookie。GET -> 405。
+- 因此仅有第三方 Auth0/Okta 令牌才能换 auth_key，不存在邮箱+密码自助建号。
+
+四、同族宿主
+- status.coindesk.com 与 status.cryptocompare.com 返回同一个 Vite bundle /assets/index-2064e302.js（1.19MB），其中 Qi 硬编码 https://auth-api.coindesk.com/，登录模态调用上面那组未部署路由 -> 死代码。
+- developers.coindesk.com 的 Nuxt public config：URL_AUTH_API_COINDESK/CCDATA/URL_AUTH_API、AUTH0_DOMAIN=https://auth.coindesk.com、AUTH0_CLIENT_ID=O1UvcMKe5YNeV1fk7uvCCYt4p9w2s0ns、AUTH0_CONNECTION=Bullish；其 auth chunk 调 login/auth0（存在）和 pass/reset(+request)（404）。
+- dev.auth-api.coindesk.com -> 20.107.66.42（Azure）：直连 443/80 TCP 超时，代理 CONNECT 后 TLS EOF，naabu top-1000 无端口；该 dev 部署不可达。
+
+五、给后续 worker
+- 不要把"前端 bundle 里有 captcha_token/first_visit/reg_page 字段"当成注册面存在；先打 /data/json/path 核对路由表。
+- 若目标更新后该文档里出现 register/web 等路由，再按 email/password/captcha_token/two_factor_code/first_visit/total_visits/referrer/action/campaign/reg_page 构造请求，并检查 Set-Cookie: auth_key 的 Domain/Path/HttpOnly/Secure/SameSite。

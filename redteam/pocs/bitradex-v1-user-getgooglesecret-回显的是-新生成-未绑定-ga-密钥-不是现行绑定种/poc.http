@@ -1,0 +1,8 @@
+GET https://app.bitradex.ai/v1/user/getGoogleSecret  (header: token=<任意账号 accessToken>)
+R1: {"code":0,"data":{"googleSecretKey":"PBYNI3PUB6H7VUL3"}}
+R2: {"code":0,"data":{"googleSecretKey":"5GIG2OUTQ3TSJWE6"}}   # 同 token 第二次，值不同
+
+铸码验证（faBizType=101）:
+GET /v1/user/fa/getFaCheckItem?faBizType=101 -> faCheckId
+GET /v1/user/fa/getFaResult?faCheckId=..&faBizType=101&googleCode=<TOTP(回显密钥)>
+ -> 685:1201 / 693:1306 / 700:1306 / 750:1306  (全部失败)

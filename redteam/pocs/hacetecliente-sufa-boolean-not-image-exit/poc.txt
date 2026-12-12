@@ -1,0 +1,12 @@
+## 实测结论（2026-11-11）
+1. 会话链仍生效：POST /onboarding/api/v1.0/consulta-oferta?canal=autogestion&deal=9999 用合成 DNI → 409（无 id_session/Set-Cookie，但 session-id 已绑定解析出的 persona）；新建 UUID 首次 POST 带 &id_familia=zz&id_persona_familia=<数字id>&id_persona=<数字id> → 409，SUFA 上下文置入；GET /personas/{真实id} → 200 且惰性改绑。
+2. 数据出口只有布尔：
+   GET /onboarding/api/v1.0/biometria/13012578/documentos/sufa
+   → 200 / 30B {"tieneDocumentosEnTux":false}
+   ?tipo=dni_frente / ?formato=base64&incluirImagen=true 均返回同一 30B（sha 80b32821d3c9be59）
+   兄弟路径 /documentos/sufa/dni_frente、/documentos/dni_dorso、/documentos/imagen_facial → 真 Spring 404
+   /aceptacion/{id}/legajo GET → F5 9819「Solicitud Rechazada」
+3. 参数格式坑：family 参数全用非数字字符串 → HTTP 400/0B 空体；id_persona_familia 与 id_persona 必须为数字 id_persona，id_familia 可为字符串。
+4. bio/S3 腿：/livewire/preview-file/{任意名} 未签名 401/6592B Laravel Unauthorized（签名先于文件名，无 oracle）；/storage/documents/... → 403/919B；v6-valida-supervielle-production.s3.../documents/13012578/dni_frente.jpg → 403/263B AccessDenied。
+## 用途
+后续 worker 若再看到「SUFA 可能是影像出口」的推断，直接用本条终止，不必复测；需要影像应转向：内网 ms-onboarding /v1.0/legajo/documento（需隧道）、bio Laravel 后台（需管理员态）、数据库影像落点。

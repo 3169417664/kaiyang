@@ -1,0 +1,41 @@
+# am855 系换皮资金盘：提现门禁核实（门禁全开，只差余额）
+
+## 一、前置条件
+- 一个有效会员登录态（自有号即可，`testAccountType=1` 正式号）。
+- :6524 前 openresty 402 门：需真浏览器或带同页 Referer+UA 的同页上下文 fetch（见 KB#614/#709）。
+- 请求签名：`encryKey/encryValue = md5(host + "/tools/_ajax/" + Action + wi(encryKey))`，`wi` 把 `2`→`B`、`7`→`G`（见 KB#612）。
+- 响应体为 gzip/deflate + base64，需先 base64 解码再解压。
+
+## 二、步骤
+
+```
+1) 真实浏览器登录 → 得会话 Cookie（JSESSIONID/__uuid）+ <REDACTED> user.Balance
+2) GET /withdraw（SPA 页，页面会自动请求门禁数据）
+   同页上下文 fetch → POST /tools/_ajax/cache/getWithdrawInfo
+3) 判据字段（2026-11-09 实测回显）：
+   withdrawCheck.Usdt.isPayDisabled = false
+   drawAccount 数量 ≥1（platformKey=USDT，exchangeRate=7，walletAddress 已绑）
+   WithDrawCacheData = {maxMoney:100000, minMoney:100, waitTime:2}
+   drawFlowType = 1
+   requiredBetting = 0.00      # 无投注要求
+   requireVolume = 0.00        # 无流水要求
+   todayRemainingDrawTimes = 5 # 日剩次数
+   withdrawInfo.userWithdrawAvail = 0.00 / userMoney = 0.00  ← 唯一缺口
+   结论：除余额为 0 外，提现前置全绿，无额外身份/KYC/风控门。
+```
+
+## 三、关键证否（防止误判）
+- 历史多轮误把 `withDraw/userWithdrawAvail` 的报错当成"提现被身份门/密文门阻塞"。实测：
+  - 前端契约 `services.js: UserWithdrawAvail(){w({Action:"withDraw/userWithdrawAvail",Requirement:{}})}` —— 就是空体；
+  - 实发 `{}`、明文资金密码、md5(资金密码) 三态 **均** `{"code":"error","msg":"服务器内部错误"}`；
+  - 结论：该 Action 已被后端废弃，与门禁无关，**不要再拿它当靶点**。真实门禁面看 `cache/getWithdrawInfo`。
+
+## 四、后续（余额>0 时）
+- 余额一旦 >0，可直接发起 `withDraw/apply` 下发 USDT 至已绑钱包（收款地址经 setDigitalWallet 已绑，见 KB#721；资金安全密码可经 setVipSafePassword 一次性设置，见 KB#719）。
+- 注意：接口受理 ≠ 到账，出款侧还有回调验签/IP 白名单等外部约束（见支付商回调相关条目），要到账需另证。
+
+## 五、常见失败原因
+- 直接 curl 打 getWithdrawInfo 拿到 402/403 → 缺 Referer+UA 或签名错（回看 KB#614/#709/#612）。
+- 不登录 → 返回 nologin；资金口一律挂会话鉴权。
+- 拿到"服务器内部错误"就当"被身份门卡住" → 误判，见第三节。
+- 站点换了品牌/域名但同属 am855 换皮家族 → Action 名与签名算法通用，路径与 siteId 需按新 bundle 复核。

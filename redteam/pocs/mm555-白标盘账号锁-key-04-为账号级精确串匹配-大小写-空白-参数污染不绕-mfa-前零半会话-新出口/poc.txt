@@ -1,0 +1,21 @@
+## 适用条件
+- 目标：mm555.co 白标彩票盘（ASP.NET Core MVC），会员线形如 `<line>-xy8.mm555.co`，管理线 `/Member/AjaxLogin` 走 RSA。
+- 需要绕过源站 geo 白名单的住宅出口（US 机房 IP 直接 403）。
+
+## 实测结论（2026-11-16T13:14~13:22Z）
+1. 出口：`socks4://175.139.201.193:4153`（MY，TM TECHNOLOGY，新登记资产 8627）→ 会员线 `200/7024`；`20434656-xy8` 管理线 `200/8364` 管理员登录。`socks4://202.178.114.61:4145` 间歇可用（200/7024）。
+2. 账号锁：bb353、mp555 在桌面 `/Member/AjaxLogin` 与移动 `/Mobile/Member/AjaxLogin` 均回 `Key:"04"`「该帐号已经被锁定，请与上级联系!」，且锁判定先于口令与 MFA。mp555 的已知 TOTP 种子（GEZTSMBRG5QTEY3CMUZTIZJSMI4TANJSMRTGIYRXHA4DIMZUMIYQ）0/±30s × 两口令共 6 发全 Key:04。
+3. 锁绕过：尾随空格/前导空格/大写/制表符 → `Key:"01"`（用户名或密码不正确）；NUL → 「请输入登陆名」；重复 `account` 参数取首值。账号查找与锁判定都是精确串匹配，无绕过。
+4. 半会话：Key:04/Key:07 响应均无 `Set-Cookie`；仅有 `/Member/Login` 预置的 `tokenSID`，复放 `/Member/Info`、`/Home/Index`、`/Member/MFASetting`、`/Mobile/Member/MFASetting`、`/Mobile/Member/ChangePassword` 全 302。MFA 之前零权限。
+5. 状态变化：11:42Z 移动端 bb353 曾回「请输入MFA验证码」，13:16Z 已回锁定，说明锁会随后台操作覆盖移动控制器。
+
+## 判据速查
+- `Key:"04"` = 账号级锁，别再用 TOTP/形态变体烧发数；
+- `Key:"07"` = 口令已过待 MFA，此时才值得验证半会话或 mfacode 形态；
+- `Key:"01"` = 账号串不匹配（变体串会落这里）；
+- 移动端锁响应为 67B 且**无 Key 字段**，勿按字段缺失误判为成功。
+
+## 坑
+- 免费住宅出口抖动大：同一出口 200/000 交替，requests 需多次重试并轮换；curl 单发成功率约 1/2。
+- 直连源站必须钉 `Host` 头；用域名会命中 CF challenge。
+- 账号锁与出口 IP 无关（历史换 TW/KH/MY 出口均同回 Key:04）。

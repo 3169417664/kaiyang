@@ -1,0 +1,13 @@
+# 会话 cookie 污染 → 假「无鉴权」误判（实测复盘）
+
+## 现象
+同一 curl_cffi/requests Session 里先登录（响应 Set-Cookie token=<JWT>），随后发"无 Authorization 头"的请求做"匿名"对照，得到 200 → 误判为未鉴权漏洞。实为 cookie jar 里残留的 token cookie 在鉴权（该类 Spring 网关同时接受 Bearer 头与 token cookie，cookie 优先）。
+
+## 判据/复现要点
+1. 复核任何「无鉴权」主张：必须用全新 Session，只预热挑战 cookie（本例 thrill-visitor-id），确认 jar 中无 token/凭据类 cookie，再发请求。真匿名 → 403 token_not_found_in_request 才是真实行为。
+2. 验证 cookie 鉴权面：同 URL 仅传 cookies={"token": JWT}、不带 Authorization → 200 即证明端点从 cookie 读 JWT。注意：curl_cffi 里 request 级 cookies 会持久化进 session jar，会污染后续所有"匿名"请求（本轮实测第 5 步无凭据请求因此意外 200）。
+3. 跨账号 IDOR 复核同理：用全新注册账号的 Bearer，且换新 Session，避免旧 token cookie 抢先鉴权把"他人钱包 404"洗成 200。
+4. 典型案例：api.thrill1111.com GET /v1/wallets/{publicId}——原判「完全无鉴权+对象级授权缺失」，干净复测两者皆无（真匿名 403 ×12，他人钱包 404），全部 200 均可由 cookie 污染解释。
+
+## 通用规则
+凡在同一进程/会话里做过登录的客户端，其后续"未带凭据"请求默认可疑；结论必须来自 jar 中确无凭据的请求。报「无鉴权」前先打印 session cookie 名单自证。

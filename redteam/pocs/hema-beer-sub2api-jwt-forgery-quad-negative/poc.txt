@@ -1,0 +1,25 @@
+# hema.beer (Sub2API fork 0.2.20-hema.1) JWT 伪造四件套负面情报
+
+## JWT 结构（登录 POST /api/v1/auth/login 200 实测取得）
+- Header：`{"alg":"HS256","typ":"JWT"}`（无 kid 字段 → kid 注入无原生面）
+- Payload：`user_id, email, role, token_version(雪花值), sid(32hex), bnd(32hex), exp, nbf, iat`
+- 签名 32B 原始 HMAC-SHA256。fork 引入了 token_version/sid/bnd 会话绑定字段，伪造时需一并提供正确值。
+
+## 已证否路径（全部 401 {"code":"INVALID_TOKEN","message":"Invalid token"}）
+1. alg=none 家族：none / NONE / None / nOnA（role=admin payload）全 401。
+2. 无 alg 头（仅 typ:JWT）401。
+3. kid 注入：`1' or '1'='1`、`../../dev/null`、`1` → 401（无差异）。
+4. jku / x5u / jwk 头部注入 → 401（服务端不读这些头）。
+5. 自签 HS384/HS512 → 401（算法白名单固定 HS256，无算法分派面，RS→HS 混淆不适用——站点本来就没有非对称密钥材料）。
+6. 保留原签名改 payload（role=user→admin / bnd 置零 / token_version=0）→ 401，验签严格覆盖 payload 任意改动。
+7. 空签名段 / 签名截断 → 401。
+8. HS256 弱密钥离线验证：真 token 的(明文,签名)对离线跑 1.0e7 纯数字 + 14838 条域派生组合（hema/sub2api/beer × _-× secret/jwt/key × 数字/年份）+ dir/subdomain 字典 3 万词条 → 全部无命中。密钥为强随机值。
+
+## 判据（复用口径）
+- 判定端点：GET /api/v1/admin/system/version（带 Bearer）。
+- **基线对照**：真 user JWT → `403 {"code":"FORBIDDEN","message":"Admin access required"}`（认证层通过、RBAC 拦截）。
+- 任何伪造变体 → `401 INVALID_TOKEN`。403 与 401 的分界即「签名验证是否通过」。
+- 证伪条件：若伪造 token（role=admin）返回 403 消失且响应非 401，则本结论作废。
+
+## 结论与转向建议
+role=user→admin 的 JWT 伪造路径在本目标全部关闭；后续若再攻 admin 面，应转向：管理员凭据（另案已证弱口令字典未命中）、渠道泄露面（worker #1915/#1906 在做）、或合法身份下的访问控制验证/IDOR（worker #1913）。

@@ -1,0 +1,1 @@
+PyMySQL via SOCKS 127.0.0.1:1080 → connect(10.253.100.15,3306,user='dev',password='') 成功；select current_user(),@@hostname => ('dev@%','eee7f594e4d8')；SHOW GRANTS => GRANT SELECT,INSERT,...,FILE,SUPER,CREATE USER,REPLICATION SLAVE ON *.* TO `dev`@`%`；count(*) cards=0 users=0 offers=0 orders=0；secure_file_priv=/var/lib/mysql-files/（LOAD_FILE /etc/passwd 返回 NULL）。

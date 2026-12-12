@@ -1,0 +1,81 @@
+# 支付管理后台 /paymentadmin/file/get 未鉴权 + Java 堆栈回显
+
+## 0. 结论一句话
+同一套 SecurityFilter 下，`/paymentadmin/**` 全部要登录，唯独 `/paymentadmin/file/*` 前缀被放行；
+`GET /paymentadmin/file/get?id=1` 匿名可达，异常时把完整 Spring/Tomcat 调用栈写进 JSON `msg`。
+
+## 1. 基线（先做，用于归因）
+
+```http
+GET /paymentadmin/order/get HTTP/2
+Host: <HOST>
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36
+```
+```
+HTTP/2 200 application/json
+{"status":-1}
+```
+`/paymentadmin/user/list`、`/paymentadmin/shop/list` 同为 `{"status":-1}`（"您未登录请先登录再操作"）。
+
+## 2. 主请求（未认证）
+
+```http
+GET /paymentadmin/file/get?id=1 HTTP/2
+Host: <HOST>
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36
+```
+```
+HTTP/2 200 application/json;charset=UTF-8
+content-length: 4289
+
+{"status":-200,"msg":"org.springframework.web.util.NestedServletException: Request processing failed; nested exception is java.lang.Exception: 文件不存在。fileId=1
+	at org.springframework.web.servlet.FrameworkServlet.processRequest(FrameworkServlet.java:979)
+	at org.springframework.web.servlet.FrameworkServlet.doGet(FrameworkServlet.java:858)
+	at javax.servlet.http.HttpServlet.service(HttpServlet.java:635)
+	at org.springframework.web.servlet.FrameworkServlet.service(FrameworkServlet.java:843)
+	at javax.servlet.http.HttpServlet.service(HttpServlet.java:742)
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:231)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:166)
+	at org.apache.tomcat.websocket.server.WsFilter.doFilter(WsFilter.java:52)
+	at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:193)
+	at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:166)
+	at com.bosmatic.web.base.security.SecurityFilter.doFilter(SecurityFilter.java:105)
+	at org.springframework.web.filter.DelegatingFilterProxy
+	...
+	Caused by: java.lang.Exception: 文件不存在。fileId=1
+	at com.bosmatic.web.base.controller.FileUploadController.getFile(FileUploadController.java:114)"}
+```
+
+泄露点：
+- 内部包名/类：`com.bosmatic.web.base.controller.FileUploadController`、`com.bosmatic.web.base.security.SecurityFilter`
+- 精确行号：`FileUploadController.java:114`、`SecurityFilter.java:105`
+- 中间件/框架版本特征：Tomcat 8.5（`org.apache.catalina.core.ApplicationFilterChain`、`org.apache.tomcat.websocket.server.WsFilter`）、Servlet 3.1（`HttpServlet.java:635` / `:742`）、Spring MVC（`FrameworkServlet.java:979`）
+- 安全过滤器类名与行号 ⇒ 说明请求确实穿过了 SecurityFilter 的放行分支，是"白名单漏配"而非"没有过滤器"
+
+## 3. 同前缀端点存在性
+
+```http
+HEAD /paymentadmin/file/upload HTTP/2
+Host: <HOST>
+```
+```
+HTTP/2 405 (Method Not Allowed)
+content-type: text/html;charset=UTF-8
+access-control-allow-origin: *
+access-control-allow-methods: *
+```
+GET 405 ⇒ 该映射只接受 POST，上传端点存在；与 `file/get` 同属 `file` 前缀 ⇒ 同在白名单内。
+
+## 4. id 行为
+
+`id=1` / `id=2` / `id=99999` 均返回同一形态 `文件不存在。fileId=N`：
+- fileId 为**顺序整数**（无 UUID/hash 形态）
+- 但当前这些 id 无记录，且错误文案不区分"不存在"与"无权限"，**不能**直接当存在性 oracle
+- 要证明可读，需先通过 upload 拿到真实 id，或在小整数区间内遇到 `200` 且返回非异常体
+
+## 5. 未完成/未验证（不要当结论用）
+
+- 未实际 POST 上传任何文件（写操作，未授权测试需授权）
+- 未批量枚举 fileId、未读到真实文件内容
+- 未取得后台账号/会话，未进入出款/代付业务面
+⇒ 本条目前定性为 **未鉴权可达 + 信息泄露**，后续 upload+get 链为**推断的利用面**，尚未验证。

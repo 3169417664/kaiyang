@@ -1,0 +1,43 @@
+## 现象
+
+目标站（mm555 系）在源站 nginx/应用层做地区白名单，非允许国家一律 403，且响应页里直接回吐访问者 IP 与判定国家：
+
+```html
+<div class="blue error403">ERROR 403</div>
+<div class="grey">访问地区受限</div>
+...
+<div id="ipAddress" class="blue"> 142.173.168.179 </div>
+<div id="regionName" class="blue">US</div>
+```
+
+页内自报 IP 与 `api.ipify.org` 返回值一致 → 代理确实生效，挡的是国家不是通道。
+
+## 判别指纹（关键）
+
+| 类型 | 字节数 | 特征串 |
+|---|---|---|
+| 源站地区白名单 403 | ~10950 | `访问地区受限` / `id="ipAddress"` / `id="regionName"` |
+| Cloudflare managed challenge | ~5396 | `_cf_chl_opt` / `cType:managed` |
+
+两者混淆会导致「以为绕过了 CF 就打得进去」的误判。
+
+## 代理池 region 参数实测（全部无效）
+
+上游 sid 形态：`hcsu1286798-region-Rand-sid-<sid>-t-15`。region 段是固定字面量 `Rand`。
+
+固定同一 sid 只换 region 段，三连 ipinfo 逐字节相同：
+
+```
+hcsu1286798-sid-6eeaf63946c0                   → 195.72.188.127 / US / Los Angeles
+hcsu1286798-region-TW-sid-6eeaf63946c0         → 完全同上
+hcsu1286798-region-HK-sid-6eeaf63946c0         → 完全同上
+```
+
+换 sid 的 12 种写法（region-HK/JP/SG/KR/CN/TW/MO、region-TW 无 sid、TW-sid-*、region-tw 小写、country-TW、裸用户名、-t-1）也全部 `195.72.188.127 / US`。打源站一律 403/10949。
+
+## 结论
+
+- region 段在供应商侧不生效，换 sid 只换隧道不换国家。
+- 与平台 mihomo 的 auto_off / pin 无关，是上游账号整体被钉在 US。
+- 遇到地区白名单目标，先做「同 sid 换 region」三连自检；三次同 IP 就别再耗发数，改在 VPS 上自建非 US 出口（socks5 / chisel 反代）。
+- 别用「换 sid」当绕地区白名单的手段，它只解供应商 403 抖动与上游瞬断。

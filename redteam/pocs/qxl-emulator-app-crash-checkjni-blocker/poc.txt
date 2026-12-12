@@ -1,0 +1,17 @@
+# 2097 轮实测结论（2026-11-11，emulator-5554 / android-31 x86_64 ndk_translation）
+
+1) App 在该模拟器上**启动即崩、无法进入任何业务页**：logcat 每次启动稳定出现
+   `fake_classes.dex Expected valid zip or dex file`（.cache 下 fake_classes*.dex 仅 5-7 字节诱饵，属正常）
+   随后 `java_vm_ext.cc:579] JNI DETECTED ERROR IN APPLICATION: java_class == null
+   from java.lang.Runtime.nativeLoad` → SIGABRT 循环，Activity 被 Force finishing。
+2) `setprop dalvik.vm.checkjni 0` 无效（ro.debuggable=1 强制 CheckJNI，且 ro. 前缀属性 setprop 改不动，resetprop 未装）。疑似根因：SecShell native 在 ndk_translation 下 FindClass 返回 null，CheckJNI 直接 fatal。
+3) frida **spawn 模式**（-f com.shuqu.banyanrich）注入后 0s 内 SIGSEGV（匿名区），SecShell 反 frida 检测到 gum 注入即杀——spawn 不可用。
+4) frida **attach 模式**（-U -p PID -l hook.js）能挂上会话（17.2.10 server/client 匹配，/data/local/tmp/fs root 运行），但 App 从未跑到发起网络请求的阶段，hook 零产出。
+5) 模拟器 System UI 频繁 ANR、adb 偶发 "error: closed"（曾致 emulator 进程消失需重启，AVD=test31 @ /root/.android/avd，sdk 在 i2047/sdk/）。
+6) 静态侧确认：APK 里 11MB classes.dex 只是通付盾壳（com/Install/*、com/Proxy/* 共 49 类，androguard 枚举）；libA3AEECD8.so 是 in-memory dex loader（OriDvmRawDexFileOpenArray/__LoadDexLow/High）；libxloader.so 是反调试框架（扫 /system/bin/su、/proc/self/maps、dlopen hook、sdog 字符串）。**真正的 NativeNet 鉴权头实现与解密后 A3AEECD8.dex（65KB 加密）仍未取得**。
+7) ext2/classes.dex 是壳 dex 而非业务 dex（此前误当明文业务 dex 的要纠正）。
+
+## 下一步换维建议（按性价比）
+- 换真机/支持 ARM 的模拟器（非 ndk_translation），ro.debuggable 保持 0，root 跑 frida-server，attach 模式跑 hook.js —— CheckJNI 因非 debuggable 关闭，java_class==null 可能只是 warning 而非 fatal。
+- 或离线逆 libA3AEECD8.so 的解密函数（找 AES key 派生）解 A3AEECD8.dex。
+- 服务端直打（pluto /v1 + 已知 AES-ECB/md5 签名，网关 10201 只缺鉴权头）与 spore/orion RSA 签名链并行，不依赖 App 运行。

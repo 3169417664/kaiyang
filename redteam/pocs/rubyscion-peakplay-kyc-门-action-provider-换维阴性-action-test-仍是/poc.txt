@@ -1,0 +1,22 @@
+## 阴性结论（2026-11-09，task#36）
+
+目标：api.production.rubyscion.tech / api.staging.rubyscion.tech，自建未 KYC 玩家 Bearer（仅自建账号）。
+
+### 不可行的尝试（都实测过）
+- GET /player/kyc/test/check → 401 {"challenge":{"type":"kyc","action":"test","provider":{"code":"sumsub","token":"_act-jwt-…"}}}；purchase/redemption 同。action=test 不是跳过的动作。
+- ?provider=skip / ?providerCode=skip / ?code=skip / ?action=test → 仍 401 sumsub。
+- header x-kyc-provider: skip / provider: skip / site-id: abc / x-site-id / kyc-token / challenge-token / x-kyc-token / x-challenge-token / x-kyc-status / x-kyc-verified → 全部被忽略，仍 401 sumsub（玩家路由站点上下文取 Bearer token，不读 site-id 头，无 P2023/INVALID_SITE）。
+- POST /player/kyc/purchase/check（含 {provider:"skip"}、X-HTTP-Method-Override）→ 404；尾斜杠 → 404。
+- Site-Domain 换租户：staging 仅 player-portal.staging.rubyscion.tech 有效，play.staging.peakplay.com / peakplay.com / player-portal.{test,production,dev,autotest} 均 400 Malformed request；生产 player-portal.production.rubyscion.tech 被玩家路由忽略。
+- 路由枚举：/player/kyc/{config,status,provider(s),requirements,level(s),applicant(s),sumsub/config,sumsub/status,vivamo/config,skip/config,challenge,session} 全 404；只有 POST /player/kyc/sumsub/token 存在，vivamo/skip/provider token 路由全 404。
+- sumsub/token action 只接受 test|purchase|redemption（"TEST"/缺省 400 FST_ERR_VALIDATION）；额外 provider=skip 字段被忽略仍发 sumsub token。
+- 鉴权顺序：无 Authorization → 401 missing authorization header（先于 params schema）；带 Bearer 后非法 action → 400 FST_ERR_VALIDATION；合法 action → 401 KYC challenge。
+
+### 语义（bundle）
+site 门户：KycAction=(test,purchase,redemption)，KycProvider=(sumsub,vivamo,skip)；SumsubKycChallengeConfig={type,entryLevelName,completionLevelNames[]}、SkipKycChallengeConfig={type:'skip'}；配置入口 GET /site-ops/kyc/challenge/configs、PUT /site-ops/kyc/challenge/{action}/config（operator 权限，写墙已实测 403）。skip=该 action 免 KYC，只有 operator 能配。
+
+### 判据
+出现任一现象才说明本结论错误：action=test 返回 200/204；带 provider=skip 的 query/header/body 使 challenge 消失；跨 Site-Domain 出现 200 或非 sumsub provider；vivamo/skip token 路由返回非 404。本次均未出现。
+
+### 残余线索
+staging sumsub 是 sandbox（_act-sbx-jwt），可研究「完成 test level 后 purchase/redemption check 是否因全局 KYC 状态变 200」的 level 混淆；staging sumsub webhook（生产恒 500）与 vivamo sandbox 配置是另两条候选。

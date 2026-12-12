@@ -1,0 +1,30 @@
+# mm555 会员线登录失败锁定倒计数（Key:99/Msg2）+ 并行 worker 协调
+
+## 现象
+POST /Member/AjaxLogin 错口令一次即回：
+{"State":-1,"Msg":"用户名或密码不正确!","Key":"99","Msg2":"登陆失败5次后帐号会被锁定，还可以登陆4次"}
+- 锁定阈值：累计 5 次失败锁号；Msg2 内「还可以登陆N次」为服务端维护的倒计数，每失败一次 -1。
+- 成功登录回包：{"State":1,...,"LoginInfo":{"PreviousIP":"<上次登录IP>","CurrentIP":"<本次IP>","ValidType":1}}；State=5=验证码错、State=-1=需 MFA、State=1007=IP 黑名单、State=-2=顶号/挤下线相关态。
+
+## 复现请求
+前置：① 源站直连（curl --noproxy '*' 或 requests trust_env=False，Host 头钉 9299967204-xy8.mm555.co）；② GET /Free/VCode 取验证码图，ddddocr 识别；③ 口令字段为 RSA 加密信封（PyCryptodome 构造）；④ mfacode 为 TOTP（若账号开启 MFA）。
+POST /Member/AjaxLogin?_=<rand>
+body: account=<会员账号>&password=<RSA('任意错口令')>&code=<正确OCR>&mfacode=<TOTP>
+→ 期望回包含 Key:"99" 与 Msg2 倒计数文案，即命中该锁定策略。
+
+## 判据
+- Key=99 + Msg2 出现倒计数 → 该账号失败计数已 +1，且明确知道剩余次数。
+- 连续 5 次失败 → 账号锁定（后续尝试直接锁态文案），需等待或换账号。
+- 成功登录后 LoginInfo.PreviousIP/CurrentIP 可读 → 可作「账号当前是否被他人登录/占用」的探针（PreviousIP 突变=有别的 worker 或真人刚登录过）。
+
+## 并行 worker 协调（同一账号多条意图共用时的保命规则）
+1. 多个 worker 并发成功登录会相互刷新/覆盖 PreviousIP 取样——取 PreviousIP 的意图单跑，勿与登录态意图同时进行。
+2. 单试口令（如用某固定出口 IP 验证凭据）应与登录态测试错峰，避免叠加失败计数。
+3. 账号疑似被锁时，直接看 Key:99+Msg2 倒计数确认，勿反复重试烧次数。
+4. 验证码 OCR 失败（State=5）在部分实现里也消耗或不消耗失败计数——实测本例中错口令才计数，但 OCR 错会浪费请求窗口，先保证 OCR 命中率再碰口令。
+
+## 常见失败原因
+- 回包是代理页/假 200：没绕本机代理（--noproxy '*' / trust_env=False）。
+- 一直 State=5：OCR 未命中，换 ddddocr beta 参数或重取 VCode。
+- Key:99 不出现但 Msg 为「用户名或密码不正确!」：计数可能挂在别的字段口径，看响应全文；若响应体被 gzip/编码混淆，先解包。
+- 突然全请求 1007：出口 IP 进了该盘 IP 黑名单，换出口。

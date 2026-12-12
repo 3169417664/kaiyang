@@ -1,0 +1,79 @@
+# api.minepi.com Apple 登录：email 声明零验证 → 账号 trusted_email 锚定
+
+## 0. 结论
+`POST /api/users/apple` 在把 Apple identity token 换成会话时，直接把 token payload 里的 `email` 声明写成账号的 `email` 与 `trusted_email`：
+- 不要求邮箱已验证，`email_verified:"false"` 甚至完全没有该声明都接受；
+- 不检查该地址是否已被其他账号占用（同一 email 可跨多个账号重复锚定）；
+- 返回 `require_new_trusted_email:false`，即平台明确表示无需再设置新的可信邮箱。
+
+该未验证地址随后被 `POST /api/two_factor_verification/prepare_via_email` 当作真实投递通道（trusted_email 为 null 的账号该接口是空操作）。
+
+> 分层说明：上游「identity token 未验签（alg=none）」见同库条目
+> `api.minepi.com-api-users-apple-apple-identity-token-未验签-alg`。
+> 本条聚焦 email 声明本身的零校验与 trusted_email 语义；即使签名校验补上，只要接受未验证的 email 声明，本条依然成立（需用真实 Apple token 复核）。
+
+## 1. 前置条件
+- 匿名可达，无需账号/Cookie。
+- 请求头 `w: 2`（前端 axios 固定头）+ `Content-Type: application/json`。
+- 本机出口对 `SNI=api.minepi.com` 做 TLS 重置时用域前置：`SNI=example.com` + `Host: api.minepi.com`，打到同一 GCP LB（实测 `34.149.10.176`），并加 `--noproxy '*'`。
+- 构造 identity token：header `{"alg":"none","kid":"<任一 Apple 公开 kid>"}`，签名段留空（末尾 `.` 必须在）；payload 至少含 `iss/aud/sub/email`。身份由 `sub` 决定。
+
+## 2. 核心请求
+```http
+POST /api/users/apple HTTP/1.1
+Host: api.minepi.com
+w: 2
+Content-Type: application/json
+
+{"host_app":"pi-app","name":"Probe","nonce":"probe-nonce","id_token":"<alg=none JWT，payload: email=probe@example.com, email_verified=\"false\">"}
+```
+预期：
+```http
+HTTP/1.1 200
+{"success":true,
+ "credentials":{"access_token":"<REDACTED>","token_type":"Bearer","expires_in":31557600,"scope":"full_access"},
+ "require_new_trusted_email":false}
+```
+
+## 3. 判据（三条缺一不可）
+1) 用返回的 token 回读：
+```http
+GET /api/me HTTP/1.1
+Host: api.minepi.com
+authorization: Bearer <access_token>
+w: 2
+```
+→ 200，且
+```json
+{"profile":{"email":"probe@example.com","email_verified":false,
+  "trusted_email":"probe@example.com",
+  "trusted_email_status":{"trusted_email":"probe@example.com",
+    "can_update_trusted_email":false,"is_verified":null,"has_pending_update":false}}}
+```
+2) 用另一个自造 `sub` 重复第 2 步，email 填同一地址 → 同样 200 且锚定成功（无全局唯一性/冲突校验）。
+3) 对照：
+- payload 不含 `email` 声明 → `{"success":false,"credentials":null}`；
+- `GET /api/me` 用 `Authorization: Bearer garbage` → 401 空体。
+说明不是全局放行，而是该路由对 email 声明零验证。
+
+## 4. trusted_email 是真实安全通道（不是展示字段）
+```http
+POST /api/two_factor_verification/prepare_via_email HTTP/1.1
+Host: api.minepi.com
+authorization: Bearer <access_token>
+w: 2
+```
+- trusted_email 已锚定（G 账号）→ HTTP 500 `unexpected_error`（服务端确实进入投递分支并报错）；
+- trusted_email=null（A 账号）→ HTTP 200 空体（空操作）。
+对比说明未验证地址被当成 2FA 邮箱通道。
+
+## 5. 失败时的常见原因
+- `success:false` 且无 error → id_token header 不是合法 JSON 或缺 `kid`，走了拒绝分支。
+- HTTP 500 `An unexpected error occurred` → kid 不在 Apple JWKS，换一个匿名取到的公开 kid。
+- `/api/me` 401 → Bearer 拼错，或走了代理被改写（用 `--noproxy '*'`）。
+- 域前置报证书/连接错 → `--resolve` 的 SNI 域名与 Host 必须分离正确。
+
+## 6. 影响
+- 账号的「可信邮箱」可被任意未验证地址锚定，使后续以邮箱为信任根的 2FA/找回功能建立在攻击者可控制的地址上。
+- 同一地址可被多个账号重复锚定，无法用地址唯一性作为身份判据。
+- 与上游未验签叠加时，可批量创建 full_access 账号并任意指定 trusted_email。

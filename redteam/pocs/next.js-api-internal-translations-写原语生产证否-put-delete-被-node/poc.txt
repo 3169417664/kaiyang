@@ -1,0 +1,11 @@
+## 判据
+自研翻译管理 API（/api/internal/translations）的 PUT/DELETE 被 `NODE_ENV !== 'development'` 门禁挡住，固定回显 403 {"error":"Only available in development"}。读方法（GET，含 file 穿越读任意 .json 清单）不受该门禁限制。
+
+## 探测命令（探针必须用不存在的文件名，勿动真实翻译文件；PUT 语义为整文件覆盖/合并，对真实文件 PUT 有毁数据风险）
+curl -sk -X PUT 'https://<TARGET>/api/internal/translations/?lang=en-us&file=zz-artex-probe.json' -H 'Content-Type: application/json' --data '{"zz_artex_test":"probe"}'
+curl -sk -X DELETE 'https://<TARGET>/api/internal/translations/?lang=en-us&file=zz-artex-probe.json&key=zz_artex_test'
+
+## 坑
+- dev/staging 上 #131 已穷尽 Host/X-Forwarded-Host/?dev=true/方法覆盖等门禁绕过，全失败；生产 NODE_ENV=production 同样拦截，勿再重复变体。
+- 翻译文件列表 GET ?lang=en-us（不带 file）在生产可能直接 500（列表功能随部署损坏），不代表接口不可用，带 file 的读取仍正常。
+- 与 file 路径穿越组合时，能力上限=「任意读 .json 构建清单（含 prerender-manifest 三密钥）+ 零写」。

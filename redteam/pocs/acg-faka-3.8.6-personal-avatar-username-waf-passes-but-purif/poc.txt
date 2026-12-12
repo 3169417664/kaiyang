@@ -1,0 +1,16 @@
+# acg-faka 3.8.6 会员侧 /user/api/security/personal 载体存活证否（真投）
+
+## 机制（本地源码 kernel/Context/Abstract/Request.php:39-51 + kernel/Waf/Firewall.php + app/Controller/User/Api/Security.php:53-96）
+- Request 构造器对全部 POST 先 xssKiller（HTMLPurifier；addElement('details') 允许 details/summary 元素、但 ontoggle 等事件属性不在白名单被剥）再 filterContent(Filter::STRING_UNSIGNED)=htmlspecialchars(strip_tags($content)) → 控制器永远拿到纯文本。
+- Security::personal 只写 avatar/qq/nicename；username 在保护字段清单 $fields 且无赋值语句 → POST username 被静默忽略。
+- WAF 黑名单（kernel/Waf/Rule/post.json）确实不含 <details/ontoggle=/fetch(/confirm( —— 所以「过 WAF」≠「能存活」：WAF 之后还有全局净化链这道墙。
+
+## 最小复现
+1) 登录态 POST /user/api/security/personal（Referer+X-Requested-With）
+   avatar=`A1<details open ontoggle="fetch('/admin/api/config')">A2</details>A3`&username=`u<details open ontoggle=x1>`
+   → 200 {"code":200,"msg":"修改成功"}（WAF 放行）
+2) GET /user/dashboard/index 回读 → <img src="A1A2A3" alt="ocrtest001">：<details/ontoggle/fetch( 计数 0，&lt;details 实体也为 0（标签被 strip_tags 整段剥除而非转义），username 不变。
+3) 订单列表 cell（admin trade/order.js mdUserCell）拿到的是净化后文本，sink 不可达。
+
+## 结论
+personal avatar 通道 + register username 通道（另见 kb#612）双通道均死；mdUserCell 存储型 XSS 在 acg-faka 3.8.6 用户侧无可达写入通道。残余：商户可控 c.cover/c.name 原样拼接（需 business_level，被 ¥0 档 Bill::create(amount<=0) 抛「非法操作」+ 无余额封锁）。

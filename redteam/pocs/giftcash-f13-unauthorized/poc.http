@@ -1,0 +1,1 @@
+POST /trpc/resource.updateOne {"resource":"users","id":1,"values":{"first_name":"ZzCanary3403"}} → 200 {"result":{"data":[1]}}；随后 GET 同一 input 在 p-api-proc-admin 与 p-api-gca 均返回 first_name:"ZzCanary3403"（count 289660），还原后为 "John"。UserSettingsSecurity id=1355 写操作 → 200 {"result":{"data":[1]}}。createOne → 500 notNull Violation: users.email cannot be null。

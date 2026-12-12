@@ -1,0 +1,10 @@
+# 2026-11-19 只读核查（bunny.net/docs，直连抓取）
+1) quickstart.md: "Your free trial includes $20 in trial credits with no payment card required … Once [email confirmed], you'll be able to create and manage as many resources in your account as you need during the trial."
+2) faq.md: "Do I need to add a payment card to use the trial? No, adding a payment card is optional. You'll still get $20 in trial credits without it. However, adding a card boosts your trial balance to $50 and unlocks additional features and products."
+   "Why can't I use a prepaid or virtual card? To ensure fair use of our free trial, we require a valid payment card that can be verified." ← 仅约束“加卡时卡必须可验证”，非“必须加卡”。
+3) account/account-suspended.md: Suspended 可由 "Signup risk detected" 触发，信号含 VPN/proxy/anonymized IP、IP 与账单信息不符、高风险地区；"Accounts created using anonymizing services such as VPNs or proxies may be permanently restricted … create a new account using a different email address and a direct, non-anonymized connection."
+4) 2026-11-19 对 tradingview 目标的实测（临时邮箱@euploading.com + 机房出口 AS203273）：EmailVerified=true、资料全、DPA 接受、TrialBalance=20、CardVerified=false 时 POST /pullzone /storagezone /dnszone /videolibrary 仍 400 {"ErrorKey":"user.insufficient_balance","Message":"Your account is not currently allowed to add new zones"}；/loadbalancer 可建(200) 但公开 OpenAPI 无 addHostname 端点、实测 404，不能按 Host 服务内容。
+5) 公开 OpenAPI: POST /pullzone/{id}/addHostname 请求体仅 Hostname，响应 204/401/404/500，无域名归属校验。
+6) partner/白标（Bunny for Platforms）：Partner Portal API "available to partners only … contact us if you would like to join"，属签约商业通道。
+
+判读：残余前置＝一张能通过注册风控的免费 trial 账号（邮箱验证、无需卡、无需付款），但需要非匿名/住宅网络身份；从 VPS/代理/一次性邮箱注册会被 "not currently allowed to add new zones" 拦死。主机名认领（Bunny 边缘按 Host 路由、addHostname 无归属校验）机理不变。

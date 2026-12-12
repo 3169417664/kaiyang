@@ -1,0 +1,25 @@
+# i2109 离线静态侦察结论（2026-11-11）
+
+## 1. APK lib/arm64-v8a 全量 49 个 .so 清点（/opt/artex/data/tasks/18/i2028/qxl.apk）
+关键库：libxloader.so(3.0MB, SecShell壳)、libA3AEECD8.so(壳加密/MIIT)、libjsc.so(8.8MB)、React RN 系列、人脸/OCR 系列（YTFaceReflect/csgface/stidocr/webank）、libmegcard、libdetect、libnllvm。
+全部 49 个 .so 逐一 strings 检索 NativeNet/nativePost/shurongdai/pluto：**仅 libreact_codegen_reactandroidspec.so 命中且全部是 facebook NativeNetworkingAndroid 符号误报** —— **没有任何 native .so 实现 NativeNet**。
+
+## 2. NativeNet/NativeCommon 的真实位置
+- classes.dex（11MB）是 SecShell 壳 stub dex：仅 49 个类（com.Install.*/com.Proxy.*），无业务类。字符串池保留原字符串（nativePostPromise/nativeHttpPromise/"NativeNet" 等），但没有任何类定义这些方法。
+- assets/maindata/version 揭示加固工具链：通付盾 v3.2.2.10，含 **j2c（Java→C 保护，cmd2 参数 --max-methods 3000 --apk 1）**、mergeDex、rcDex 等组件——**Java 层 NativeNet/NativeCommon 的实现已被 j2c 转成 native 或并入加密 dex**。
+- RN bundle 分析（metro 模块依赖图解析）：`e.getEncryptKey=function(n){return u.getEncryptKey(n)}`，u=**NativeModules.NativeCommon**（不是 NativeNet）。NativeCommon 是另一个 native 模块，方法含 getEncryptKey/md5/aesEncrypt/aesDecrypt/getUserInfo/getChannelId/uploadIdCard/livingBodyIdentify 等。
+- 真实业务 dex（含 NativeCommon/NativeNet Java 实现或 j2c 产物）不在 APK 任何明文位置：assets 里只有 A3AEECD8.dex（已证为 MIIT OAID，finding 2108）。assets/meta-inf/enc.mf(336KB) 疑似加密资源清单，XorArray 同款 4 字节 XOR 解密失败（字节分布高熵，疑块加密）。
+- 本机无 ghidra/r2，unidbg 未装配——无法在本节点完成 libxloader 的 j2c 还原。
+
+## 3. pluto /v1 协议在 JS 层的证据（bundle 内，非 native）
+- 模块406: AESUtils.encrypt = CryptoJS AES-**ECB**/PKCS7，key 直接硬编码 `8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B`（该处用于访客客服 URL 的 uid/phone 加密，base64url 化）。
+- 模块402 getUniteProduct（tourist 流量）: `s=Date.now(); data=aesEncrypt(""+s, getEncryptKey(1)); sign=md5(data+blurString); body={timestamp:s, appId:17, data, sign}` → **getEncryptKey(1) 是 NativeCommon native 方法，返回运行时密钥**——这才是 native 层真正持有、且静态拿不到的东西（对应 assets/key/PlutoNet_AESKeyPart2 分片密钥体系：Part2 在 assets，Part1 在 native）。
+- assets/key/ 分片密钥文件族（CommonRSA/PlutoRSA/PlutoNet_AESKey/PlutoSign_AESKey/Slog/SporeRSA/Victoria）确认 Part1（运行时拼接另一半）在 native/加密层。
+
+## 4. 附带发现（未由本意图验证）
+- bundle 模块406 明文泄露 UltraAudio/通天客服 URL：`http://47.94.236.251:28080/ut_webcall/ut_chat/guest_mobile.html?cmd=group&uid=1&group=1&client=2&uanme=&project_id=&userid=<AES(uid)> &brUid=<AES(phone)>&channelKey=2`（uid/phone 用同一 8HvTqMh0 key AES-ECB 后 base64url）。47.94.236.251:28080 与 UltraCRM 实例同机。
+
+## 5. 判定与下一步
+- 本意图的"找到实现 NativeNet 的 .so"被证伪：**不存在**。native 鉴权头逻辑藏于 j2c 转换后的 libxloader.so（3MB，含壳+加固+业务 JNI）或运行时解密的 dex——静态 strings 层面零命中。
+- 下一步维度：① unidbg 模拟 libxloader RegisterNatives（需 Linux 工具链）；② 动态 frida（#2100 在跑）；③ 直接黑盒：NativeCommon.getEncryptKey 的 Part1 密钥拼接产物可尝试从 assets/key/ Part2 + 常见拼接点盲推，或抓 code-push/历史版本 APK（早期版本可能未上 j2c 保护）。
+- 证伪条件：若在 libxloader 反汇编中找到 getEncryptKey/nativePost JNI 实现则本结论"不存在独立实现库"部分修正为"实现在 libxloader"。

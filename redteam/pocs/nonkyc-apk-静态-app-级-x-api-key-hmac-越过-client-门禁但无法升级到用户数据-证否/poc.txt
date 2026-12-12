@@ -1,0 +1,11 @@
+签名方式：GET sig=hex(HMAC-SHA256(secret, key+完整URL+nonce))；POST 加 body；nonce=<epoch_ms>-<8hex>；另支持 Authorization: Basic base64(key:secret)。secret 见 http://downloads.nonkyc.io/NonKyc.apk 的 fn_13268.js。
+
+已证否的升级路径（勿重复）：
+1) X-Access-Token 伪造：appkey/secret/admin/alg=none JWT/HS256(app secret)/HS512(app secret) → /api/v2/mobile%2Fuser%2Finfo、/user%2Faddresses 全部 401 Not Authorized。
+2) X-User-Id/X-Account-Id/X-API-USER 头部、query ?apiKey=&apiSecret=、POST body {"userId":"1"} → 无效。
+3) 写端点：POST /api/v2/createorder、/cancelorder、/createwithdrawal → 401 {"code":1002,"Check your api keys"}；/cancelallorders → 200/code401。
+4) 路径归一化：/api/v2/mobile%2F..%2F..%2F{getdeposits,getorders} → 连接重置；%2Fbalances → 404。
+5) /api/v2/mobile%2Frefresh 提交用 app secret 伪造的 HS256/HS512 refreshToken → 连接重置，未签发令牌。
+6) Sails 面 /api/v1/account/* 携带 App 凭据 → 401 Unauthorized。
+
+可匿名读到的仅为公开数据：/mobile%2Fmainassets、/asset%2Flist、/market%2Flist、/pool%2Flist、/orders/snapshot、/mobile%2Fapp%2Finfo。

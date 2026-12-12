@@ -1,0 +1,32 @@
+# 判据与验证步骤
+
+## 现象
+- `POST /api/v1/.../filters/`（无 Cookie/Authorization）→ 201 + `set-cookie: sessionid=...`
+- `POST /api/v1/.../filters/{任意id}/delete/` → 204（存在/不存在/他人/负数/非数字都一样）
+- 容易误判为「未授权删除 / 无对象级归属校验」
+
+## 双会话交叉验证（决定性）
+```bash
+# A、B 各用一个 cookie jar，各自创建对象
+curl -s -c jA.txt -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"A","params":{"query":"pikachu"}}' "$BASE/filters/"    # -> {"id":"sf-AAAA"}
+curl -s -c jB.txt -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"B","params":{"query":"eevee"}}'   "$BASE/filters/"    # -> {"id":"sf-BBBB"}
+
+# B 删除 A 的对象
+curl -s -b jB.txt -o /dev/null -w '%{http_code}\n' -X POST "$BASE/filters/sf-AAAA/delete/"   # 204
+
+# 回读 A 的列表：若对象仍在 => delete 是会话作用域 no-op，非越权
+curl -s -b jA.txt "$BASE/filters/"
+# A 删自己的对象后列表应变为 []
+curl -s -b jA.txt -o /dev/null -X POST "$BASE/filters/sf-AAAA/delete/"
+curl -s -b jA.txt "$BASE/filters/"   # []
+```
+
+## 附加旁证
+- 匿名 create 响应体中的 id 与登录态不同（guest 用 sf-<hex>，登录态用 UUID），说明分支不同
+- guest session 访问 IsAuthenticated 端点仍 403（guest 不提供登录态权限）
+- 传 owner/userId/id 等字段被序列化器忽略，不能把对象绑到他人
+
+## 结论口径
+只有「B 删除后 A 的对象消失」才成立跨用户删除；仅凭 204 不能上报。此时应按产品设计（guest 保存搜索）处理，建议上报为误报或至少降为信息级。

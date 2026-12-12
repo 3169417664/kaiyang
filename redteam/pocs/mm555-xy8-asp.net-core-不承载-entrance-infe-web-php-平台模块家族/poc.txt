@@ -1,0 +1,19 @@
+## 判据（谁hosts该家族）
+- bmw 家族（PHP/nginx，如 bmw110.com:9900、bmw9899.com）：/entrance/api 缺参 → 172B JSON code=111034716/111034717/111034714（=信封接口存在）；/infe/mcenter/ 200 SPA；/web/simple.php 200 泄露 alias/xrayUrl。
+- mm555 xy8（ASP.NET Core MVC）：上述所有路径 → HTTP 404 / 0 字节空体，与随机路径 /zzz_nonexist_xyz_9271 同形 => 路由不存在，不是墙。
+
+## 离线提取到的 bmw 家族资源（可复用到 bmw110:9900 等 PHP 栈，注意授权范围）
+信封算法：requestData = base64( base64str( AES-256-ECB/PKCS7( JSON.stringify(body), key = Utf8.parse(MD5(window.alias)) ) ) )
+解密：base64.parse(reqData) -> utf8 -> 得 base64(cipher) -> AES.decrypt(base64str, key, ECB) -> JSON
+alias 字面量：Ym13OTk5   xrayUrl：https://www1211847.ats.homeward-journey.com:3637/api/info
+entrance/*.json 路由（60+，取自 i3476b/chunk-common.efbd76e8.js）：
+entrance/common/basicinfocontroller/getInfo.json | gamePicList.json
+entrance/page/{casino,lottery,sport,live,article,card,noticepop,Promotion,blockchain,mobiledownload}/*.json
+entrance/offer/{activity,flexioffer,sign,draw,leaderboard,offermultiple,providentFund,realtime,recommend,dailybonus,common,copy}/*
+entrance/jackpot/{jackpotPoolListV2,jackpotWinnersList}
+entrance/twostep/{sms/code.json,ubauth/userInfo.json}
+entrance/sendmail/sendMail, entrance/middlepage/subgame/getLink.json, entrance/halltoggle/getInfo.json
+web/config/{common,sport,aio-download}.json
+
+## 复用注意
+bmw110.com 属另一宿主/家族（非 mm555 授权资产），据本表对 bmw110 动作前需确认授权，不得自动派生动作。

@@ -1,0 +1,82 @@
+## 一、必须纠正的入口误判（最容易被前人 fact 带偏）
+
+acg-faka 3.8.5 的 `app/Controller/User/Api/Order.php:26` 类级拦截器是：
+
+```php
+#[Interceptor([Waf::class, UserVisitor::class])]
+```
+
+**不是** `UserSession::TYPE_API`。而 `app/Interceptor/UserVisitor.php::handle()` 第一句就是
+`if (!array_key_exists(User::SESSION, $_COOKIE)) { return; }` —— 零 Cookie **直接放行**，不做任何 Referer-host 校验。
+
+⇒ 该路由（callback / callbackTest）与 `User/Api/RechargeNotification.php::callback` 同属「零 Cookie 匿名可达」面。
+⇒ 凡是把「63B `{"code":0,"msg":"当前页面会话失效，请刷新网页.."}`」当作回调面被墙证据的记录，都是把 `UserSession` 的门错安到了 `UserVisitor` 的类上。63B 只属于声明 `UserSession` 的类（如 `/user/api/recharge/*`、`/user/api/cash/*`）。
+
+## 二、Controller 层 31B 文案分叉 = 请求真的进 Controller 的判定器（可复用 oracle）
+
+`Order::callback` 在进入 Service 验签之前有两道 Controller 级前置，**文案彼此不同且与 Service 层 `fail` 完全不同体**：
+
+| 输入 | 响应 | 含义 |
+|---|---|---|
+| 空 body | `400 / 31B` `{"code":0,"msg":"数据为空"}` | `empty($data)` 分支命中 |
+| `sign=`（空串） | `400 / 31B` `{"code":0,"msg":"非法签名"}` | `Str::isInvalidSign()` 前置命中 |
+| 任意「有数据但验不过」 | `400 / 23B` `{"code":0,"msg":"fail"}` | 已穿过 Controller 前置，卡在 Service\Order::callback |
+
+关键点：`Service\Bind\Order.php::CALLBACK_REJECT = "fail"` 被 not_found / sign / status / mismatch / amount / duplicate **全部分支共用**，所以 23B `fail` 本身零信息量；但 31B 那两句是外部可区分的确定性分叉 —— **能拿到 31B 就证明请求已抵达控制器，随后任何 23B 都是 Service 层判的，不是拦截层伪造**。
+
+用途：
+1. 打任何 acg-faka 支付回调面前，先用「空 body」1 发拿 31B「数据为空」做**可达性阳控**；拿不到就说明路径/Host/边缘姿势不对，别急着写阴性结论。
+2. 用「空 sign」1 发拿 31B「非法签名」确认 Controller 的验签前置执行；若连这个都拿不到而只有 23B，说明该部署版本的 Controller 前置被改过。
+
+## 三、路由与参数定型（3.8.5 源码）
+
+- 路由：`/user/api/order/callback.{tradeNo}`，挂载段取自 `(string)($_GET['_PARAMETER'][0] ?? '')`。
+- 前置格式门：`isCallbackTradeNo()` = `/^\d+$/D` 纯数字（超长会落分支，别用字母/下划线 trade_no 测）。
+- 免人机验证：Turnstile 豁免走 `str_starts_with($route,'user/api/order/callback')`，callbackTest 因前缀相同一并豁免。
+- 发货链路：`Service\Bind\Order.php` orderSuccess → 未审核拦截且 `delivery_way == 0` → `pullCardForLocal()` 拉卡 + `delivery_status=1`。**一旦 status 翻 1 就是真发卡**，所以这个面的价值判定必须看订单状态而不是看响应码。
+
+## 四、callbackTest 不是匿名可用的验签 oracle（0 请求即可判否）
+
+`Order::callbackTest` 在进 `callbackInitialize` 之前有两道硬门：
+
+1. `PayTest::isValidTradeNo`（`^[A-Za-z0-9_-]{6,32}$`）
+2. `PayTest::get($tradeNo)` 必须命中 `BASE_PATH/runtime/paytest/<tradeNo>.json`（TTL 3600s）
+
+而 `app/Util/PayTest.php` 注释原文：「回调必须落在一次真实的拨测上，不能凭空造一条出来」——记录只能由后台 `Admin/Api/Pay.php:686` 点拨测写出。
+
+⇒ 前台匿名下单产生的 trade_no **必然没有**拨测记录 ⇒ callbackTest 恒抛 `JSONException("fail")`，与 callback 的 23B 同体，签名对错只落插件 runtime.log（目标侧不可读）。
+**结论：不要为「用 callbackTest 校准签名规则」再花请求**，除非你手里有一个由管理员拨测产生的 trade_no。
+
+## 五、逐发实测台账（可原样重放）
+
+环境：本机 python requests(trust_env=False) 直连 `https://shop.lishimo.uk`，零 Cookie，串行 ≥5s，零并发。
+
+```
+基线 POST /user/api/index/query  keywords=556802934833951820
+ → 200/566B  id=60843 status=0 pay_time=null delivery_status=0 amount=2.55 无 secret
+
+发1 POST /user/api/order/callback.556802934833951820  application/json
+    {order_id,amount,actual_amount,token,status:2,block_transaction_id,...}（无 sign）
+ → 400/23B  md5 7ca92a09badc27fba44bbf42daf3b024  {"code":0,"msg":"fail"}
+发2 同 URL  form：pid=1000&trade_no=..&out_trade_no=..&money=2.55&trade_status=TRADE_SUCCESS（无 sign）
+ → 400/23B  同一 md5
+发3 同发1 + sign=md5("i111817"+tradeNo)
+ → 400/23B  同一 md5
+发4 空 body            → 400/31B  {"code":0,"msg":"数据为空"}
+发5 form + sign=（空串） → 400/31B  {"code":0,"msg":"非法签名"}
+
+三次回读 POST /user/api/index/query → 恒 status=0 / pay_time=null / 无 secret
+```
+
+判据对照：status 未翻 1；query 未回 secret（源码对 status!=1 主动 unset，其缺失本身即未翻转的旁证）⇒ **「伪造回调免支付发卡」不成立**。
+
+## 六、复核/证伪条件
+
+- 若空 body 拿不到 31B「数据为空」而只有 23B `fail` 或 63B → 说明该部署 Controller 前置与 3.8.5 源码不一致，本条的可达性判据失效，须重读源码。
+- 若任一伪造报文后回读 `status` 变 1 或出现 `secret` 明文 → 本条推翻（且应立即按 critical 上报）。
+- 若目标换了 BEpusdt 插件且 `Config/Info.php` 的 `IS_SIGN` 被改成 false → 必须重测，本条的「验签在位」只对当前部署成立。
+
+## 七、相邻未测面（别再当已测）
+
+- `23B fail` 具体落在哪个 Service 分支（sign / status / amount / mismatch）**未二分**。要定位需用「自有新单」做「存在单 vs 不存在单」同报文对照，或改 amount 制造 amount 分支。
+- 本部署 BEpusdt 插件的 `Config/Info.php`（`FIELD_ORDER_KEY` 映射、`IS_SIGN` 开关）**源码未取得**，只有网关侧（v03413/BEpusdt）的 notify 契约（POST JSON、status 1/2/3、成功回 `ok`）；插件侧验签字符串拼接规则属推断，未实测校准。

@@ -1,0 +1,44 @@
+# 泄露 sign_key 之后：先判「验签层 vs 会话门」顺序，再决定是否值得继续
+
+## 适用场景
+拿到站点 OSS 静态对象族 `/hall/api/finance/*/default.json`（AES-128-ECB key=b"thanks,pig4cloud"）解出 `sign_key` 后，
+不要直接宣称「可伪造签名 ⇒ 可建单上分」。先做一发**正确自签**的投递，用响应码判定门序。
+
+## 判据表（以 /hall/api/finance/pay/wallet/no/buy 为例，siteCode 1233）
+| 响应 | 语义 | 结论 |
+|---|---|---|
+| 200 / **314014** 参数签名校验失败 | 签名错/缺失 | 验签生效，密钥未打通 |
+| 200 / 312032 支付关键数据为空 | 参数门 | 缺字段 |
+| 200 / **145B err_code=410099「设备已登出」** + x-env-go-biz-finance-center: 0 | **已过验签层，被会话/设备绑定层拦下** | sign_key 可用但**单靠它拿不到建单** |
+| 200 / 41050 试玩/解析包异常 | 会话档为游客/试玩 | 需 account_type=2 正式会话 |
+| 200 / code:0 + 新 orderNo | 建单成功 | 才可继续资金链路 |
+
+**关键**：410099 是「签名门已过」的证据，不是失败。它把结论精确限定为
+**「签名完整性保护失效」**（任何人可造服务端认可的 sign），而非「可零凭据建单」。
+
+## 自签口径（前端 Ig 函数）
+```
+canonical = 固定序字段串 + "&key=" + <完整 signKey>
+sign = md5(canonical)  # 32 hex lower
+sKey = signKey[-4:]    # 必须作为 body 字段提交，不是 URL 展示位
+Content-Type: application/json；x-data-mode: plain
+头族：siteCode / currency / language / platformType:5 / domain:<主站域:端口>
+```
+反证：改 amount 不重签 → 314014（证明 sign 真被消费，非被忽略）。
+
+## 同族站点的两个常见误判
+1. **payCategoryChannelList?type=0 明文 signKey 不是通用口径**：siteCode 1233 实测
+   `GET /hall/api/finance/pay/payCategoryChannelList?type=0` → **404/9B "Not Found" / server: gocache**，
+   网关未挂载。此时 sign_key 只能从 OSS 静态对象族取。别把 kb#785 的经验直接平移。
+2. **pay_domain 为空不代表无支付面**：`/cocos/config_data.json` 解密后
+   `pay_domain=[]` + `pay_domain_switch_status=1(OPEN)` ⇒ 前端回落到 `api_domain` 建单。
+   所以建单要打 api_domain，不是找独立支付域。
+
+## 会话门是唯一真缺口
+游客 token（`POST /hall/api/gohal/getSysInfo {}` 的 data.token）是**公开静态凭据**，
+它与前端硬编码 staticToken 同值，只能用于派生 chipher 信封密钥
+（`k = md5(token+md5(token))[2:18]`，AES-128-CBC/IV=5421698523412578），**不能当身份**。
+想推进资金链路，必须另取 account_type=2 的正式会话。
+
+## 边界
+只发未支付建单请求；金额恒 0.01/1.00；userId 用不存在的号；不支付、不跟随 url/qrCode/payAddress、不触第三方支付域。

@@ -1,0 +1,10 @@
+# Epicbox relay 3.1.0 协议观测
+WS: wss://<host>/  Upgrade 101 -> 首帧 {"str":"<32 random chars>","type":"Challenge"}（每连接随机、无时间戳）
+Subscribe 请求 {"type":"Subscribe","address":"<b58>","signature":"<DER-hex>","challenge":"<任意>"}
+- 验签对象是服务器本连接下发的 challenge（sign_challenge 无 @identity 后缀）；客户端 challenge 字段被忽略
+- 地址由公钥派生：用 A 私钥签 A 的 challenge + address=B -> {"kind":"InvalidSignature","type":"Error"}
+- 跨连接重放旧的 (challenge,signature) -> InvalidSignature
+- 成功 -> {"type":"Ok"}；订阅后新到消息推送 {"type":"Slate","from":...,"str":...,"challenge":...,"signature":...}
+HTTP: GET /v1/info -> protocol 3.1.0；pull challenge 必须 ebh-<unix seconds>-<hex>，签名 sign("<challenge>@<identity>")，1200s，单次使用(按地址)
+POST /v1/post {"from","to","str","signature"}：signature=sign(str) 即可；同 (str,sig) 改 to 再投返回同一 message id 且不重投（幂等），改 to 不改变投递目标；from 与签名公钥绑定（他人私钥签 -> Error postslate signature）
+遗留：消息 id 去重是否会在 redeliver_after_seconds=30 后过期，过期后同一已签 slate 是否能被重投到其他邮箱（未测）。

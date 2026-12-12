@@ -1,0 +1,32 @@
+## 指纹锚点（可离线定版本）
+- /static/admin.css → 200, 23550B, etag "9e31487a3881753248beea4e9855d980", last-modified Sun, 25 Oct 2026 21:31:02 GMT, SHA256=ACC645D001DA72C98E3A0C9DA10F3594A5C378DCB21921B467901AD59FFBF4A0
+- 页面样式含 "LLM Chat — Toolbar-based layout with maximized chat area"、#llm-chat-servers-list、.server-item、#llm-active-tools-badge、.tool-events
+- 响应头 access-control-expose-headers: Content-Length, X-Request-ID, X-Password-Change-Required
+- /.well-known/oauth-protected-resource → 200 deprecation 文本，指向 /servers/{server_id}/mcp
+
+## 状态码分档
+| 路径 | 结果 |
+|---|---|
+| / | 303 → /admin/ (uvicorn, x-ratelimit-limit: 500) |
+| /admin, /admin/, /admin/login(GET/HEAD/POST), /admin/index.html, /admin/static/, /admin/./, /%61dmin/, /admin%2f, /admin/../admin/, /health | awselb/2.0 403 "403 Forbidden" 13B |
+| /admin;x/ 及全部子路径(api,api/v1,users,servers,tools,gateways,config,version,login,health)、/admin/%2e%2e/ | uvicorn 401 {"detail":"Authentication required"} 36B |
+| OPTIONS /admin;x/ | 404 {"detail":"Not Found"} |
+| /version | 401 89B「Authentication required. Please login with email/password or use basic auth.」+ WWW-Authenticate: Bearer |
+| /docs, /openapi.json, /redoc, /docs/oauth2-redirect | 401 30B {"detail":"Not authenticated"} |
+| /metrics, /servers, /tools, /gateways | 401 41B {"detail":"Authorization token required"} |
+| /auth/login, /auth/logout | POST-only（GET/OPTIONS → 405 Allow: POST），不经 /admin 中间件 |
+| /auth/register, /auth/forgot-password, /auth/change-password, /auth/me, /auth/token, /auth/refresh, /login | 404 |
+| /static/* 其余名字（admin.js、htmx.min.js、alpine.min.js、bundle.js、admin.css.map…）、/static/%2e%2e/.env、/.env | 404 |
+
+## /auth/login 契约
+- {} → 422 缺 password；{"password":"x"} → 400「Either email or username must be provided」；{"username":"x",...} → 400「Username format not supported. Please use email address.」
+- 合法 email 必须是有效非保留域（@example.invalid 被 422 拒）
+- 未做任何成功登录
+
+## 复用手法
+1. 有有效管理员邮箱+口令时，POST /auth/login {"email":...,"password":...} 取 JWT/会话 → 再按登录态复测 /admin、/servers、/tools、/gateways、/metrics。
+2. 零交互定版本：把 admin.css 的 SHA256/last-modified 与上游 mcpgateway/static/admin.css 各 release 比对。
+3. 待版本确定后再映射 CVE-2026-18489(<=1.0.8 跨会话数据暴露)、CVE-2026-18486(<=1.0.7 jq 过滤→凭据/提权)、CVE-2026-18905(<=1.0.6 DNS rebinding)、CVE-2026-77822(SSRF/DNS rebinding)。
+
+## 边界
+ALB 按解码+点段归一化后的路径匹配、按原始 URI 转发；应用按 raw path 前缀 /admin 拦截。任何“穿过 WAF”的变体最多到 401，不构成鉴权绕过。

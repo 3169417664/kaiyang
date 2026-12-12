@@ -1,0 +1,1 @@
+dig +short r0.giftcash.com → giftcash.r0-api.com.；curl http://r0.giftcash.com/ → <title>Coming Soon - swakenu.click</title>（多次轮换 lyorous.click/keredsngodar.click）；RDAP r0-api.com registration=2026-09-28T16:43:08Z registrar=NameCheap, Inc.；dig r0-api.com NS=dns1/dns2.registrar-servers.com，TXT=spf1 include:spf.efwd.registrar-servers.com，MX=eforward*.registrar-servers.com（全为注册商默认值）

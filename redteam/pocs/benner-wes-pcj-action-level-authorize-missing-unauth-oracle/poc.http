@@ -1,0 +1,89 @@
+# Benner WES /PCJ 动作级 [Authorize] 漏配（ASP.NET Web API）
+
+## 结论
+/PCJ/api 下的鉴权是按“动作”挂 [Authorize]，多处漏配：匿名（零 Cookie、零 Authorization）即可进入控制器业务逻辑，
+而同主机同前缀的其它动作仍回 401、.aspx 页面仍 302 到 /PCJ/Login —— 证明是动作级漏配，不是全局开放。
+
+## 前置
+- 目标为 Benner WES /PCJ 应用（IIS + ASP.NET Web API，JSON 信封），公网 443 可达；
+- 前置 Akamai：普通浏览器 UA 可过，请求间隔 ≥7s；
+- 本机有代理时必须 `curl --noproxy '*'`；
+- **不要带 Authorization 头**：带任何 Authorization 会被 IIS Windows 认证接管，返回 1825B HTML 401，造成“有鉴权”的误判。
+
+## 一、定性：动作级漏配（正负对照）
+```bash
+# 正：search 匿名进业务分支（回的是应用掩码 500，不是 401）
+curl -sk --noproxy '*' -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130' \
+  -X POST 'https://<WES_HOST>/PCJ/api/search' \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'query=teste&sc=PARTE&maxRows=10&startRow=0&fieldsJson='
+
+# 负：同前缀其它动作仍受保护
+curl -sk --noproxy '*' -X POST 'https://<WES_HOST>/PCJ/api/sqlexplorer/fields' \
+  -H 'Content-Type: application/json' --data '["GN_PESSOAS"]'
+```
+判据：
+- search → `500 {"Message":"An error has occurred."}`（应用层全局异常掩码，说明已穿过授权、进入控制器）
+- sqlexplorer → `401 {"Message":"Authorization has been denied for this request."}`
+两者并存才是“动作级漏配”的充分证据。
+
+## 二、其它匿名可达动作
+```http
+POST /PCJ/api/map HTTP/1.1
+Host: <WES_HOST>
+Content-Type: application/json
+
+[{"FullAdress":"rua teste"}]
+```
+→ 200 `"Object reference not set to an instance of an object."`（已进入控制器代码）
+
+```http
+GET /PCJ/api/AsyncProcesses HTTP/1.1
+Host: <WES_HOST>
+```
+→ 200 `[]`
+
+```http
+POST /PCJ/api/AsyncProcesses/clear HTTP/1.1
+Host: <WES_HOST>
+Content-Type: application/json
+
+{}
+```
+→ 200，content-length: 0（写向动作被服务端接受）
+
+```http
+GET /PCJ/api/MarkerColor/prefetch
+GET /PCJ/api/Color/prefetch
+GET /PCJ/api/FontIcons/prefetch
+```
+→ 200，返回字典数组。
+
+## 三、CPF/CNPJ 存在性 oracle（两态）
+```http
+POST /PCJ/api/PCJ/Operacao/EscritoriosIndicadosCliente HTTP/1.1
+Host: <WES_HOST>
+Content-Type: application/json
+
+{"CpfCnpjCliente":"<11位CPF或14位CNPJ>"}
+```
+- 未登记：200 `{"Codigo":99,"MensagemErro":"Cliente <masked> não cadastrado no PCJ.","EscobsIndicados":null}`
+- 已登记：200 `{"Codigo":0,"MensagemErro":"","EscobsIndicados":[...]}`
+
+判据：200 且 `Codigo` 99/0 两态稳定二分即可批量枚举；401/302 说明该动作已修或路径不对。
+
+## 四、匿名业务聚合 / 字典
+- `GET /PCJ/api/ChartsMainPage` → 200 月度流程量等图表聚合
+- `GET /PCJ/api/Classificacao` → 200 合同分类计数
+- `GET /PCJ/api/Compra` → 200 金额序列
+- `GET /PCJ/api/LoteDocumentos` → 200 文档类型
+- `GET /PCJ/api/Agenda?codigoCompromisso=1` → 200，返回带 `pst` 参数的页面 URL
+
+## 五、常见失败原因
+- 403/302 → 带了 Cookie/Authorization，或走代理被 Akamai 拦；清空头、`--noproxy '*'`、放慢到 ≥7s。
+- 全 401 → 该版本已补动作级 [Authorize]，阴性，不要硬报。
+- 只有 search 回 500 不要断言“读到数据”：500 是全局异常掩码；读数据证据要用 200 的业务 JSON 或两态 oracle。
+- 带 Authorization 后回 1825B HTML 401 → IIS Windows 认证接管，不是应用鉴权。
+
+## 边界
+只读/业务校验面；本轮未取得行级 PII（CPF/NOME/EMAIL 记录）或文档字节，也未发现可改客户资料的入口。

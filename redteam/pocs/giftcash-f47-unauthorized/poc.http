@@ -1,0 +1,1 @@
+POST /v2/auth/login Basic b64(lhiz@giftcash.com:wrongpassN) x12 -> 全部 401 {"message":"password is wrong"}，无 429/锁定；Basic b64(a:x) -> 403 {"message":"User a not found"}

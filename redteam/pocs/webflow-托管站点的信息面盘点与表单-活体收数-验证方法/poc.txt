@@ -1,0 +1,45 @@
+# Webflow 站点快速盘点与表单活体验证
+
+## 识别
+```
+curl -skI https://TARGET/ | egrep -i 'server|x-wf-region|surrogate-key|cf-cache'
+# Server: cloudflare / X-Wf-Region: us-east-1 / Surrogate-Key: ... pageId:<pageid> <siteid>
+curl -sk https://TARGET/ | grep -o 'data-wf-site="[^"]*"' | head -1
+```
+
+## 信息面
+```
+curl -sk https://TARGET/robots.txt
+curl -sk https://TARGET/sitemap.xml
+# 对每个 Disallow 路径发 HEAD/GET，200 即公开暴露
+curl -sk https://TARGET/<slug>.json   # Webflow 发布页附属数据（DOM/symbols/ix3Interactions），通常无密钥
+```
+
+## 表单是否真实收数（关键）
+Webflow 表单不在站点自身处理，而是由前端 JS 提交到公共接口：
+```
+POST https://webflow.com/api/v1/form/<siteId>
+Content-Type: application/json
+Origin: https://TARGET
+Referer: https://TARGET/<form-page>
+
+{"name":"<form data-name>","fields":{"<input name>":"<test value>"},"dolphin":false}
+→ 200 {"msg":"ok","code":200}   # 真实受理
+
+# 对照：伪造 siteId
+POST https://webflow.com/api/v1/form/000000000000000000000000
+→ 404 {"msg":"Resource wasn't found"}   # 证明 200 不是通用响应
+```
+注意：测试数据用明显标记（如 PENTEST-PROBE / @example.invalid），便于站点方识别与清理。
+
+## 暂存域
+```
+curl -sk -o /dev/null -w '%{http_code} %{size_download}\n' https://<name>.webflow.io/
+curl -sk -o /dev/null -w '%{http_code} %{size_download}\n' https://<name>-stage.webflow.io/
+# 对比两者与主站 sitemap 的 <loc> 数量与集合差异
+```
+
+## 判定口径
+- 静态 Webflow = 没有 RCE/上传/登录/数据库面，权限侧止步于信息面。
+- 表单 200 ok 只说明数据进入站点所有者的 Webflow 收件箱，攻击侧读不到已提交数据。
+- 真实影响 = 真实域名 + 活体收数表单可作钓鱼/信息收集诱饵；处置 = 取消发布草稿页、加密码保护、关闭 staging、对齐 robots/sitemap。

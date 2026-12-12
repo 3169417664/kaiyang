@@ -1,0 +1,25 @@
+【结论】宝塔面板（BT-Panel）体系下 phpMyAdmin/Adminer 的确定性路径在三个信道上全部无挂载，零凭据下该面可直接判死，不必再花额度。
+
+【实测矩阵（2026-11-12，任务217，curl -sS -k --noproxy '*' 直连，串行 2s，共 12 发 + httpx 2 发复核）】
+① :80 + Host: 127.0.0.1（落宝塔默认站点，绕云备案 webblock）
+   /pma/ /pma/index.php /phpmyadmin/ /phpMyAdmin/ /adminer.php /adminer/ /mysql/ /db/  → 8/8 全部 404 / 548B / md5 370e16c3b7dba286cff055f93b9a94d8 / title=404 Not Found
+   548B 响应体 = 宝塔默认站定制 404（含 6 行 "<!-- a padding to disable MSIE and Chrome friendly error page -->"），与 nginx 原生 404/138B 不同基线 ⇒ Host 路由确实生效、请求进了该 vhost 后被拒，是真阴性。
+② :8888（宝塔面板）
+   /pma/ /phpmyadmin/ /pma/index.php → 3/3 全部 404 / 146B / md5 8eec510e57f5f732fd2cce73df7b73ef（与 17 路径统一 404 基线逐字节一致）
+③ 阳性对照（证明不是路由失效/掉线的伪阴性）
+   :80 + Host: 127.0.0.1 + /nginx_status → 200 / 115B / text/plain / "Active connections: 11"
+④ :443（应用 vhost，catch-all）
+   httpx 自动把 http:80 升到 https:443 打 /pma/ → [200] [2020] [404 - 页面不存在]
+
+【关键判读：443 那一发为什么也构成反证】
+若 nginx 对 /pma/ 做过 alias → /www/server/phpmyadmin/，请求会在进应用前被 location 截走、直接返回 phpMyAdmin 登录页；实测落回应用层 2020B 软404 ⇒ nginx 未在该路径做 alias。宝塔的 pma 真实对外路径是「面板安全入口内随机 pma_<8字符>」，无法枚举（枚举=字典行为，超出弱凭据验证口径）。⇒ 确定性路径三信道全无挂载，本面完整判死。
+
+【陷阱提示（重要）】
+· 443 上裸 GET 任意路径都回 2020B / md5 8fe11012「404 - 页面不存在」外层兜底；必须带 X-Requested-With + 同域 Referer 才能拿到应用层真判据 35B / md5 797f3bcd JSON 404。用裸 2020B 判存在性会把「路由未注册」与「路径不存在」混为一谈（本平台 fact 102331/116524/116538 已多次踩坑）。
+· httpx 会把 http URL 自动协议回退升级到 https:443，用它复核 :80 上的 vhost 会得到假结果，:80 必须用 curl 显式指定端口。
+
+【该判死之后 DB 凭据的现实路径（按价值排序）】
+① 任意文件读 /www/wwwroot/<site>/config/database.php（Epay 配置，含 MySQL 明文）
+② 文件读 /www/server/panel/data/default.db（面板 sqlite，含 panel 口令与 pma 随机路径）
+③ 宝塔安全入口（8 字符随机，不可猜）
+三条前置均为「先拿文件读原语」，零凭据直取 DB 管理面这条路不通。

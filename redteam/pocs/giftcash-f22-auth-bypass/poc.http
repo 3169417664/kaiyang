@@ -1,0 +1,1 @@
+POST /auth/v1/token?grant_type=id_token {"provider":"google","id_token":<SA 签发给项目 client_id 的 id_token>} → HTTP 200，set 头 sb-auth-user-id: 7b77d244-4352-4329-98b9-b95d8c52a702，body 返回 access_token(ES256)/refresh_token；而 aud 换成 Logto client_id 的同类 token → 400 "Unacceptable audience in id_token"。

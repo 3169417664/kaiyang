@@ -1,0 +1,47 @@
+# mm555 会员线撤单/改单收口（业务逻辑证否 + Odds 归一化铁证）
+
+## 前置条件
+- 有效会员账号口令 + MFA TOTP 种子（RFC6238 SHA1 6位/30s，本地推导 mfacode）
+- 图形验证码 OCR（ddddocr 识别 /Free/VCode）
+- 能过源站 geo 的干净出口（TW 类 CliProxy 网关；US 出口 403/11566 geo 页）
+- 目标期处于开盘（currentPk State=1），已有已下注且 Finished=0 的注单
+- python requests trust_env=False（防代理污染回显）
+
+## 步骤
+
+### 1) 登录取会话
+POST /Member/AjaxLogin?_=<rand>  (桌面) 或 /Mobile/Member/AjaxLogin (移动)
+body: account=<user>&password=<pwd>&code=<OCR>&mfaCode=<TOTP>
+判据: 200 {"State":1,"Msg":"登录成功!"} → token cookie
+
+### 2) 取基线注单
+POST /BettingList/getUncheckBetList
+body: installNo=&startIndex=0&rows=50&sort=OddNo&order=desc
+Header: X-Requested-With: XMLHttpRequest
+判据: 200, betList 含目标注单（OddNo/Id/Finished=0/Odds=1.92）
+
+### 3) 枚举撤单/改单路由（桌面+移动双线）
+对 /BettingList/{Taketicket,CancelBetting,CancelBet,CancelOrder,CancelOdd,DelBet,UncheckCancel,Cancel,UnCheck,Modify}
+及 /Mobile/BettingList/ 同名路由，携带 betId/OddNo/Id（真实注单号）做 GET+POST 逐发。
+判据: 全部 404/0B = 路由不存在 → 会员侧无撤单/改单入口。
+
+### 4) 前后对照（防假阴性）
+撤单尝试后再发一次 getUncheckBetList：
+判据: 目标注单仍在 betList 且 Finished:0 未变、列表条数与下发行为无服务端副作用 → 状态零变化。
+
+### 5) 静态佐证
+抓取移动端注单页 HTML + layout.min.js，检索 Cancel/Del/Modify/撤单：
+判据: 零命中；会员菜单仅 UnCheckBetting/CheckBetting/HistoryBetList。
+
+## 附带铁证：客户端 Odds 篡改被服务端归一化
+提交下注 betdata[0][Odds]=9.9 或 99（固定赔率玩法），服务端 getUncheckBetList 回读该注单 Odds 恒=1.92（Result=1.84, Amount=2.0）→ 固定赔率玩法服务端入账不采信客户端 Odds。
+
+## 失败常见原因
+- 出口被 geo/黑名单拦截（登录页非 200/7974B 量级）→ 换 TW/CN 干净出口
+- OCR 验证码错误（State:5，不触发失败计数，可同出口重试）
+- TOTP 时间偏移 → 校准本地时钟
+- 目标期休市（State=3）→ 注单接口回空，择开盘期重测
+
+## 证伪条件
+- 非固定赔率玩法（浮赔 KeyCode）若服务端改采客户端 Odds，则「Odds 归一化」子结论不成立
+- 若存在未枚举路由名/PUT/自定义 action 能使 Finished 或 DeleteFlag 翻转，则「无撤单入口」子结论不成立

@@ -1,0 +1,26 @@
+# Yoast Duplicate Post 4.7 —— admin-ajax 面无 handler（negative）
+
+## 探测方法（可直接复用）
+```
+POST https://TARGET/wp-admin/admin-ajax.php
+Content-Type: application/x-www-form-urlencoded
+action=duplicate_post_dismiss_notice      # 或 clone_bulk_action_handler / republish_request / duplicate_post_check_changes
+# 对照：action=zzq<random>nonexist
+```
+两态各跑一遍：① 无 cookie；② 自建订阅者 cookie（构造方式：wp-login.php 表单登录拿 jar → GET /wp-admin/profile.php 200 且回显 user_id=N 与 wp_rest nonce）。
+
+## 判读矩阵
+| 现象 | 含义 |
+|---|---|
+| 400 + body "0"（size 1），与不存在 action 同形 | action 未注册（wp_ajax_* 不存在），通道不存在 |
+| 403 + body "-1" | handler 已注册，nonce 校验失败（check_ajax_referer 拦截）→ 继续换正确 nonce/触发业务分支 |
+| 200 + JSON | 进入业务分支 → 按 CVE 判据取证据 |
+
+## bands.com 实测（DP 4.7, WP 7.1.4, 2026-11-11）
+- 4 个 action × 匿名/订阅者 id=26 共 8 组，全部 `[HTTP 400 size=1] body=0`；订阅者叠加 `nonce=deadbeef01&_ajax_nonce=deadbeef01` 仍 400 "0"。
+- `/wp-admin/admin.php?page=duplicate_post_settings`：订阅者 403 标准 wp_die 页（2567B）；匿名 302 → wp-login.php?redirect_to=...&reauth=1。
+- 版本口径：`/wp-content/plugins/duplicate-post/css/duplicate-post.css` 匿名 200（4724B，含 #wp-admin-bar-rewrite-republish / .duplicate-post-panel / .duplicate-post-modal-buttons）；readme.txt、changelog.txt（含 ?ver= 变体）被 nginx 统一 403（548B nginx 页）；.pot 与 js/dist/duplicate-post-edit-screen.js 404 → 版本只能靠资产指纹（4.7），readme 取不到 stable tag。
+- 与既有条目 `yoast-duplicate-post-4.7-rest-delete-duplicate-post-v1-orig` 一致：REST 命名空间只有 GET index 与 DELETE /duplicate-post/v1/original/{id}，且 handler 先存在性后 capability。
+
+## 结论
+CVE-2026-53739（≤4.6）与 CVE-2026-1217（≤4.5）在该目标的 ajax 通道上无落点；版本 4.7 亦在区间外。插件对外可达面仅剩受 capability 保护的后台/编辑器功能。

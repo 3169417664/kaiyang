@@ -1,0 +1,20 @@
+详见 fact#7984（任务1 / intent 7804）。核心负面结论与可复用判据：
+
+## 1) Shiro-550 rememberMe（admin.dkfvtg.cn，/jeecgboot）
+判据 = deleteMe 回写【条数】：0=路径未过 CookieRememberMeManager；1=解密+反序列化成功（key 正确）；2=失败分支（key 错/载荷坏）。
+实测：A 基线=1，D rememberMe=deleteMe=1，B 随机 base64=2（body 93B 归一化 md5 与基线同），/jeecgboot/ 根=302 且 1。
+18 个公开/泄露 key（kPH+bIxk5D2deZiIxcaaaA== 等）全部 deleteMe=2，dnslog 零回连 ⇒ 该实例 cipherKey 非公开默认值，轴关闭。
+载荷构造（无需 shiro/ysoserial）：纯 JDK HashMap<java.net.URL,URL> 序列化(274B) 做 URLDNS gadget，AES/CBC/PKCS5 + 随机 16B IV 前置 + Base64 = shiro AesCipherService 默认输出；离线用同法解密+readObject 自检通过。
+
+## 2) fastjson autotype：本实例匿名 JSON 入口是 Jackson
+- PUT /jeecgboot/sys/fillRule/executeRuleByCode/org_num_role.js（参数类型 com.alibaba.fastjson.JSONObject）
+- POST /jeecgboot/openapi/call/{path}（openapi 网关）
+两者用单引号 JSON 都返回 Jackson 特有报错：JSON parse error: Unexpected character (''' (code 39)): was expecting double-quote to start property name。
+@type java.net.Inet4Address / com.sun.rowset.JdbcRowSetImpl 载荷与良性对照逐字节同档（200/80B result:null 或「非法URL：地址为空」），dnslog 零回连。
+
+## 3) log4j2 JNDI：13 个载体零回连
+$(jndi:ldap://…) 投 UA / X-Api-Version / Referer / X-Forwarded-For / X-Real-IP / Cookie（advert/index/page）、advert url 参数、loadDict 的 UA/头（.js+X-Sign 自签）、fillRule body 字符串、Druid submitLogin username、WW_verify 路径段 → 全部无 DNS。推断后端为 logback。
+
+## 4) 两大方法学要点（复用价值高）
+- dnslog.cn 必须携带 getdomain.php 下发的 PHPSESSID cookie 查 getrecords.php，否则恒返回 []（本任务因此重做过一轮）。
+- OOB 阳性对照可用已确认的 server-side request validation：openapi/call/zzartx20587a 的 fileUrl=http://<唯一>.dnslog.cn/x.png 会让目标解析域名，dnslog 记录目标解析器 IP（实测 47.99.235.5/.7/.8，阿里云）。该对照证明「目标 DNS 出网 + 观测通道」有效后，阴性才有意义。dnslog.cn 泛解析到 127.0.0.1，会被 SSRF isLocal guard 拦（回「禁止访问本机或链路本地地址 127.0.0.1」），要判 HTTP 出站需解析到公网 IP 的域名。

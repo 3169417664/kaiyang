@@ -1,0 +1,31 @@
+## 判据表（实测）
+
+| 现象 | 含义 | 下一步 |
+|---|---|---|
+| verify 200 {"status":"active"} | token 真实存在且未吊销 | 继续测数据面，不要就此判"可用" |
+| 数据面 {"code":9109,"message":"Cannot use the access token from location: X"} | token 配了 IP Address Filtering，X 是本请求出口 IP | 换出口；6 个不同 ASN 都被拒=基本可判定只能从 CI/办公固定出口用 |
+| {"code":10502,"message":"Too many authentication failures"} | 前面 9109 失败的累计锁定（临时） | 立即停手，别再刷，等冷却 |
+| {"code":10000,"message":"Authentication error"} | 该 endpoint 不在 token 权限范围内（zone-scoped token 常见） | 权限面收窄，只保留已验证的那几个 endpoint |
+| {"code":7003,"message":"Could not route to /client/v4/zones/<id>..."} | zone id 格式/存在性错误，在鉴权前返回 | 用它校验从 CI/代码里拿到的 zone id 是否写错（注意 32 位 hex 粘贴是否截断） |
+| {"code":10404,"message":"No route for that URI"} | 路径不存在（如 /zones/<id>/r2/buckets） | 换正确路径 |
+
+## 只读探测序列（不产生变更）
+
+```
+TOK=<token>
+# 0) 出口 IP（可选）
+curl -s https://api.ipify.org
+# 1) 有效性（不受 IP 白名单限制）
+curl -s https://api.cloudflare.com/client/v4/user/tokens/verify -H "Authorization: Bearer $TOK"
+# 2) 账户级列举（验证 IP 白名单）
+curl -s "https://api.cloudflare.com/client/v4/zones?per_page=5" -H "Authorization: Bearer $TOK"
+# 3) zone 级权限试探：用空 body，不会真正清缓存
+curl -s -X POST "https://api.cloudflare.com/client/v4/zones/<ZONE>/purge_cache" \
+  -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' --data '{}'
+```
+
+## 坑
+- 不要把"verify 成功"写成"token 可用"；报告里必须分开写"有效"与"可达"。
+- 代理池每个请求换出口时，9109 的 message 会给出本次出口 IP，正好用来统计"换了多少个出口仍被拒"。
+- 连续 5~8 次失败后会被 10502 限流，之后的结论不再可信；先停 5 分钟。
+- 只有 purge 权限的 token 即使可用，影响限于强制清缓存（cache stampede/短时回源压力/缓存投毒窗口），不能改 DNS、不能读 zone 数据。

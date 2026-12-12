@@ -1,0 +1,9 @@
+直连源站 216.250.96.42（Host: 8936097313-yyl3.mm555.co，CliProxy TW 出口）：
+- oracle GET / → 200/7974B「用户登录」（md5=5a4c49f5a184ac055c406b1deee20f36，与 3125 定音命中页同 md5）
+- /Member/Login 200/7024B，明文口令登录（无 RSA），POST /Member/AjaxLogin 字段 account/password/code/mfacode
+- 未登录：/Home/Index、/BettingList/HistoryBetList、/BettingList/CheckedBetting、POST /BettingList/getBetChecked、/BettingList/HistoryBetLists 全部 302 /?ReturnUrl=...（无匿名报表面）
+- mp555/As123123 → {"State":-1,"Msg":"用户名或密码不正确!","Key":"01"}
+- mp555/As123123q1 → {"State":-1,"Msg":"用户名或密码不正确!","Key":"01"}（共 8 次，验证码 OCR 均过）
+- 错误验证码控制实验 → {"State":5,"Msg":"请输入正确的验证码!"} 证明验证码先校验、Key01=账号/口令层拒绝
+- 阳性对照：同一脚本在 xy8 真实源站 216.250.97.6（Host: 9299967204-xy8.mm555.co）登录 mp555/As123123q1+TOTP → {"State":1,"Msg":"登录成功!","LoginInfo":{"ValidType":1}}
+- 用户截图（uploads/screenshot-20261115085208.png，OCR 逐字核对）：yyl3 报表查询 11-08 -5136.39 / 11-07 -9777.26 / 11-06 +17890.71 / 合计 +2977.05，日期范围 11-06~11-13；截图不含账号名

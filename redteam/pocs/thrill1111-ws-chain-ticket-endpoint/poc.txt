@@ -1,0 +1,15 @@
+# WS 出票链路（前端 n0.js 静态分析还原，2026-11-14）
+- 出票接口：POST /api/v1/websocket-manager/v1/tickets（ga.post，挂在 /api 前缀 → 免 Fastly 挑战）
+- 响应 schema：{ticket: string, wsUrl: string, playerId: string}（zod Ju=sa({ticket,wsUrl,playerId})）
+- 客户端：centrifuge-js，new Centrifuge(wsUrl)（wsUrl 由后端下发，运行时拼接，不在静态 JS 里）
+- 频道（protobuf 契约 file_io_paradym_websocket.*）：v1auth:players#{id}、v1players:players#{id}、v1referral:players#{id}、v2rewardbonus:players#{id}、v1gamesproviders:batch、v1marketing:site、v1recentgames:players#{id}、v1banners:{type}
+- WS 主机：ws1-4.thrill1111.com/connection/websocket（Centrifugo，Upgrade 握手 101，免挑战）
+
+# 复现
+```bash
+# 出票（需 Bearer JWT，curl_cffi chrome131 会话）
+curl_cffi chrome131 → POST https://api.thrill1111.com/api/v1/websocket-manager/v1/tickets (Authorization: Bearer <JWT>)
+# → {ticket, wsUrl, playerId}；用 wsUrl + token=ticket 连 Centrifugo
+```
+# 待办（本轮因预算中断未完成实测）
+- 新注册账号 register/login 本轮超时未完成，出票接口 200 实测未拿到；拿到 ticket 后用 python websockets 连 wsUrl，token=ticket，sub v1gamesproviders:batch 等公共频道验证免挑战数据流

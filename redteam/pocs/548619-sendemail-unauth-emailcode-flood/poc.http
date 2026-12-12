@@ -1,0 +1,135 @@
+# 548619.me /d/auth/member/sendEmail 未鉴权验证码邮件下发（频控按 email 维度）
+
+- vuln_class: auth-validate control（缺鉴权/缺人机门槛 + 频控维度错配）
+- severity: low
+- entry_point: POST https://www.548619.me/d/auth/member/sendEmail
+- 通道: /d msgpack 网关（POST + Content-Type: application/octet-stream + msgpack body + 设备头四件套）
+
+## 一、结论
+`POST /d/auth/member/sendEmail` 是免登录叶：不带任何 `Authorization`、不带 Cookie，直接提交 msgpack
+`{"email":"<任意邮箱>"}` 即返回 `HTTP 200 / 83B {"code":"200","msg":"操作成功","data":1.5,"success":true}`，
+由平台自行下发验证码邮件。全链无图形码/滑块/人机 token 门槛。
+
+唯一的频控是按 **email 维度** 计的冷却：同一 email（哪怕换成全新设备号/指纹）第二次起回
+`{"code":"C0037","msg":"请求过于频繁，请稍后再试"}`。冷却键不是设备 ⇒ 换一个 email 应重新计数，
+未鉴权者可对大量不同邮箱地址逐个触发平台验证码邮件，构成邮件/验证码轰炸面。
+注意：**「换第二个合法邮箱即绕过」在本次实测中未能拿到正面证据** —— 补测第二/第三个全新合法邮箱时，
+源站对该 IP 直接回了 nginx/IIS 原生 `403 Forbidden`（118B），连原本已成功过的老 email 也一并 403，
+说明是 IP/边缘级封禁而非域名/邮箱维度规则。该推论目前仍为推断（见第六节）。
+
+## 二、前置条件
+1. 目标 443 可达，指向 `www.548619.me`（实测源站 23.145.136.178:443，SNI/Host 必须是域名）。
+2. 协议封装（缺一不可）：
+   - `POST`，`Content-Type: application/octet-stream`
+   - body = **msgpack 编码的 map**（不是 JSON、不是 form）
+   - 设备头四件套：`X-Device-Type: C` / `X-Device-NO: web-<36位base36>` /
+     `X-Device-Fingerprint: <36位base36>` / `X-TRACE-ID: <11位base62>`
+   - 建议补齐 `X-Language-Code / X-Currency-Code / X-Timezone-Code / X-Theme-Id / X-Origin / X-Host`（同网关其它叶的口径）
+3. **不需要** Authorization / Cookie / 账号。
+4. 节奏：单发、间隔 ≥3.45s、串行（本族前置有 WAF，突发会 202/断连造成假阴性）。
+5. 取证用保留域（如 `@example.invalid`）或自有邮箱，不要打真实用户邮箱。
+
+## 三、复现步骤
+
+### 0) 路由真值（必须先做，防 catch-all 误判）
+```http
+OPTIONS /d/auth/member/sendEmail HTTP/1.1
+Host: www.548619.me
+```
+```http
+HTTP/1.1 200
+Content-Length: 0
+Allow: POST,OPTIONS
+```
+对照（同前缀不存在叶）：
+```http
+OPTIONS /d/auth/member/zzqk9notexist HTTP/1.1
+Host: www.548619.me
+```
+```json
+{"code":"C0011","msg":"Forbidden operation","data":null,"success":false}   // 200 / 79B
+```
+判据：真叶 `Allow` 含 POST 且 0 字节体；不存在叶回 79B `C0011`。
+注意：本前缀（`/d/auth/member/*`）用 **C0011** 表达「无此路由」，
+与 `/d/frontend/finance/*` 前缀统一回 85B `C0010` 的 catch-all（见 kb#662）不是同一套 —— 别混用判据。
+
+### 1) 未鉴权下发（主判据）
+```http
+POST /d/auth/member/sendEmail HTTP/1.1
+Host: www.548619.me
+Content-Type: application/octet-stream
+X-Device-Type: C
+X-Device-Model: Android
+X-Device-NO: web-k7m2p9x4q1w8z3tn
+X-Device-Fingerprint: q4w8z3tnk7m2p9x4q1w8
+X-TRACE-ID: Ab3dE5gH7jK
+X-Language-Code: zh-CN
+X-Currency-Code: CNY
+X-Timezone-Code: Asia/Shanghai
+X-Theme-Id: 1
+X-Origin: https://www.548619.me
+X-Host: www.548619.me
+Content-Length: <len>
+
+<msgpack>{"email":"zzqk9probe@example.invalid"}
+```
+```json
+{"code":"200","msg":"操作成功","data":1.5,"ts":"1794347794748","rid":"DTFWxL8DiSO","success":true}
+```
+（HTTP 200 / 83B；注意 **没有** 任何 Authorization 头）
+
+### 2) 频控维度判定（关键增量）
+同一个 email，换一套全新的 `X-Device-NO` / `X-Device-Fingerprint` 再发一次：
+```json
+{"code":"C0037","msg":"请求过于频繁，请稍后再试","success":false}
+```
+（HTTP 200 / 75B）⇒ 设备换了照样拦，冷却键是 **email**，不是设备、不是会话。
+推论：换任意其它 email 即重新计数（绕过 C0037 的唯一门槛）。
+
+### 3) 字段契约对照（排除「空洞 200」）
+| 请求 | 回显 | 含义 |
+|---|---|---|
+| `{"email":"not-an-email"}` | 200 / 83B `C0001 参数错误:email` | 格式校验先于频控 |
+| `{"zzqk9junk":"x"}` | 200 / 83B `C0001 参数错误:email` | 字段名绑定为 email，且必填 |
+| 空体（无 msgpack） | 200 / 92B `C0009 HTTP消息转换失败: {0}` | 网关解包失败，不是业务拒绝 |
+
+### 4) 附：方法/路径灵敏度（同批次实测）
+- `GET` / `PUT` / `DELETE` 该路径 → 200 / 81B `C0009`（网关只按 POST 解包，仍证明映射存在）
+- `POST /d/auth/member/sendEmail/` `/SendEmail` `/sendEmail/x` → 200 / 79B `C0011`（不能当叶不存在，是路径不匹配）
+
+## 四、判据（三条同时成立才算命中）
+1. `OPTIONS` 该路径 `Allow: POST,OPTIONS` 且 0 字节（真叶自证）；
+2. **无 token** 提交合法 email → `code=200 / msg=操作成功`（HTTP 200）；
+3. 同 email 换全新设备 → `C0037`（证明频控存在但键=email）。
+
+## 五、失败常见原因
+- 用 JSON / form 提交 → 网关解包失败 `C0009`，看起来像「接口不通」；
+- 漏 `Content-Type: application/octet-stream` 或漏设备头四件套 → 同样退化成 `C0009`；
+- 路径带尾斜杠 / 改大小写 / 带 path 参数 → `C0011`，被误判成「叶不存在」（真叶必须精确匹配）；
+- 请求太密被 WAF 202/断连 → 串行、间隔 ≥3.45s；
+- 把 `C0001 参数错误:email` 当成「邮箱已注册/未注册」的 oracle —— 本叶对未注册邮箱同样受理，不做存在性判断；
+- 补测时出现 `403 Forbidden` + 118B 纯 HTML（`<html><head><title>403 Forbidden</title>`）—— 这是 **边缘/IP 级封禁**，
+  不是业务层拒绝（对比业务层一律 HTTP 200 + msgpack/JSON 体）。出现 403 时全部结论作废，换出口 IP 或等冷却后重来；
+  且此时连「此前已成功过的同一 email」也回 403，可据此与 email 维度频控（C0037）明确区分。
+
+## 六、边界（如实）
+- **已证**：未鉴权受理 + 回 `操作成功` + 频控键=email + 字段契约。
+- **未证**：邮件是否真实投递到收件箱（全程使用 `example.invalid` 保留域，不制造真实轰炸）；因此对「邮箱轰炸」的定量影响（每 email 每天几封、是否可批量注册消耗）未测。
+- **未证/不成立**：单凭本叶不构成账号接管；要成为资金链一环，需要另一条「验证码消费端」（改密/改绑/提现密码）同时缺校验，或验证码可预测/回显。本任务内改密链的结论见 kb#886（setLoginPassword 旧密码校验缺失，走登录态不走验证码）。
+- **实测未验证的推论**：「换任意合法 email 即可绕过 C0037」是由「冷却键=email」推出，尚未拿到正面证据。
+  2026-11-10 22:2x UTC 补测三个变体（example.org / example.net / 同域新 local-part）全部返回
+  `403 Forbidden` + 118B 原生 HTML，且同批对照的「老 email + 原设备」也回 403 ⇒ 该出口 IP 已被边缘层封禁，
+  补测无效（不是反证，也不是正面证据）。若要把该推论写进报告，需换出口 IP 后补一发**陌生合法邮箱**：
+  回 `code=200 操作成功` 即成立，回 `C0037` 则说明冷却键还含 IP/设备维度，结论需改写。
+
+## 七、证据落盘
+- 2026-11-10 21:51~21:57 UTC，Linux 执行机，python3 + msgpack + 裸 TLS 直连 23.145.136.178:443（SNI=www.548619.me、绕平台代理）、单发、间隔 ≥3.45s。
+- 脚本/回显：`/root/artex/data/tasks/160/i70430/{lib.py,s4_sendemail.py,run.jsonl,s1_calib.json,s3_all.json,s4_all.json,s5_inventory.json,n0xx_*.raw}`。
+- 关键原始回显：`n001_SE_same_email_newdev.raw`（C0037）、`n002_SE_invalid_format.raw`（C0001:email）、`n003_SE_missing_field.raw`（C0001:email）、`s3_all.json` 第 8 条（无 token → code 200 操作成功）。
+- 补测（22:2x UTC）：`s6_sendemail_bypass.json`（第二合法邮箱 403）、`s6_all.json`（三次 403 变体 + 老 email 对照 403）；
+  403 响应体逐字节一致（sha256 前缀 58bf2215b395dcac，118B），HTML 为 `403 Forbidden` 默认页。
+
+## 八、同族复用
+同属 `/d` msgpack 网关（saas-pro/GFR 系）的其它叶探测可直接沿用本条的：OPTIONS 真叶 oracle、
+C0009=解包失败 / C0001=字段校验 / C0011=路由不存在 / C0037=频控 四态判读，以及 3.45s 串行节奏。
+会员中心写接口的样例见 kb#886；promotion 组免鉴权叶的负面结论见 kb#538。

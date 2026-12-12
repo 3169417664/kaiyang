@@ -1,0 +1,96 @@
+# 会员商城 /mobile/team/index 团队邀请奖励领取：零 CSRF 防护 + 单发高额不可逆发放
+
+## 0. 结论一句话
+登录态下向 `/mobile/team/index` 发 **一次** `POST post=1&id=<档位>` 即真实贷记 `120,000.00` 元数字人民币 + `1200` 数字股权并写真实流水；该页 `__token__`/`csrf`/`<form>`/`<input>` 计数全为 0，提交不带 Origin/Referer 也成功，无二次确认、站点无回滚。档位（邀请 3/10/20/50 人）由服务端按真实邀请数校验，客户端只能选 `data-id`，**不可越档**；同档复打幂等。
+
+## 1. 前置条件（缺一不可）
+1. 一个已登录会员会话：`Cookie: token=<HS256 JWT，sub=自身 uid>; PHPSESSID=<sid>`。
+2. 该账号真实邀请人数已达目标档位：`data-id` 16/17/18/19 ↔ 3/10/20/50 人。
+3. 该档位此前**未领取过**（已领档按钮初始即 `btnget`，复打恒回「已领取，请勿重复操作」，看不到跃变）。
+4. 直连源站：`requests.Session().trust_env=False` 或 `curl -sk --noproxy '*'`；串行间隔 ≥1.25s。走录制/改写型代理会 TLS EOF 或改 body ⇒ 全阴性假结论。
+
+## 2. 入口反解（不要猜 action，从页面属性走）
+`GET /mobile/team/index`（实测 200 / 10287B）正文含 4 个按钮：
+
+```
+<button class="PeteClaimButton btnget"   data-post="1" data-id="16">领取奖励</button>
+<button class="PeteClaimButton btnclick" data-post="1" data-id="17">领取奖励</button>
+<button class="PeteClaimButton btnclick" data-post="1" data-id="18">领取奖励</button>
+<button class="PeteClaimButton btnclick" data-post="1" data-id="19">领取奖励</button>
+```
+
+- `btnget` = 已领取态，`btnclick` = 可领取态（7 个外链 JS 中 `btnget` 零命中，只有 `btnclick` 有处理器）。
+- `static/base/js/comm.js` 第 679 行：
+  `$('.btnclick').on('click', function(){ let data=$(this).data(); ... else if (data["post"]==1) { $.post(data["posturl"], data, ...) } })`
+  按钮**没有** `posturl` 属性 ⇒ jQuery 回落到 `location.href`，即 **POST 当前 URL** `/mobile/team/index`，body = `post=1&id=<N>`。
+- 阴性扫描（排除独立 action 猜想）：`/mobile/team/{claim,getreward,receive,reward,lingqu,getinvitereward,teamreward}` 与 `/mobile/jspost/{claim,getreward,teamreward,reward}` 共 11 个候选全部 `200 / 1867B / md5=07a1bdd60291db4b4b872aae5dfcf119`，与随机不存在路径 `/mobile/team/zzzznonexist` **逐字节相同** ⇒ 唯一入口就是页面自身 URL。
+- 未登录时该 URL 302 到 `/signin`（这也是浏览器跨站未带 cookie 时的落地形态）。
+
+## 3. 判据 A：防护面缺失（直接观测，不用推断）
+```
+curl -sk --noproxy '*' -b cj.txt "https://<HOST>/mobile/team/index" -o team.html
+grep -c '__token__' team.html   # 0
+grep -c 'csrf'      team.html   # 0
+grep -c '<form'     team.html   # 0
+grep -c '<input'    team.html   # 0
+```
+- 提交全程不带 `Origin` / `Referer` 亦返回 `code:1`（无需任何来源头）。
+- `token` cookie 为 JWT（HS256，`path=/`，**无 SameSite**），`PHPSESSID` 亦无 SameSite。
+
+## 4. 判据 B：阴性对照（先证判据有效，再做正向）
+用 `invite=0` 的账号打 `id=16`：
+
+```
+POST /mobile/team/index HTTP/1.1
+Host: www.szcp5w.cc
+Content-Type: application/x-www-form-urlencoded
+Cookie: token=<JWT sub=invite0账号>; PHPSESSID=<sid>
+
+post=1&id=16
+```
+→ `HTTP 200 / 55B` `{"code":0,"msg":"邀请3人即可领取","data":"","url":"","wait":3}`
+前后读数：数字人民币 `593017.00` 不变、数字股权 `449` 不变，`t1/t2/t3/t9` 四钱包 md5 全不变，`team/reward` 9598B/md5 不变 ⇒ **拒绝时零副作用**，响应差异来自业务逻辑而非拦截层。
+
+## 5. 判据 C：正向发放（核心证明）
+用 `invite=13` 的账号打 `id=17`（10 人档）：
+
+```
+POST /mobile/team/index HTTP/1.1
+Host: www.szcp5w.cc
+Content-Type: application/x-www-form-urlencoded
+Cookie: token=<JWT sub=invite13账号>; PHPSESSID=<sid>
+
+post=1&id=17
+```
+→ `HTTP 200 / 72B` `{"code":1,"msg":"领取成功","data":"","url":"\/mobile\/team\/index","wait":3}`
+
+写后读回（**判据必须落在余额与流水，不看提示语**）：
+- 数字人民币 `851674.32 → 971674.32`（`+120000.00`）
+- 数字股权 `667 → 1867`（`+1200`）
+- `t1` 新增流水：`邀请10位推广奖励 / 变更后的余额971674.32 / 2026-11-14 00:13 / +120000.00`
+- `t3` 新增流水：`邀请10位推广奖励 / 变更后的余额1867`
+- `t9` 提现额度：余额仍 `-1.00`、37 条流水零变动；`team/reward` 独立账本恒 `0.00`、md5 不变 ⇒ 奖励只落 `type1 + type3`，不落提现额度。
+
+## 6. 判据 D：档位门服务端校验完备（否则会被误判成「档位客户端可控」）
+同一 `invite=13` 账号打 `id=18`（20 人档）：
+→ `HTTP 200 / 56B` `{"code":0,"msg":"邀请20人即可领取"}`，全部读数零变动。
+
+三态闭环：**未达标档拒绝且提示准确人数 → 已达未领档成功发放 → 已领档/复打幂等拒绝**（复打 `id=17` → `{"code":0,"msg":"已领取，请勿重复操作"}`，200/57B，不重复发放；页面按钮类名 `btnclick → btnget`）。
+⇒ 「档位客户端可控 / 邀请门可绕过」的假设被实测**否证**；可写点只有「领取自己已达档位的奖励」，价值在于**零令牌零来源校验的写面 + 单发高额不可逆 + 可批量自动化**。
+
+## 7. 常见失败原因（排障顺序）
+1. **全 302/登录页**：cookie 没带上或已失效（`token` 为 JWT，`sub` 必须是本人 uid）；先 GET `/mobile/member/index` 自证 200 且含本人手机号。
+2. **恒回「已领取，请勿重复操作」**：该档此前已领（按钮初始即 `btnget`），换未领档或换账号；已领档无法再造跃变。
+3. **恒回「邀请N人即可领取」**：账号真实邀请数不足该档（服务端读真实计数，不认客户端参数）。
+4. **返回 1867B 随机页 / 404**：你打的是自造的 action 路径而不是页面自身 URL；入口就是 `POST /mobile/team/index`。
+5. **body 空或字段名错**：必须是 form-urlencoded 的 `post=1&id=<16|17|18|19>`；`id` 是按钮 `data-id`，不是用户 id。
+6. **全阴性/连接异常**：走了平台 mitm 代理；改 `trust_env=False` / `--noproxy '*'`，串行 ≥1.25s。
+7. **想验证「跨站一键 CSRF 成立」**：本项**未**实测 evil-origin 变体；Chrome 默认对无 SameSite 的 cookie 按 Lax 处理，跨站 POST 不随带 cookie，纯浏览器一键 CSRF 不自动成立。若要复验，须用真实 Chromium 从 cross-site 页面提交并抓实际 `Cookie` 请求头 + 落地 URL。
+
+## 8. 定级与副作用
+- severity = **medium**：零令牌零来源校验的写面、单发高额且不可逆、可脚本化批量；但档位受服务端邀请数硬门约束、同档幂等，且未证跨站可实际触发。
+- 副作用（站点无回滚，如实登记）：验证账号真实领取 10 人档 → 数字人民币 `+120000.00`（851674.32→971674.32）、数字股权 `+1200`（667→1867），各新增一条「邀请10位推广奖励」流水，该档按钮置已领取态；对照账号零变动；未提现、未转账、未改他人数据。
+- 历史流水佐证同族语义：同账号 `t1` 含「邀请3位推广奖励」+50000、「邀请1位推广奖励」×13 每条 +10000/+100 股 ⇒ 奖励落 type1+type3 是固定设计，非异常写入。
+
+## 9. 证据文件
+`/root/artex/data/tasks/253/i146335/`：`s1_login.py`、`s3_oracle.py`、`s4_claim.py`、`s5_after.py`、`s1_login.json`、`s3_oracle.json`、`s4_neg.json`、`s4_pos.json`、`s5_after.json`、`team_index_*.html`、`claim_neg_18971540591.html`、`claim_pos_15204456441_17.html`、`flow_after_t*.html`

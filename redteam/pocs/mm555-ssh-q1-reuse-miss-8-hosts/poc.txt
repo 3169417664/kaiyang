@@ -1,0 +1,10 @@
+改密后新口令 As123123q1 对 8 台已知 mm555 源站 22 端口做定向 SSH 复用：root/ubuntu/admin × As123123q1 每机每账号恰 1 次（paramiko auth_password fallback=False，共 24 次，失败间隔 2s，禁字典）。逐机 banner+结果（/opt/artex/data/tasks/23/i3041/ssh_q1_result.txt）：
+43.154.41.169  SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.13  root/ubuntu/admin 均 auth-fail
+101.32.58.61   SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.13  同上
+194.29.187.171 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18  同上
+103.73.67.194  SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20 同上
+34.80.238.21   SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u10   同上
+216.250.97.135 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18  同上
+216.250.96.42  SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18  同上
+194.29.187.202 SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18  同上
+全部为 AuthenticationException（auth-fail），无 net-fail/超时——通道稳定、改密后新口令 As123123q1 在 SSH 面同样全 miss，密码凭据复用路线对源站族 SSH 收口；后续 SSH 面只剩公钥面/regreSSHion 竞态（已有 kb 判发行版补丁覆盖）与非 SSH 面。注意与 3039（216.250.97.6）正交：该机未在本轮。

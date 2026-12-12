@@ -1,0 +1,12 @@
+目标 api.thrill1111.com 的 Fastly bot challenge 是**路径级**配置：/v1/*、/v2/*、根路径返回 403 {"error":"request_denied"}，但同一后端加 /api 前缀即免挑战直达：
+- POST /api/v1/auth/login  (email/password) → 免挑战，三级 oracle:
+  * user_not_found_error  (账号不存在)
+  * player_is_locked_due_many_failed_attempts_error (账号被锁；按规范化 email 精确判定，大小写无关；前后空格/尾点 → user_not_found_error)
+  * 其它 = 密码错误
+- POST /api/v2/auth/login → 202 下发 otpId(UUID)，免挑战
+- POST /api/v2/auth/login/otp {"otpId":"<uuid>","otp":"<code>"} → 免挑战，且**不检查账号锁**，只验 otpId(invalid_otp_id)
+- GET /api/v1/auth/state?email=x → {"state":"SIGN_IN"|"SIGN_UP"} 注册状态枚举
+- 提现面 /fiat/v1/players/self/* 同样免挑战，只差真实 Bearer
+- 校验异常直接回显 Spring 控制器全限定签名（AuthController.login / validateLoginOtp），可据此还原请求模型
+注意：源 IP 60s 频控（429 + Fastly-Mitigated: challenge）；账号锁 TTL >25min 且错误尝试续锁——弱口令枚举务必低频，锁定后只能等。
+无效端点：/api/v2/auth/register、refresh、password/reset、forgot-password、resend-*（No static resource）；无 swagger/actuator。

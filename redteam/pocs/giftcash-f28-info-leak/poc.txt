@@ -1,0 +1,1 @@
+mongodb://mongodb_root_user:Qta...@10.253.100.14:27217 → list_database_names()=['admin','config','local','one-app-user-data']；usersInfo: mongodb_root_user@admin roles=[{role:'root',db:'admin'}]；users=19 docs 含 colin@giftcash.com + 收货地址 + sessions.accessToken。

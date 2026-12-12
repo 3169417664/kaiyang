@@ -1,0 +1,4 @@
+AVD(API31 google_apis, emulator 31+) 的 userdata-qemu.img.qcow2 overlay 数据为 QEMU 整盘加密密文（配套 encryptionkey.img 18MB），qemu-img convert 合并 backing 后仍无明文 ext4 结构（0x438 无 53EF 魔数，全盘高熵；backing raw 本身是明文 ext4 但只有空模板）。因此：
+1) 证否路线：挂载 raw 编辑 /data/property/persistent_properties（如改 persist.sys.usb.config 恢复 adb）原理性不可行——别再转 raw 挂载。
+2) 可行路线（本次已实测到一半被掐断，进程已拉起）：保留 system.img.qcow2（ro.debuggable=0 等修改在其 overlay 里，转换后可在 build.prop 副本 grep 到），删除/移走 userdata-qemu.img(.qcow2)（备份），fresh userdata 使 persist.sys.usb.config 恢复默认（含 adb，adbd 不再被 init stop），-no-snapshot -writable-system 重启 emulator，adb 应恢复 online；然后装 APK、推对应架构 frida-server、am start、attach hook。
+3) 注意：勿用 -shell（ro.debuggable=0 下 console service 不启动，已证死）；emulator 运行中做 qemu-img convert 会得到错乱数据。

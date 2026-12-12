@@ -1,0 +1,63 @@
+# web3fund 闪兑签名：拿到签名 ≠ 能提钱（已证否）
+
+关联正例：同库 `web3fund-sell-withdraw-signature-unauth-oracle`（id 643）。
+
+## 结论先说
+
+`/api/sell/signature` 返回的是**真实** BackendSigner 签名（EIP-712 复算 recover 出的地址
+`0xe678d7d20ecad32cf81a1f2d7cac512dddea96c6` == 合约 `backendSigner()`），但把它拿到链上直接用
+**提不走任何钱**。三条独立的阻断同时存在：
+
+## 证据 1：签名绑定 msg.sender
+
+同一份 calldata 只改 `from` 做 eth_call：
+
+| from | 结果 |
+|---|---|
+| `0xA6Ba3bd768Ca9803651324c4795BEbc9f234293c`（签名对应地址） | 通过验签，进入业务校验 |
+| `0x000000000000000000000000000000000000dEaD` | `execution reverted: Invalid swap signature: 0x08c379a0…` |
+| `0x33C7…Ea3c`（归集地址） | `Invalid swap signature` |
+
+→ digest 内含 `msg.sender`，第三方无法持他人签名重放。
+
+## 证据 2：零余额/零授权被 ERC20 挡住
+
+原地址 eth_call 回显：
+
+```
+{"error":{"code":3,"message":"execution reverted: 0xfb8f41b2…"}}
+```
+
+按 selector `0xfb8f41b2` 解码：
+`ERC20InsufficientAllowance(spender=<WealthManager>, allowance=0, needed=1000000000000000000)`
+
+合约逻辑是先 `transferFrom(msg.sender → WealthManager)` 拉 1e18 MEAA 再放款。
+零授权地址必然 revert —— **这里的 revert 不代表签名无效**，要按 selector 区分：
+- `0xfb8f41b2`：allowance 不足
+- `0x08c379a0` + "Invalid ... signature"：签名/身份不匹配
+
+## 证据 3：探针地址 0 BNB
+
+```
+eth_getBalance(0xA6Ba3bd768Ca9803651324c4795BEbc9f234293c, latest) = 0x0
+```
+
+连广播交易的手续费都没有，端到端实测无从谈起。
+
+## 什么条件下才可能「钱能出」
+
+必须同时满足：
+1. 签名 digest 里的 `msg.sender` 就是所持地址（无法伪造）；
+2. 该地址有足额 MEAA **且** 已 `approve` WealthManager；
+3. 该地址有 BNB 支付 gas。
+
+而满足 2、3 的地址本来就能正常走业务，不构成越权。因此真正的可打方向不在链上重放，而在服务端：
+- `claimable` / 可提现额度的计算是否可被 `scope`、缓存、并发请求影响；
+- `withdraw_request` 的 `nonce` / `requestId` 是否只做 off-chain 去重，能否重复入库；
+- 后端签 withdraw 时是否完全忽略调用者身份、只看 body 里的 `user`（本轮已确认 body 可控，
+  但在零可提现额时被 400 拒签）。
+
+## 复现注意
+
+- 一律用 `eth_call` 只读验证，不要为了「证明」去广播真实交易。
+- `curl --noproxy '*'`；RPC 用目标自己 `/api/config/system` 下发的节点，避免外部节点行为差异。

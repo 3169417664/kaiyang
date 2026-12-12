@@ -1,0 +1,29 @@
+// node client.js "/Index/getNews" '{"page":1}' ["post"|"get"]
+// env: HOST (default yijingji.club), PORT (default 443)
+const crypto=require("crypto"),https=require("https"),qs=require("querystring");
+const KEY=Buffer.from("s8k2f7d9a5q4w6e8r3t1y5u7i0p9l2k4"),IV=Buffer.from("9x2m7k5n8p4q6r3t"),SECRET="YJJ_2024--";
+const HOST=process.env.HOST||"yijingji.club",PORT=parseInt(process.env.PORT||"443");
+const md5=b=>crypto.createHash("md5").update(b).digest();
+function enc(p){const c=crypto.createCipheriv("aes-256-cbc",KEY,IV);c.setAutoPadding(false);let b=Buffer.from(p,"utf8");const r=b.length%16;if(r)b=Buffer.concat([b,Buffer.alloc(16-r)]);return Buffer.concat([c.update(b),c.final()]).toString("base64");}
+function dec(b64){const c=crypto.createDecipheriv("aes-256-cbc",KEY,IV);c.setAutoPadding(false);let pt=Buffer.concat([c.update(Buffer.from(b64,"base64")),c.final()]);let n=pt.length;while(n>0&&pt[n-1]===0)n--;return pt.slice(0,n).toString("utf8");}
+const Menv=o=>decodeURIComponent(qs.stringify(Object.fromEntries(Object.keys(o).sort().map(k=>[k,o[k]]))));
+function send(ep,data,meth){
+  return new Promise(res=>{
+    const ts=Math.floor(Date.now()/1000);
+    let p="/Apis"+ep,body=null;
+    const h={"User-Agent":process.env.ARTEX_UA||"Mozilla/5.0","X-Requested-With":"XMLHttpRequest","Accept":"application/json"};
+    if(data&&meth!=="get"){
+      const i={...data,t:ts};
+      i.auth_key=md5(Buffer.from(enc(Menv(i))+SECRET)).toString("hex");  // ★ 关键：enc(M)+secret，不是 md5(M)+secret
+      body=JSON.stringify(i);
+      h["Content-Type"]="application/x-www-form-urlencoded; charset=UTF-8";
+      h["Content-Length"]=Buffer.byteLength(body);
+      h["PCWEBSIT"]=md5(Buffer.from("YJJ_value1"+String(ts))).toString("hex");
+    }else if(data){ p+="?"+qs.stringify(data); }
+    const r=https.request({hostname:HOST,port:PORT,path:p,method:(meth||"post").toUpperCase(),headers:h,rejectUnauthorized:false,timeout:15000},resp=>{let d=[];resp.on("data",c=>d.push(c));resp.on("end",()=>{let raw=Buffer.concat(d).toString();let dd;try{dd=dec(raw)}catch(e){dd="ERR "+e.message+" RAW "+raw.slice(0,80);}res({status:resp.statusCode,dec:dd});});});
+    r.on("error",e=>res({status:0,dec:"NETERR "+e.message}));r.on("timeout",()=>{r.destroy();res({status:0,dec:"TIMEOUT"});});
+    if(body)r.write(body);r.end();
+  });
+}
+(async()=>{const ep=process.argv[2],data=process.argv[3]?JSON.parse(process.argv[3]):null,m=process.argv[4]||"post";
+  console.log(await send(ep,data,m));})();

@@ -1,0 +1,11 @@
+## 阴性判据（照此可复现，约 10 分钟）
+1) 抓 index.html 引用 bundle：main.8c877a9f.chunk.js(1.31MB)、20.e83c7e8c.chunk.js(1.84MB)、94 个路由 chunk、/ct4.js。
+2) 静态全量扫 sink/source：grep innerHTML/outerHTML/insertAdjacentHTML/document.write/dangerouslySetInnerHTML/v-html/eval/new Function 与 location.hash/location.search/URLSearchParams/document.referrer/postMessage/window.name。
+   - 结论：app 代码唯一 raw HTML sink = 72.d4ef00ad.chunk.js 站内信详情 `dangerouslySetInnerHTML:{__html:o}`（数据 /pro/u/znx/list，需登录）；其余 innerHTML/document.write 全在 echarts/iconfont/react-draggable 等库内且数据来自行情 API 或静态串。
+   - location.search 使用点：main(lang/currency+window.QUERY 仅 platform/from/version)、82(loginType==='QR_CODE')、80(lang→setLang；register href 拼接 window.location.search)、52/32(type/orderId→Number/API)。无 hash 路由。
+3) 动态（推荐本地精确镜像零出网）：下载 index.html+/static/js/* 与 /ct4.js，python http.server 绑 127.0.0.1，Playwright(--no-sandbox) 把非 127.0.0.1 请求全部 abort；payload `<img src=x id=zq9a onerror="window.__zq9=1;documentElement[data-zq9]=1">` 放 17 个参数名 × 5 路由与 #/<payload>、?x=、/register?backurl=javascript:…；判据 = hasEl/onerr 全 false。
+4) 必做阳性对照：同一页面 evaluate 注入同一标记 → hasEl=true、window.__zq9=1，证明探针有效；纯文本对照 → false。注意：hash-only 导航不重载文档，复用页面会把对照注入的元素误判为命中，务必每个用例开新 page。
+5) 线上复测需 5–10s 间隔，短时间 ~20 次浏览器导航会被边缘 ERR_EMPTY_RESPONSE/TLS EOF 软封 60–90s。
+
+## 残余线索（未验证，需登录态）
+站内信 SYSTEM/DEPOSIT_WITHDRAW/SAFE/AUTH/COPY_ORDER 的 content 原样进 dangerouslySetInnerHTML；若昵称/提币备注/OTC 留言/跟单员名等用户可控字段被拼入通知正文 → 同源存储型 XSS，可直接读 .basekx.com 的 JS 可读 token cookie。无会话无法验证注入通道。

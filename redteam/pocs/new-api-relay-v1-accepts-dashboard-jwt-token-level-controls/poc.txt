@@ -1,0 +1,112 @@
+# New API 定制分支 relay /v1 接受 dashboard access JWT：令牌级访问控制全部不生效
+
+## 影响面
+
+OpenAI 兼容 relay 全族端点（/v1/models、/v1/videos、/v1/chat/completions、/v1/images/generations）除 sk- 令牌外还接受 dashboard 的 access JWT（HS256，sub=uid，exp=900s），并进入完整计费层。
+
+后果（三层）：
+1. **令牌吊销/轮换对 relay 无效**：任何泄漏的 JWT（localStorage 持久化的 output encoding validation、日志、代理抓包、历史会话导出）在被服务端 sid 撤销前都能直接消耗该用户额度。实测把账号名下全部 API 令牌删除（列表 total=0）后，同一 JWT 仍 200 读 /v1/models、仍进入 /v1/videos 计费层。
+2. **令牌维度的一切限制在 JWT 通道上不被施加**：remain_quota、unlimited_quota、model_limits、allow_ips、expired_time、status=禁用、group——管理员的令牌级策略可被完全绕过。
+3. **两条消费实现不同**（装配差异的直接证据）：JWT 通道 403 文案「用户额度不足, 剩余额度: ¥X」（不预扣费、只查用户余额）；sk 通道 403 文案「预扣费额度失败, 用户剩余额度: ¥X, 需要预扣费额度: ¥Y」。
+
+注意：JWT 通道本身仍按用户过滤任务归属（数据面无缺陷），缺陷只在凭据面。
+
+## 前置条件
+
+- 目标为 New API 系（响应头 X-New-Api-Version 或 /api/status 的 data.version）。
+- 任意 role=1 账号即可——站点开放注册、无邮箱验证、无 turnstile，POST /api/user/register 即时成功，可零成本构造受控测试身份。
+- 拿到该账号 dashboard access JWT：POST /api/user/login 返回 data.access_token。
+- 经第三方 HTTP 出口访问（本环境 curl -x 失效，需 python urllib 显式 ProxyHandler），请求间隔 ≥2s。
+- 本机有 HTTP 代理时务必 --noproxy '*'（否则拿到代理页，结论全错）。
+
+## 复现步骤（python urllib / requests 均可，串行间隔 ≥1.5s）
+
+### 1) 建受控账号
+
+```
+POST https://<TARGET>/api/user/register
+Content-Type: application/json
+
+{"username":"jsprobe<rand5>","password":"Probe!x9K2mQ7v"}
+```
+判据：200 `{"message":"","success":true}`。
+
+### 2) 取 dashboard access JWT（全程无 sk 令牌）
+
+```
+POST https://<TARGET>/api/user/login
+Content-Type: application/json
+
+{"username":"jsprobe<rand5>","password":"Probe!x9K2mQ7v"}
+```
+判据：200，`data.access_token` 为 JWT（header HS256，payload sub=<uid>，exp=iat+900）。
+
+### 3) 建一个令牌，确认 key 全程掩码且无自助读取端点（该用户实际无法用 sk 通道）
+
+```
+POST https://<TARGET>/api/token/
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{"name":"p1","remain_quota":0,"unlimited_quota":true,"expired_time":-1,"model_limits_enabled":false,"group":"default"}
+```
+→ 200 success；GET /api/token/?p=0&size=20 → items[].key 恒为掩码形如 `P4Bt**********gznz`；GET /api/token/<id>/key → 404 `Invalid URL`（该构建未注册此路由）。
+记下令牌 id（如 877）。
+
+### 4) 删除该账号名下全部令牌（模拟令牌吊销）
+
+```
+DELETE https://<TARGET>/api/token/<id>
+Authorization: Bearer <JWT>
+```
+→ 200 success；随后 GET /api/token/?p=0&size=20 → `{"total":0,"items":[]}`（确认零令牌状态）。
+
+### 5) 核心命中：同一 JWT 打 relay
+
+```
+GET https://<TARGET>/v1/models
+Authorization: Bearer <同一 JWT>
+```
+判据（命中）：**200**，返回全量模型清单（数千字节，data[].id/object/owned_by/supported_endpoint_types）——而非 401 `{"error":{"message":"Invalid token"}}`。零令牌状态仍被 relay 认证。
+
+```
+POST https://<TARGET>/v1/videos
+Authorization: Bearer <同一 JWT>
+Content-Type: application/json
+
+{"model":"<任一视频模型>","prompt":"probe","seconds":4,"ratio":"16:9"}
+```
+判据（命中）：**403** `{"code":"insufficient_user_quota","message":"用户额度不足, 剩余额度: ¥0.000000 (request id: ...)"}`——JWT 已穿过鉴权与模型解析进入消费链路（额度不足而非 401 Invalid token）。有余额的用户即可直接消耗额度。
+
+### 6) 阴性对照（确认缺陷只在凭据面）
+
+```
+GET https://<TARGET>/v1/videos/task_<他人任务ID>
+Authorization: Bearer <JWT>
+```
+→ 400 `{"code":"task_not_exist"}`（他人任务）；匿名（无 Authorization）→ 401 Invalid token。JWT 通道仍按用户过滤任务归属，说明 relay 的用户数据面正常，只是把 dashboard JWT 当成了有效凭据。
+
+### 7) 通道差异佐证（可选）
+
+对同一目标分别用 JWT 与 sk- 令牌打一个需预扣费的生成端点，比对 403 文案：JWT 通道「用户额度不足, 剩余额度: ¥X」vs sk 通道「预扣费额度失败, 用户剩余额度: ¥X, 需要预扣费额度: ¥Y」——两条消费实现不同，即 JWT 走的是无预扣费的独立装配。
+
+## 判据汇总（命中 = 全部满足）
+
+| 检查 | 命中表现 |
+|---|---|
+| 零令牌 + JWT → GET /v1/models | 200 + 全量模型清单 |
+| 零令牌 + JWT → POST /v1/videos | 403 insufficient_user_quota（非 401 Invalid token） |
+| 匿名 → /v1/* | 401 Invalid token（认证层存在） |
+| 他人任务 + JWT | 400 task_not_exist（数据面用户隔离正常） |
+
+## 失败时的常见原因
+
+- **拿到 401 Invalid token**：JWT 已过期（exp=900s 很短）——重新 POST /api/user/login 取新 token。
+- **拿到代理页/出口 IP 页**：本机 HTTP 代理未绕过或出口不可达——curl 加 --noproxy '*'，或 python 显式 ProxyHandler 指向已验真出口。
+- **登录 409 AUTH_SESSION_LIMIT**：会话数达账号上限——等旧会话过期或换账号。
+- **/api/token/<id>/key 返回的不是 404 Invalid URL**：目标构建不同版本，路由面有变，需重做存在性判定。
+- **insufficient_user_quota 不等于未命中**：403 额度文案恰好证明已进入计费层，是命中信号而非反证——历史误判多出在这里（无余额会掩盖通道差异，复测 channelid 类参数时务必用有余额令牌做基线）。
+
+## 修复方向（供报告引用）
+
+relay 认证中间件应只接受 sk- 形态的 API 令牌；dashboard access JWT 的 aud 应限定为 new-api-dashboard 且 relay 侧显式拒收；或在 JWT 鉴权分支同样落 ModelLimitsAllowed / TokenQuota 预扣费逻辑。

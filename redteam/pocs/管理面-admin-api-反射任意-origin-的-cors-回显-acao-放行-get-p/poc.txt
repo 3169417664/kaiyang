@@ -1,0 +1,38 @@
+## 前提
+- 能直连目标 HTTPS；无需任何 Cookie/Token。
+- 代理/DNS 被 fake-ip 劫持时加 --noproxy '*'（或先 dns.google 解析真实 IP 再 --resolve 钉住）。
+- 必须带普通浏览器 UA。
+- 目标管理 API 前缀：/admin/api/*（管理后台 /admin/ SPA 使用，Cookie 会话式鉴权）。
+
+## 请求 / 命令
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/203.0.113.145 Safari/537.36'
+B=https://target129.example.com
+
+# 1) 预检：看是否反射任意 Origin
+curl -sS --noproxy '*' -A "$UA" -D - -o /dev/null \
+ -X OPTIONS "$B/admin/api/me" \
+ -H 'Origin: https://evil.example' \
+ -H 'Access-Control-Request-Method: GET'
+
+# 2) 实际带 Origin 的请求（观察是否同样反射 ACAO）
+curl -sS --noproxy '*' -A "$UA" -D - -o /dev/null "$B/admin/api/me" -H 'Origin: https://evil.example'
+
+# 3) 对照：换第二个无关 Origin，确认是"反射"而非白名单命中
+curl -sS --noproxy '*' -A "$UA" -D - -o /dev/null \
+ -X OPTIONS "$B/admin/api/me" -H 'Origin: https://other.example' -H 'Access-Control-Request-Method: GET'
+
+# 4) 判断是否可利用（跨站读取需要 ACA-Credentials）
+# 在预检与实请求的响应头里 grep -i access-control-allow-credentials；无则当前不可跨站读 Cookie 响应。
+
+## 判据
+- 成立（配置缺陷）：预检 204，且 `access-control-allow-origin` 原样等于你发的 Origin（两个不同 Origin 都回显 = 反射而非白名单），`access-control-allow-methods` 含 PUT/PATCH/DELETE 等写方法。
+- 可直接利用（升级为跨站数据读取）：响应同时含 `access-control-allow-credentials: true`（此时可跨站带 Cookie 读写），或前端改用 `Authorization: Bearer` 放在可被 JS 读取的位置（jQuery/简单请求下 ACAO 反射即可读 body）。
+- 本目标实测：反射成立、写方法放行，但**无 ACAC** → 低危，当前不可跨站读取已登录响应（带 Cookie 的响应浏览器会因缺 ACAC 而拒绝交给 JS）。
+
+## 失败 / 常见误判
+- 只看到 OPTIONS 返回 204 就判定路由存在或 CORS 有效：很多框架对**不存在的路径**也统一 `204 + ACAO`（CORS 中间件在前置接管 preflight）。必须用「带会话 / 不带会话」三态对照 + 两个不同 Origin 对比，并做一条不存在路径的对照。
+- 把 ACAO 反射直接判为高危/中危：没有 `access-control-allow-credentials: true` 且端点靠 Cookie 鉴权时，浏览器不会附 Cookie，跨站读取读不到登录态数据，应定低危（配置缺陷）。
+- 401 响应也反射 ACAO 不代表数据泄露：未认证请求本来就 401，泄露面只在于「已登录用户的会话能否被跨站借用」，而这一点取决于 ACAC。
+
+## 定级与后续
+- 当前 low。若后续拿到证据表明存在 ACAC:true、或前端把令牌改为 Bearer、或存在可被简单请求命中的写接口，则按「CORS 跨站数据读取/写操作」重新定级（medium/high）。

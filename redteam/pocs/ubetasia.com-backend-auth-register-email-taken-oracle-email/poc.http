@@ -1,0 +1,45 @@
+# ubetasia.com /backend/auth/register 邮箱存在性二态 oracle（400 email_taken / 201 签发）→ 无门控邮箱枚举
+# category: info-leak | severity: low | verified: 2026-11-04 task#25（finding_id=142，finding_checks.verdict=verified，findings.status=confirmed）
+# 同端点姊妹条目：ubetasia.com-backend-auth-register-注册零校验-无验证码-无邮箱核验-无限速-批量签（id 597）
+#   —— 597 记录「任意新邮箱 201 直发真账号」的批量开号面（409 仅作为其失败原因提及）；
+#      本条记录「已注册/未注册响应二态差分」的枚举 oracle 面，两者共用同一入口。
+
+## 前置条件
+- 无需任何凭据/Cookie/验证码。
+- 请求头带 Content-Type: application/json 与 X-LuckOne-Audience: player（Origin 可带）。
+- 正样本（已注册对照）用此前自建的探针账号邮箱即可，无需真实用户邮箱。
+- 注意：每个判定为「未注册」的候选邮箱都会真的创建账号 → 批量枚举要记账/清理。
+
+## 请求与二态判据
+POST /backend/auth/register HTTP/2
+Host: ubetasia.com
+Content-Type: application/json
+X-LuckOne-Audience: player
+Origin: https://ubetasia.com
+
+{"email":"<候选邮箱>","password":"Or4cl3Base!1793790790","displayName":"probe","acceptedTerms":true}
+
+- 已注册（实测正样本 oracle_base_1793790790@example.com，探针自建）：
+  → HTTP 400 {"message":"email_taken","error":"Bad Request","statusCode":400}（content-length: 64）＝ 该邮箱已注册
+- 未注册（随机新地址）：
+  → HTTP 201 {"accessToken":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...","tokenType":"Bearer","expiresIn":43200,...}（content-length: 625）＝ 未注册（同时真开了一个号）
+
+- 判据锚定响应体 message 字段，不要只看状态码：
+  无验证码、无邮箱核验、无限速，两态可无限次交替复现（实测多次交替无 429、无 captcha）。
+- 口令策略极弱：注册仅校验 password ≥10 字符（实测 1234567890、aaaaaaaaa 均 201），枚举伴随建号的成本可忽略。
+
+## 批量枚举
+- 候选清单逐条替换 <候选邮箱> 重放；判定「已注册」的地址即产出定向口令喷洒/钓鱼目标清单。
+- 实测无任何门控，但仍建议限速礼貌执行；一旦出现 403/Turnstile 或 429 即停（同 id 597 的失效条件）。
+
+## 注意：与 id 597 的状态码差异
+- id 597 记录重复邮箱为 409；本次实测（带 X-LuckOne-Audience: player 头）为 400 email_taken。
+- 状态码可能随请求头/网关行为变化 → 统一以 body 的 {"message":"email_taken"} 为准，勿硬编码状态码。
+
+## 失败时常见原因
+- 400 但 message 非 email_taken：多为密码强度/字段校验错误，看 body message 换合规值。
+- 403/Turnstile 挑战：站点已给注册面补人机校验，本 oracle 失效，勿再耗包。
+- 429：开始限速，降速或换出口。
+
+## 影响
+- 任意第三方可无限次判定「某邮箱是否为本站注册用户」→ 定向口令喷洒/钓鱼目标清单的免费生产器（low 危害、高侦察价值）。

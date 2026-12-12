@@ -1,0 +1,97 @@
+# /hall/api fastRegister · temporaryAccountLogin 零凭据 DTO 字段级回显（且 chipher+ZeroPadding 是唯一可用信道）
+
+## 0. 一句话
+
+`/hall/api/member/fastRegister` 与 `/hall/api/member/temporaryAccountLogin` 在**零账号零 Cookie**下即可到达 Go validator 的字段级校验层，明文回吐内部 DTO 字段名与手机号格式规则（87B / 91B / 92B 三种互斥文案）。本条的另一个、也是更重要的价值：**这三个回显只有在 `x-data-mode: chipher` + `AES-128-CBC/ZeroPadding` + 裸 base64 时才出现**；用 `plain` 直传 JSON、或改用 PKCS7 padding，一律退化成 `74B「参数异常」` —— 这是该族长期「参数被封锁」假阴性的真正原因。
+
+## 1. 前置条件
+
+1. 匿名取站点静态游客 token（**仅用于派生密钥，不参与鉴权**）：
+
+```
+POST https://<api_domain>/hall/api/gohal/getSysInfo
+x-data-mode: plain
+siteCode: 2958
+domain: <主站域>
+platformType: 5
+
+{}
+```
+
+→ `200`，`data.token` = `<SITE_STATIC_TOKEN>`（站点级公开静态值，可随时重取）。
+
+2. 派生信封参数：
+
+```
+k1  = md5(token + md5(token).hexdigest())[2:18]     # 本例 46233ef7d5e864a0
+IV  = "5421698523412578"
+algo= AES-128-CBC / ZeroPadding / 裸 base64（不加任何 JSON 包装）
+```
+
+3. 请求头族（每个请求都带）：
+
+```
+x-data-mode: chipher
+Content-Type: text/plain
+token: <SITE_STATIC_TOKEN>
+siteCode: 2958
+domain: <主站域>
+platformType: 5
+```
+
+4. 只打同后端 `api_domain` 的 `/hall/api/*`（真叶响应带 `x-env-*` 头）；打主站前端域是 SPA 404/310B 假阴性。
+5. 必须直连（`curl --noproxy '*'` / `requests(trust_env=False)`）；串行 ≥2.5s。
+
+## 2. 主判据：三发三种字段级回显
+
+请求体统一 `body = base64(AES_ZeroPadding(明文JSON, k1, IV))`，明文 JSON 如下：
+
+| 接口 | 明文 body | 命中响应 | 含义 |
+|---|---|---|---|
+| `POST /hall/api/member/fastRegister` | `{}` | `200 / 87B` `"phone is a required field"` | 已过认证门，进入 DTO 校验 |
+| `POST /hall/api/member/temporaryAccountLogin` | `{}` | `200 / 92B` `"clientType is a required field"` | 同上，另一叶 |
+| `POST /hall/api/member/fastRegister` | `{"phone":"10000000000"}` | `200 / 91B` `"Incorrect phone number format"` | 手机号格式 oracle |
+
+三条文案互斥且字数不同（87 / 91 / 92），是字节级可判读的稳定判据。
+
+## 3. 阴性对照（必做，否则会误判为通配放行）
+
+| 请求 | 响应 | 判读 |
+|---|---|---|
+| `POST /hall/api/member/qaRnd142631zz`（同头族、同信封、同空体） | `404 / 9B` `"Not Found"`，响应头**无任何 `x-env-*`** | 逐 action 注册，非通配 |
+| 同叶改用 `x-data-mode: plain` + 明文 JSON | `200 / 74B` `参数异常` | **假阴性**：body 被整体丢弃 |
+| 同叶改用 PKCS7 padding | `200 / 74B` `参数异常` | **假阴性**：padding 不匹配，密文解不开，从未到 DTO 层 |
+
+三档分离：`404/9B 无 x-env`（未挂载） < `200/74B 参数异常`（信封层失败） < `200 + 具体字段名 + x-env`（DTO 字段层）。**只有第三档才算命中**。
+
+## 4. 判据（缺一不可）
+
+1. 空体打 `fastRegister` 必须回 `87B` 且带 `x-env-*` 头；
+2. 空体打 `temporaryAccountLogin` 必须回 `92B`；
+3. 补 `phone` 后必须回 `91B`（格式 oracle 成立）；
+4. 随机 action 必须 `404 / 9B` 且**无 `x-env-*`**（排除通配放行）；
+5. `plain` 模式与 PKCS7 必须回 `74B`（用于自我确认信道正确）。
+
+## 5. 常见失败原因
+
+1. **`x-data-mode: plain` 直传 JSON** → 74B「参数异常」。这是本族最经典的假阴性，历史上多次把「参数不可达」写死成结论。
+2. **PKCS7 padding** → 同样 74B。本族 chipher 是 **ZeroPadding**，与同族的 `json_cipher`（PKCS7 + `{"encryptString":...}` 包装）**不是一回事**，别混用。
+3. **`Content-Type` 不是 `text/plain`** → 74B。
+4. **token 头填空值或假值** → 被网关 410099 拦；本叶应**如实发送站点静态 token**（它只用于派生密钥，不是身份凭据）。
+5. **打主站前端域** → SPA 404 / 310B，不是接口不存在。
+6. **k1 派生错**：token 必须取自**同站点同 siteCode** 的 `getSysInfo`，换站点要重新取。
+7. **走平台 mitm 代理** → 该族域名常 TLS 失败或响应被改写 → 全阴性。
+
+## 6. 影响与边界（如实）
+
+- 成立：两个注册/登录叶在零凭据维度可到达字段级 DTO 校验层，泄露内部字段名（`phone`、`clientType`）与手机号格式规则；可用于推断注册流程契约。
+- **未成立**：未创建任何账号、未取得任何会话、未绕过验证码、未完成注册。`temporaryAccountLogin` 只停到 `clientType` 必填，未推进到实际登录。
+- 定级 medium：信息暴露 + 认证前置门缺失，不构成账号接管。
+
+## 7. 与既有条目的关系（避免误并为同一缺陷）
+
+- 本条只覆盖 `fastRegister` / `temporaryAccountLogin` 两个**注册/登录叶**及 chipher 信道订正；
+- `member/user/*` 写接口族（changePass / modifyWithdrawPass / bindCpf 等）见 kb#609；
+- `thirdPartyLogin` / `thirdPartyRegister` 见 kb#683；
+- `shortMsg/create` / `createSms` / `isExist` 见 kb#654（同 siteCode 2958）。
+四者为同一产品的不同 action 面，判据与失败模式不同，勿互相替代。

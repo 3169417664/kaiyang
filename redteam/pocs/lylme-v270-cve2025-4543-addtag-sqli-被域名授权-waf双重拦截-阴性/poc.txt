@@ -1,0 +1,16 @@
+# 判定
+CVE-2025-4543（ajax_link.php?submit=add_tag 的 sort 参数 time-based SQLi，影响 v2.1）在 www.qeeeu.cn（v2.7.0）上不可利用：
+
+1. **域名授权前置拦截**：POST /admin/ajax_link.php?submit=add_tag（无会话）返回 `{"code":"-2","msg":"操作失败：当前域名[qeeeu.cn]未授权！请进入[后台 - 网站授权]填写授权码"}` —— 域名授权检查在 SQL 执行前短路，add_tag/geturl 全部同拦。
+2. **WAF 拦截注入 payload**：即使带（伪）admin_token 发 sort=`10"'>if(ord(substring(user(),1,1))=108,sleep(5)...` → 返回「六零导航页网站防火墙」HTML 拦截页，无延时（0.13s），time-based 判据不成立。
+
+结论：此路已证否，不要再试。绕 WAF 的变体（内联注释/编码）也被域名授权门挡住，除非先有合法授权码或 admin 会话。
+
+# 复现命令（直连，务必 unset 代理）
+```
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
+curl -sk --resolve www.qeeeu.cn:443:124.222.52.161 \
+  -d 'name=1&link=1&target=1&sort=10' \
+  https://www.qeeeu.cn/admin/ajax_link.php?submit=add_tag
+# {"code":"-2","msg":"操作失败：当前域名[qeeeu.cn]未授权！..."}
+```

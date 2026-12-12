@@ -1,0 +1,27 @@
+POST /api/web/activityCenter/bonusDetail HTTP/1.1
+Host: eaglepop.us
+Token: <新玩家 110000501 的 JWT>
+Content-Type: application/json
+Tid: 11
+Channel: 61002
+Areacode: US
+Language: en
+
+{"id":"2120506852284399618"}
+
+--- 响应（越权成立）---
+HTTP 200
+{"code":0,"data":{"amount":"0.1","currency":"SC","playerId":110000403,"needPlayAmount":"0.3","playAmount":"0.00","waterMultiple":"3.00","isBetDeduction":true,"codingStatus":1}}
+# 注意：记录 id 取自玩家 110000403 的 newBonusList，调用者是 110000501
+
+--- 阴性对照（无登录态）---
+POST /api/web/activityCenter/bonusDetail HTTP/1.1
+Host: eaglepop.us
+Content-Type: application/json
+Tid: 11
+Channel: 61002
+
+{"id":"2120506852284399618"}
+
+HTTP 200
+{"code":401,"message":"Not logged in, please log in first"}

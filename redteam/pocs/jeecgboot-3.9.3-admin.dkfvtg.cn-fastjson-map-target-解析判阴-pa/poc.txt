@@ -1,0 +1,9 @@
+源码：SysMessageTemplateController.java:195 `Map<String,Object> data = JSON.parseObject(testData, Map.class);`（try/catch，异常统一 error500「发送消息出错！」）；pom fastjson.version=2.0.66。同类 pattern：SysDictController.java:360（loadTreeData condition）、SysCategoryController.java:490。
+实测矩阵（POST /jeecgboot/sys/message/sysMessageTemplate/sendMsg，templateCode=qa12715a content=P12715A=${zz12715}）：
+- A {"zz12715":"A"} → 200 消息发送成功！公告 P12715A=A
+- N "zz12715-not-json" → code:500 发送消息出错！公告零新增
+- B {'zz12715':'B'} → 200 成功 公告 P12715A=B
+- C {"@type":"aaa.bbb.CccNotExist","zz12715":"C"} → 200 成功 公告 P12715A=C
+- D {"@type":"java.util.HashMap","zz12715":"D"} → 200 成功 公告 P12715A=D
+- E {"@type":"com.alibaba.fastjson.JSONObject","zz12715":"E"} → 200 成功 公告 P12715A=E
+结论：fastjson 解析路径真实生效，但 @type 仅作普通键，零 autoType/类加载。

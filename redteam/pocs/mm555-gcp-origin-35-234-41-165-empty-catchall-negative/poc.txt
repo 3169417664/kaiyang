@@ -1,0 +1,7 @@
+实测（2026-11-14）：
+1. curl -sk --noproxy '*' --resolve 8936097313-yyl3.mm555.co:443:35.234.41.165 https://8936097313-yyl3.mm555.co/cocos/config_data.json
+   → 200 OK, Server: nginx/1.22.1, Content-Type: text/plain, Content-Length: 0, Strict-Transport-Security: max-age=7200
+2. /、/index.html、/hall/api/gohal/getSysInfo、/agent/、/admin/、/api/、/cocos/ 全部同样 200 + 0 字节。
+3. 结论：该 IP 对该 SNI 是 nginx 默认/catch-all vhost，返回空 200，并非本站真实业务源站；换 Host 头枚举仍需另行验证（同任务 intent 2651 在跑）。
+4. 顺带复核 CF 主面：直连 https://8936097313-yyl3.mm555.co/cocos/config_data.json 仍 403 + cf-mitigated: challenge（cType=managed）。
+5. 134.49.235.232:18029 / 153.43.171.237:18029 直连超时（TLS 不通，connect fail）。

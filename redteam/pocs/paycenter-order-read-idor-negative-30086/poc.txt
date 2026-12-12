@@ -1,0 +1,6 @@
+判型口径（可直接复用）：
+- 身份：会员 SK + kuid 信封（AES-128-CBC，IV=5421698523412578，key=md5(SK+uid)[:16]）；匿名用公开 staticToken（GET /hall/api/gohal/getSysInfo?site_code=30086&os_type=4 → data.token，固定 b2e3d672-…），key=md5(tok+md5(tok))[2:18]。
+- 正控建单：/pay/paysubmit/30086，ORDER17 canonical = username&amount&paytype&payplatformid&time&currencyCode&merchCode&key=SIGNKEY 的 MD5；noWallet 通道 paytype=600188/payplatformid=30564/merchCode=usdtnowalletpay，返回 21 位 orderNo（外部 hivgv 收银台）。
+- 回态分层：本人 → code=1 全字段(status=1 等待支付)；他人/匿名/随机号 → 统一 {errorCode:41050,code:0,msg:"订单不存在"}；列表叶 → code=1 但 list=[]。
+- /pay 命名空间实际只挂 paysubmit、offlineOrderV3、wallet/*，orderInfoV2、orderListV4 为 404；/pay/form/{siteCode}/{orderNo} 需独立短时有效性参数，否则只回通用 "payment page request has expired"。
+负面情报：不要再按 orderNo 号段枚举/换身份读订单，归属校验成立。

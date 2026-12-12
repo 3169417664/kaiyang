@@ -1,0 +1,23 @@
+## 结论
+ag.588bmw.com（35.227.250.93，Google Cloud 前置，nginx + filter_site: CK6u06Vu4，CORS:*）不是 bmw9899 的同款 PHP 后台，而是独立代理控制台：
+- GET / → 200/490B frameset → /user/login（61B JS 跳 /vi/）
+- GET /vi/ → 200/2800B Vite SPA，入口 /v3/js/index.DA1bdoF2.js（2026-11-16 09:32Z）
+- API 命名空间为 /hex/（axios baseURL="/hex/"、header Route: Agent），非 /infe/
+
+零凭据可达：
+- GET /hex/session → 200/92B {"result":false,"message":"please login","code":667002001}
+- POST /hex/login/v2 {"username":...} → 200/99B；空用户 669001005 "Username is invalid"；任意非空用户（admin/bb353/zzqnotexist991）恒 669001009 "Password is invalid"（无存在性分叉）
+- POST /hex/login/verification、PUT /hex/logout 为活路由（需登录态）
+- POST /hex/login → 404 page not found 660603002（旧入口已死）
+
+意图主线全部证伪：
+- /infe/rest/registeragent/{checkUser,addAgent,baseInfo}.json → 403/134B
+- /infe/user/pwdforget/{changPassword,sendMail}.json → 403/134B
+- bmw9899 同款 /entrance/api AES 信封（md5('Ym13OTk5') 双层 b64）→ 403/134B
+- 绕过 //、%69、大小写、尾斜杠 → 全 403/134B
+=> ag 侧不存在 bmw9899 的 111032531/111032537 三档 oracle，也不存在匿名 addAgent 开号面；403 是 app 对未知 controller 的统一响应（对照：POST /hex/login/index → 404 JSON 660603002）。
+
+## 增量线索
+- /hex/login/v2 是 AGENT_LOGIN_LINK 的唯一活登录入口（参数键 username），适合拿到代理账号后做登录验证。
+- SPA 引用 /hex/user/{operator_id}/download/{token}，零凭据 403；若有代理会话值得测 IDOR 下载。
+- 全站 filter_site 头可作两套栈（/hex/ vs /infe/）的指纹判据。

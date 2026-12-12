@@ -1,0 +1,1 @@
+ssh -i PORTAINER_HARDWARE_SERVER_SSH_KEY ubuntu@51.222.85.5 → id: uid=1000(ubuntu) groups=...,27(sudo); sudo -n id → uid=0(root); sudo -n docker ps 15 容器; netclient list: giftcash 10.252.0.19 connected

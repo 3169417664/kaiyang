@@ -1,0 +1,37 @@
+【已穷尽的变量维度（11 发，全零梯度，逐字节同形 200/89B/41060）】
+1) query 位置：全参 ?siteCode=2958&currency=CNY&language=zh&platformType=web / 仅 ?siteCode=2958 → 同
+2) 头族：弹药实例 D 极简 8 头（siteCode/currency/language/platformType/domain/x-version:1.0.0.1/devicetype:1/Origin/Referer） vs 再加 ≈20 个设备头（x-device/deviceModel/physicalDeviceModel/operatingSystem/browserType/appSystem/device/browserfingerid/Accept）→ 同（★ 订正 fact 124973：本叶不会出 2006，多带设备头无害）
+3) token 头：整字段删除 / 带公开 guest token b2e3d672-9d88-47a7-81b4-9d7ffc62054f → 同
+4) Cookie：自然累积 UserKey（试玩会话） / **严格零 Cookie**（全新 Session、从不调 getSysInfo、仅 CDN 下发 acw_tc）→ 同
+5) 入口：api_domain[0] sa3rhi7u6hbj2hev0x9jy7bal.4nwka1.top / 另一条 au72tr9.9rt27u.top（base 与 domain 头同时换）→ 同
+6) body 字段集：{username,password,userType:1} / 去掉 userType / accountType=0 / accountType=15 → 同（印证本站 DTO 无 userType，真实开关是 accountType 但取值也不改变门位）
+7) 同名重放（1.8s）→ 仍 89B/41060，**从未翻 1038/41061038** ⇒ kb#534 的落库判据在本站无法触发
+
+【★ 决定性分叉（判 89B 不是无条件兜底的唯一办法，务必照做再判死）】
+同一叶、同一头族，只改 body 形态 → 三档三重分离：
+· {}                                          → 200/68B  {"errorCode":41060,"code":0,"msg":"参数异常"}            ← DTO 层
+· {"username":{"a":1},"password":"x"}         → 200/97B  {"errorCode":41060,"code":0,"msg":"解析包异常(error : cc9127a9655dfe0c)"}  ← 反序列化层
+· {"username":"qa2958<rand10>","password":"…","userType":1} → 200/89B {"errorCode":41060,"code":0,"msg":"没有此类型账号开户权限"}  ← 业务权限分支
+⇒ 良构请求确实穿过了 DTO 与反序列化，落在「账号类型开户权限」判定上。
+
+【★ 41060 三层复用陷阱（与 finding 129397 的 41050 三层复用同类）】
+同一 errorCode=41060 在本叶被三层复用：68B「参数异常」/ 89B「没有此类型账号开户权限」/ 97B「解析包异常」。
+只看 errorCode 会把 DTO 层、反序列化层、业务权限层误读成同一个门。**判据必须 msg 文本 + 响应字节数联立。**
+
+【附带：41060 在本站是身份门的判读依据】
+该「开户权限」判定对 query/头族/body 字段集/Cookie 态/入口域名全部零梯度 ⇒ 唯一自变量是调用者身份（guest / 试玩 214879663 / isAgent:false）。与 fact 121995 的判读一致。
+
+【★ 旁路增量：/hall/api/member/agent/login 的 1128 是 field 级 DTO 名字 oracle（高价值，建议继续挖）】
+同叶同头族，只改 body 字段名：
+· username + password + fromClub:3/clientType:5/platformType:"1001"/os_type:1 → 200/**101B** code:1128「密码不能为空」
+· loginId  + password + 同上 → 200/**104B** code:1128「**用户名不能为空**」
+· 口令字段名依次换 passwd / pwd / passWord / loginPwd / 嵌套 passwords:{password}（username 保留） → **5/5 仍 200/101B「密码不能为空」**
+⇒ ① `username` 才是被 handler 识别的用户名字段，**fact 121171 记的 userLoginBasePayload 用 loginId 在本叶不适用**；
+   ② 口令字段名不在 password/passwd/pwd/passWord/loginPwd/passwords.password 六者之列 ⇒ **契约仍未还原**；
+   ③ 因此「agent/login 换不到会话」此前很可能**只是字段名从未拼对**，不是身份门 —— 后续应继续用这个 1128 文本 oracle 二分候选（pwdHash / userPass / loginPass / 或口令走独立嵌套对象 / 或走 header），**不要再用 password 重试**。
+
+【旁路：/hall/api/member/login】body{username,password,platformType:"1001"} → **403/13B "403 forbidden" 且无任何 x-env-\* 头**（与 kb#534 记的 1233 实例逐字同构 = 边缘 WAF，不是应用层门，不能当证伪）。
+
+【取 token 与密钥（零凭据，可复用）】
+POST /hall/api/gohal/getSysInfo?siteCode=2958&currency=CNY&language=zh&platformType=web，头 x-data-mode:plain + Content-Type:application/json，body {} → 200/10354B，X-Env-Go-Biz-Gohal-Server:0，token=b2e3d672-9d88-47a7-81b4-9d7ffc62054f。
+k1 = md5(token + md5(token).hexdigest())[2:18] = 46233ef7d5e864a0；IV = "5421698523412578"；AES-128-CBC / **ZeroPadding**；裸 base64；Content-Type: text/plain + x-data-mode: chipher；**token 头整字段删除**（填假值会撞网关 41009/410099）。

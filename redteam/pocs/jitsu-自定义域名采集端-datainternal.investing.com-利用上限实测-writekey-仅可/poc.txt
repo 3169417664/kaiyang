@@ -1,0 +1,37 @@
+# 判据与结论
+
+## 1. 可达性
+- DNS：`<host>` CNAME → `cname.jitsu.com`，解析到 GCP LB（如 34.49.29.51）。
+- `GET /health` → 200 `{"status":"pass"}`；响应头 `Via: 1.1 google`、无 `cf-ray`（无 Cloudflare）。
+- 未带凭据 `POST /v1/batch` → 401 `{"error":"stream not found: for: [slug: ][domain: <host>][writeKey: ][ingestType: writeKey]"}`（Jitsu 指纹）。
+
+## 2. 写入面（唯一可用）
+```http
+POST /v1/batch HTTP/1.1
+Host: <host>
+Authorization: Basic base64(<writeKey>:)
+Content-Type: application/json
+
+{"batch":[{"type":"identify","userId":"121899","traits":{"phone":"+1-212-555-0199"},"timestamp":"2026-11-07T00:00:00Z"}],"sentAt":"2026-11-07T00:00:00Z"}
+```
+→ `200 {"ok":true,"okEvents":1,"receivedEvents":1}`
+
+writeKey 来自 APK dex（grep `writekey`/`datainternal`）。两枚 key 都可写。可冒充真实 userId、注入任意 traits（含手机号/邮箱），= 分析数据污染 + 身份冒充。
+
+## 3. 无读取面（证伪，别再耗时）
+- `GET /v1/projects/{任意字符串}/settings` → 200，`integrations.Segment.io.apiKey` 原样回显路径参数；`invalidkey123`、`1`、`artx-definitely-not-a-real-key` 全部 200。**不查库，无真实 project/destination 配置**。
+- `GET /v1/projects/{key}/destinations|sources|api-keys|functions|schema` → 401 Bearer required。
+
+## 4. 无管理面（证伪）
+- 全局中间件：除 `/health`、`/ready`、`/robots.txt`、`/v1/projects`、`/v1/projects/{key}/settings` 外，所有路径（含 `/api/v1/admin/config`、`/metrics`、`/console`、随机路径）→ 401。
+- 无 Authorization：401 `{"error":"Authorization header with Bearer token is required"}`；有无效 Bearer：401 `{"error":"Invalid token"}`。
+- writeKey 作 Basic 或 Bearer 打 admin 路径 → 401 Invalid token；20 个常见 admin token 候选全 401。
+
+## 5. 仅 /v1/batch 接受 writeKey
+`/v1/track`、`/v1/identify`、`/v1/page`、`/v1/group`、`/v1/alias`、`/v1/screen`、`/v1/events`、`/v1/bulk`、`/v1/warehouse`、`/v1/debug`、`/v1/pixel` 用同一 Basic key 全 401 Invalid token（GET/POST 均试过）。
+
+## 6. 健壮性（顺带）
+`{"batch":[null]}` + 有效 writeKey → 500 `{"error":"error# <id>: panic"}`；无凭据同 body → 401（先鉴权）。每请求 recover：连打 5 次后 /health 200、正常写入仍 200，不是进程级 DoS，仅 500/日志噪音。
+
+## 7. 结论
+该线利用上限 = 未授权写入。无数据读取、无 RCE、无文件落地、无可登记 WebShell/会话/隧道。若主线目标是用户 PII（手机号/邮箱），此线无直接贡献，拿到 writeKey 后验证一次写入即可收口，不要再花时间爆破 admin token 或找 settings 数据面。

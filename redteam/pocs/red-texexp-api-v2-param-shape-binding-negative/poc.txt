@@ -1,0 +1,18 @@
+# 12 请求全量回显（节选）
+01 GET /api/v2/blacklist?userId=eade14eb-1219-4815-9e98-e8f1ff2583e3        -> 200 {"blacklist":[]}
+02 GET /api/v2/blacklist                                                      -> 400 {"errors":[{"Field":"UserId","Msg":"This field is required"}]}
+03 GET /api/v2/blacklist?userId=                                              -> 400 同上（空串等同缺失）
+04 GET /api/v2/blacklist?userId[]=eade14eb-...                                -> 400 同上（数组形态不入参）
+05 GET /api/v2/domains?country=cn&userId=eade14eb-...                         -> 200 {"name":"z-portal.solutions","id":"ed293240-a6bc-40cd-903f-8096c6c2a8f2","country":"cn","cdn_provider":"edge_next"}
+06 GET /api/v2/domains?country=cn                                             -> 400 UserId required（不返回聚合/兜底列表）
+07 POST /api/v2/blacklist {"userId":U1,"skipId":"ed293240-..."}               -> 200 {"message":"added to blacklist"}
+08 GET /api/v2/blacklist?userId=U1&userId=U2（16s 后）                        -> 200 {"blacklist":["ed293240-..."]}   # U1 回读一致 + 重复 query 取首值
+09 POST /api/v2/blacklist {"userId":U1,"userId":U2,"skipId":"7b1d9e44-..."}   -> 200 {"message":"added to blacklist"}
+10 GET /api/v2/blacklist?userId=U2（16s 后）                                  -> 200 {"blacklist":["7b1d9e44-..."]}   # 落末值 U2，未错位
+11 POST /api/v2/blacklist {"userId":"","skipId":"ed293240-..."}               -> 400 UserId required（写侧同严）
+12 POST /api/v2/blacklist {"userId":U3,"skipId":["ed293240-..."]}             -> HTTP 200, content-length: 0      # 未解释，待回读定性
+
+## 遗留
+- 12 号 skipId 数组形态：200 空体，需 GET /api/v2/blacklist?userId=e0d40f27-8f3b-4a53-b7c7-4a1d3c2e5b61 看是否写了空 skipId。
+- 未测：skipId 空串 POST。
+- 响应头 access-control-allow-origin:* 与 allow-credentials:true 并存（矛盾配置）。

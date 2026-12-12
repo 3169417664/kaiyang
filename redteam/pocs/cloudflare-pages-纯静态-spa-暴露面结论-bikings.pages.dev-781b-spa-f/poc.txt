@@ -1,0 +1,52 @@
+# bikings.pages.dev 暴露面结论（Cloudflare Pages 纯静态 SPA）
+
+## 结论
+Cloudflare Pages 托管的 uni-app(Vue 2.6.11) H5 纯静态 SPA（标题 Fbtc，加密货币/合约交易类）。
+全站单页 fallback，无服务端动态面；业务逻辑全部在 out-of-scope 后端 api.bikings.top。
+可利用入口 = 0。仅有少量低危配置缺陷（缺安全头 / 静态 CORS *）。
+
+## 复现步骤（curl,间隔≥3s）
+### 1) 首页指纹与长度
+```
+curl -sS -D - "https://bikings.pages.dev/"
+```
+回显: `HTTP/2 200`, `server: cloudflare`, `content-type: text/html; charset=utf-8`, `content-length: 781`, `cf-ray: ...-HKG`, `alt-svc: h3`
+body: `<!DOCTYPE html>...<title>Fbtc</title>...<div id=app></div><script src=./static/js/chunk-vendors.e5edd5c9.js></script><script src=./static/js/index.c5d1c84e.js></script>`
+
+### 2) 任意路径 SPA fallback（软404，状态码模糊）
+```
+for p in /totally-nonexistent-xyz123 /robots.txt /foo/bar/baz.js /index.c5d1c84e.js.map; do
+  curl -sS -o /dev/null -w "%{http_code} %{size_download}\n" "https://bikings.pages.dev$p"
+done
+```
+回显: 四个路径全部 `200 781`。
+
+### 3) 安全头核对
+```
+curl -sSI "https://bikings.pages.dev/" | grep -iE "content-security|x-frame|x-content-type|strict-transport|referrer-policy|permissions-policy|access-control|cache-control"
+```
+实测存在: `access-control-allow-origin: *`, `cache-control: public, max-age=0, must-revalidate`, `referrer-policy: strict-origin-when-cross-origin`, `x-content-type-options: nosniff`。
+实测缺失: `Content-Security-Policy`、`X-Frame-Options`、`Strict-Transport-Security`、`Permissions-Policy`（共 4 个）。
+
+### 4) CORS 判定（静态 vs 反射）
+```
+curl -sSI -H "Origin: https://evil.example.com" "https://bikings.pages.dev/" | grep -i access-control
+```
+回显: 仅 `access-control-allow-origin: *`（不随 Origin 变化、无 `access-control-allow-credentials`）→ 静态 ACAO:*，非反射，无凭据泄露面。
+
+### 5) Pages 边缘动态路由不存在
+```
+for p in /_worker.js /functions/ /_headers /_redirects /.well-known/security.txt /asset-manifest.json /package.json; do
+  curl -sS -o /dev/null -w "%{http_code} %{size_download} %{content_type}\n" "https://bikings.pages.dev$p"
+done
+```
+回显: 全部 `200 781 text/html`（均为 SPA fallback，非真实资源）→ 无 Pages Functions/Worker/_headers/_redirects 任何服务端动态路由，无 sourcemap/构建产物泄露。
+
+## 风险评级
+- 缺 4 个安全头：低危（配置加固项，无直接可利用）
+- 静态 CORS ACAO:*：低危（无凭据、无 ACAC，仅公开静态资源）
+- SPA fallback 200 软404：信息类，造成状态码模糊、目录爆破假阳性
+- 无服务端动态面 / 前端无硬编码凭据 / 业务依赖 out-of-scope 后端：可利用入口 = 0
+
+## 证伪条件
+若后续在 bikings.pages.dev 上发现任一返回非 781B 且 content-type 非 text/html 的真实资源，或发现反射 Origin 且带 ACAC 的 CORS，则本结论需修正。当前未出现。

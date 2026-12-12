@@ -1,0 +1,54 @@
+# WebStack 主题 /go/ 开放重定向
+
+## 前置条件
+- 目标站点使用 WebStack 系导航主题（Hugo/WordPress 版均有此中间页；特征是首页外链统一为 `/go/?url=<base64>`）
+- /go/ 路由公开可达，无需登录
+
+## 原始请求
+
+```
+GET /go/?url=aHR0cHM6Ly9leGFtcGxlLm9yZy8= HTTP/2
+Host: nav.evvcv.com
+User-Agent: <ARTEX_UA>
+```
+
+## 原始响应（关键片段）
+
+```
+HTTP/2 200
+content-type: text/html; charset=UTF-8
+
+<html>
+...
+<meta http-equiv="refresh" content="0.1;url=https://example.org/">
+...
+</html>
+```
+
+响应体 4033 字节。`aHR0cHM6Ly9leGFtcGxlLm9yZy8=` base64 解码为 `https://example.org/`，即与本站无任何关系的外部 URL 被原样写入跳转载荷。
+
+## 定位与利用
+
+1. 首页抓卡片的跳转链接，提取 `/go/?url=...` 形态。
+2. 把任意 URL 做 base64：
+
+```python
+import base64
+print(base64.b64encode(b"https://evil.example/login").decode())
+```
+
+3. 拼接访问 `https://<HOST>/go/?url=<BASE64>`，浏览器会 0.1 秒后跳走，地址栏先显示受信任的导航站域名。
+
+## 危害面
+- 钓鱼：短链/导航站域名做信任背书，落地恶意页
+- 回调白名单绕过：只信任该站域名的 OAuth / 支付 redirect_uri 校验可被借道
+- 邮件/IM 链接信誉伪造
+
+## 同族变体探测
+- `/go?url=`（无尾斜杠）
+- `/jump/?url=`、`/out/?url=`、`/redirect?url=`
+- 部分版本用明文 url 参数（需 urldecode），部分双重 base64
+
+## 阴性判据
+若 meta 里的目标被替换为站内页或返回 302 到首页，说明存在白名单；此时再测
+`https://<HOST>.evil.com`、`//evil.com`、`https://evil.com#@<HOST>`、`https://<HOST>@evil.com` 之类的严格前缀绕过，仍不成立才收手。

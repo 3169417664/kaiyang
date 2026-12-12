@@ -1,0 +1,19 @@
+# 判定四步（只读，dig 即可）
+1) 父区权威取委派：
+   dig +short NS <apex> @1.1.1.1
+   dig +tcp NS <sub>.<apex> @<parent-ns> +noall +authority
+   → AUTHORITY 出现 ns-a-1.getresponse360.com / ns-a-2.getresponse360.com
+2) 被委派 NS 权威行为（关键：REFUSED 即 zone 未实例化）：
+   for t in SOA NS A TXT MX; do dig $t <sub> @ns-a-1.getresponse360.com; dig +tcp $t <sub> @ns-a-1.getresponse360.com; done
+   → 10/10 REFUSED；对照 dig SOA getresponse360.com @ns-a-1... → NOERROR/AA (ns-a-1.getresponse.com. hostmaster.implix.com.)；对无关 apex NS 也 REFUSED
+3) 递归三路：1.1.1.1/8.8.8.8/9.9.9.9 SERVFAIL + EDE22/EDE23
+4) dig DS <sub> → 空（无 DNSSEC 阻碍）
+
+# 影响量化
+- CAA 空 → 认领后任意 CA 可签 DV 证书
+- CT 历史（crt.sh）若有该子域 LE 证书 → 证明曾承载 GetResponse 落地页，认领后可立即恢复页面
+- 父域 Cookie：若 Set-Cookie 为 domain=.seagm.com + HttpOnly + SameSite=None，认领者服务器可直接收到成员会话（HttpOnly 不阻服务端接收；会话若不绑 IP/UA 即会话劫持）
+- DMARC：p=reject; aspf=s; adkim=s 严格对齐 → 只能伪造 @<sub>，不能伪造 apex
+
+# 认领闸门（为什么多数情况到此为止）
+GetResponse 帮助中心：sending domain 需「point to both of our NS servers, addresses provided by the MAX team」；落地页面板「Nameserver values are dynamic and generated individually for each domain」。即需 GetResponse MAX（企业版，销售开通）账号在面板 add domain —— 属第三方写操作 + 企业账号注册，评估中默认不执行，报告写「前置条件成立 + 认领需 MAX 账号」，不要写「已接管」。

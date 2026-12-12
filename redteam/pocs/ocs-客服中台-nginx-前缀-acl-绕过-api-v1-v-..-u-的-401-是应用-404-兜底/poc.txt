@@ -1,0 +1,18 @@
+# 判据：401 文案相同 ≠ 到达鉴权层
+
+## 复现（阴性）
+1) 边缘阻断：`curl -X POST https://haha.nextapistep.xyz/api/v1/u/init` → HTTP 000（RST）。
+2) 穿越：`curl --path-as-is -X POST 'https://haha.nextapistep.xyz/api/v1/v/..;/u/init'` → 404 + `{"code":401,"msg":"暂未登录或token已经过期"}`。
+3) 证伪：同一 body 也出现在任何不存在的路径上：
+   - `GET /api/v1/v/zzz_no_such_8811` → 404, 53B
+   - `GET /api/v1/v/oss/pro-sn?cid=1659`（真实端点，无 token）→ 200, 53B
+   - 两者 `sha256` 完全一致 → 401 JSON 是 **全局 404 兜底 body**。
+4) 因此「穿越后响应由 000 变 401」只能证明 nginx 前缀校验被绕过、请求进了应用，不能证明客服端命名空间存在或存在鉴权拦截。
+
+## 交叉验证手段
+- `OPTIONS` 会被 CORS 过滤器统一 200，无法用于探测路由。
+- 用错误 Content-Type 触发 415、用错误方法触发 405，只有真实 handler 才会返回——未知路径仍回 404+兜底 body。
+- Spring Boot 3 默认只暴露 `/actuator/health` 与 `/actuator/info`；穿越能拿到的最大收益就是 `{"status":"UP"}`，无凭据价值。
+
+## 结论
+该 ACL 绕过在这类部署上不具备可利用性；真实客服端 API 通常在另一台仅暴露 `/api/v1/u/**` 的主机（本资产 18.179.136.192 除 443 外无端口监听），不要把 401 兜底当会话门禁去猜口令/伪造 token。

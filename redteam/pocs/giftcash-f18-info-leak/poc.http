@@ -1,0 +1,1 @@
+POST /v1/webhook_endpoints → 200 {id:"we_1UaQnMFSGfEZv8rVS0gYfoAK",url:"https://webhook.site/5cf4a020-...",secret:"whsec_zGUC..."}；canary customer 创建后约 1s 收到 POST /5cf4a020-... Stripe-Signature t=1794362276,v1=c23ec22e...，HMAC-SHA256 本地校验一致；DELETE 端点/客户均返回 deleted:true；GET /v1/webhook_endpoints 复核仅剩原 we_1SwTb4FSGfEZv8rVPkiQodAy

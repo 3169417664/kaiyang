@@ -1,0 +1,16 @@
+POST https://bitcasino.io/graphql HTTP/1.1
+Content-Type: application/json
+Cookie: cf_clearance=<REDACTED>
+
+{"query":"query CurrencyDropdownQuery($input: CashierFindCurrencyConfigInput!){ cashier{ currencyConfig(input:$input){ edges{ node{ id imageUrl name isEnabledFlag type maximumFractionDigits } } } } }","variables":{"input":{"site":"bitcasino"}}}
+
+--- 响应（节选，HTTP 200）---
+{"data":{"cashier":{"currencyConfig":{"edges":[
+  {"node":{"id":"q8UtiBv02O88ia9w-iYOh","name":"USDT","type":"crypto","maximumFractionDigits":2,...}},
+  ... 共 25 个币种：BTC/ETH/JPY/TRY/BUSD/USDC/TRX/SOL/XRP/BNB/TON/LTC/ADA/DOGE/DAI/MATIC/SHIB/KRW/VND/USD/CAD/BRL/INR/EUR ...
+]}}}}
+
+--- 证伪边界 ---
+input:{site:"bitcasino.io"}  → HTTP 500 {}
+追加 minimumDeposit / exchangeRate / depositAddress 字段 → HTTP 500 {}
+（限额/汇率/地址等高价值资金参数仍 token-gated）

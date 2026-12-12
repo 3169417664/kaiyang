@@ -1,0 +1,8 @@
+## 8000 USDT→TRON 伪造出款三通道卡点矩阵（2026-11-14 实测，一次性自号零余额）
+【8000 金额判据】GET /v1/withdrawals/limits/USDT?fiatCurrency=USD → 5 网络（TRON/SOLANA/POLYGON/ETH/BINANCE）min 全部 2.5 USDT，无 max 字段；POST /v1/withdrawals/verify（amount{value:"8000000000",decimals:6}）→ allowed:false + denialReasons=["INSUFFICIENT_FUNDS"] 唯一拒因（地址过、无 KYC 拒因、fee 固定 0.5、payout 7999.5）→ 8000 单笔不触发限额、不触发 KYC 升级、无需拆单。
+【卡点① crypto v1】POST /api/v1/withdrawals（原生单位 decimals=6）→ 406 {"errorCode":"invalid_account_balance_error","message":"Account balance is not valid"}——init 层余额硬闸，单未生成。注意金额单位必须是原生单位：decimals=18+value="8000" 报 400 constraint_violation "Amount does not match the minimal unit for the specified currency"。
+【卡点② crypto v2】POST /v2/withdrawals 强制 otp 字段（缺省 400 NotNull otp）；otp=000000 → 410 {"errorCode":"otp_validation_failed","message":"Invalid OTP code provided for withdrawal."}——服务端真校验，先 OTP 后余额；OTP 为邮件码，无邮箱访问通道整体不可达。前端错误码族：otp_validation_failed|account_locked。
+【卡点③ fiat 等值】POST /fiat/v1/players/self/withdrawals {"amount":8000,"currency":"USD"} → 201 挂单（金额零校验）→ confirm POST /fiat/v1/players/self/withdrawals/{id} {"uiTheme":"LIGHT"} → 200 authToken+cashier URL → cashier session_information.balance=0/intents=["withdrawal"] = NO METHODS AVAILABLE，8000 挂单无法执行任何支付。账本 GET /v1/transactions/withdrawals 双查空。
+【风控】8000 fiat 单落单后 T0+~4min relogin 403 frozen_player（与零余额小额单一致，无差异化风控）；存量 JWT 冻结后 T0+~200s 仍 200 可用。
+【链上核实】api.trongrid.io/v1/accounts/{addr}/transactions/trc20 只读查收，测试窗口零新交易=零到账。
+【结论】出款真实下发前置=正余额（crypto 线 init 层查）或 cashier 可用支付方式（fiat 线）；OTP 真实可达性是 v2 通道唯一缺口。单笔无上限=min 2.5 以上的金额校验只有余额一层。

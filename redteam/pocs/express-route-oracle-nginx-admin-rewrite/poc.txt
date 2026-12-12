@@ -1,0 +1,44 @@
+## 背景
+目标 50.zz2027.xyz（金砖储能，Vite SPA + Express + bsncdn 边缘 + 源站 154.36.161.60 nginx）。
+需要对「管理/控制面是否真实存在」做否定性结论，难点是响应被三层改写掩盖。
+
+## 四分类判据（本机脚本 scan_lib.py 可复用）
+在源站直连（`https://154.36.161.60` + `Host: 50.zz2027.xyz`）上按 md5+Allow 分类：
+
+| 类别 | 特征 | 含义 |
+|---|---|---|
+| REAL_ALLOW | OPTIONS 200 且有 `Allow` 头 | 真实 Express 处理器 |
+| SITE404_3045 | 3045B / md5 4f44ebf8 | 站点自研「去官方导航」404 页（nginx 改写产物） |
+| NATIVE404 | body 含 `Cannot OPTIONS <path>` | Express 原生无该路由（回显的是**解码后**路径） |
+| SPA1700 | 1700B / md5 b3caf782 | **无扩展名路径一律落这里**，连随机串也是 → 200 不等于存在 |
+| NGINX405 | 552B `405 Not Allowed` | 非 /api 路径在 Express 之前被 nginx 拦，不能当路由判据 |
+
+**关键陷阱**：无扩展名路径的 200/1700B（SPA 兜底）与带扩展名不存在时的 404/3045B，是两个必须排除的假信号；只靠状态码做存在性判定必然误判（历史 intent 133035 的 5521 请求大字典就是这么漏掉 19 个真处理器的）。
+
+## nginx 改写规则的真实性质（重要）
+`/api/admin*` 被改写成 3045B 站点导航页，规则是**大小写敏感的前缀(prefix)匹配**：
+- 命中：`/api/admin`、`/api/adminX`、`/api/admin1`、`/api/admin-panel`、`/api/admin_panel`、`/api/admin.api`、`/api/administrator`、`/api/administrate`、`/api/adminconsole`、`/api/adminlogin`、`/api/adminIndex`、`/api/adminapi`、`/api/admin/list`... 全部 3045B
+- 也命中**百分号编码**（nginx 先 decode 再 match）：`/api/%61dmin`、`/api/ad%6din`、`/api/admi%6e`、`/api/%61%64%6d%69%6e`、`/api/admin%2f`、`/api/admin%20`、`/api/x/../admin` 全 3045B
+- 未命中：**大小写变体** `/api/Admin`、`/api/ADMIN`、`/api/adMin` → 直落 Express
+
+⇒ 结论：**不存在「靠编码变体绕过改写触达隐藏 admin 处理器」这条路**。而穿透改写的大小写变体在 Express 里全是原生 404（Express 路由默认大小写不敏感，反证 `/api/admin` 确实不存在）。
+
+## 正向确认解码链
+`/api/%6de`→200 allow=GET,HEAD、`/api/%66unds`→200、`/api/funds/%61dmin`→404 body 回显 `Cannot OPTIONS /api/funds/admin`（解码后）⇒ 解码发生在 Express 路由前，阴性结论可信。
+唯一编码缺口：`%2f` 不被当路径分隔符（`/api/wallet%2fcheck-in` 404），但不产生 admin 绕过。
+
+## 80 端口对照
+明文 80 与 443 的 admin 改写行为**完全一致**（80 上 `/api/admin`、`/api/admin/list`、`/api/administrator` 同样 3045B，`/api/Admin` 同样原生 404）⇒ 规则在 nginx 层统一实施，换信道无效。
+
+## 复用方式
+```python
+def classify(r):
+    m=md5(r.content)
+    if m=="b3caf782fd7dbaece5f6abde4e1a97da": return "SPA1700"
+    if m=="4f44ebf809d9ce51014e6ca0aef8d335": return "SITE404_3045"
+    if r.headers.get("allow"): return "REAL_ALLOW"
+    if len(r.content)==552: return "NGINX405"
+    if b"Cannot " in r.content[:220]: return "NATIVE404"
+    return f"OTHER_{r.status_code}"
+```
+证伪条件：任一 admin 变体在持权态返回 200/401/403 且非 3045B/原生 Cannot，或 %61 编码变体返回非 3045B → 本结论错误。

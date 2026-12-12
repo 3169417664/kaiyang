@@ -1,0 +1,27 @@
+# 负面情报：空串共享会话对象的 attributes 不被页面采纳
+
+## 结论
+条目 775 的「空 uuid 共享默认对象」确实可跨匿名会话读写 attributes（已在本次复测：Y 写入 → 200/1290B 回显探针；Z 最小体读回可见对象状态），但**不存在写入采纳面**：页面渲染、资源 URL、跳转/回调 URL、partner/carrier 选择、domain 展示全部来自「按 Host 生成的独立会话」或静态资源拼装。
+
+## 实测（2026-11-12，task#12 / intent 25942）
+1) 会话：car-insurance 匿名 /form 取 Y(uuid=01a1ce77-6f6a-7250-9cf8-b23ad0b357f4)、Z(uuid=01a1ce77-85df-7494-9210-b3cffd00aa38)。注意 Set-Cookie 的 visitor.uuid ≠ JWT payload.uuid，路径必须用 JWT payload.uuid，否则 403。
+2) 写探针（第 1 次写）：
+   PUT /api/sessions/<Y_uuid>  Cookie: session.uuid=<JWT_Y>
+   {"arrival":{"uuid":"","attributes":{"domain":"probe-25942.invalid","rootDomain":"probe-25942.invalid","logo":"https://probe-25942.invalid/logo.png","partner":"probe-partner-25942","marketplace":"probe-marketplace-25942"}}}
+   → 200 / 1290B，arrival.attributes 原样回显探针，answers 保留 15 键。
+3) 读取方 Z（独立 cookie/uuid）：
+   GET /form → 200/53259；GET /summary-screen → 200/57666；GET /api/sessions/<Z_uuid> → 200/38262。
+   四个探针串（probe-25942 / probe-partner-25942 / probe-marketplace-25942 / .invalid）命中均为 0。
+4) 无 Cookie 新访客：GET /form → 200/53476，即时下发全新 visitor.uuid + session.uuid，SSR arrival.uuid=新 uuid、attributes.domain="car-insurance.money.com"（按 Host）。/summary-screen 无 Cookie → 307 + 新会话。
+5) home-insurance 同族：无 Cookie GET /form → 200/34321，新会话 arrival.uuid=01a1ce79-2fa2-77dc-8cb4-68cfa8d6f521、attributes.domain="home-insurance.money.com"（43 键 attributes / 19 键 answers），探针 0。
+6) logo 来源：https://consumer-assets.everquote.com/static-assets/domains/auto/car-insurance.money.com/logo1.png —— 按 Host 拼装。
+7) 还原（第 2 次写）：Z 用自己的路径+Cookie PUT {"arrival":{"uuid":""}} → 200/1107B，arrival.attributes={}、answers 15 键保留；该响应无 Set-Cookie。
+
+## 判读
+- 共享对象的 attributes 是「存储槽」，不参与页面渲染或品牌/跳转决策；任何后续访客（带 cookie 或首次无 cookie）都用自己的 uuid，服务端也不会回落到空串对象。
+- 因此不要再按「存储型参数污染 / 开放重定向 / 联盟流量劫持」方向在 attributes.domain/logo/partner 上投入。
+- 若继续找跨访客业务影响，方向应转到 answers 层字段（completed / policyId / disclosure_text / lead 归因 token）是否被下游 lead 提交与合规展示逻辑读取（另一条链路，未验证）。
+- 未取得直接证据的点：写入请求的响应 Set-Cookie Domain 是否受 attributes.domain 影响（记录代理未捕获该 PUT，写入响应头未落盘；仅见 Z 侧页面 Set-Cookie Domain 恒为站点域名）。
+
+## 边界
+只用自建匿名会话与 *.invalid 探针；共享对象写入 2 次（写探针 + 最小体还原）；总发包 <20，串行 ≥3s；未触碰真实用户会话。

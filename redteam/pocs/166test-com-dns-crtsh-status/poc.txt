@@ -1,0 +1,5 @@
+# 2026-11-15 被动情报实测
+- DNS：NS=robert.ns.cloudflare.com/zariyah.ns.cloudflare.com（SOA 序列 2416498893），A=104.21.78.170/172.67.136.5（CF 边缘）。www 同 IP。
+- server166.166test.com 无解析。
+- crt.sh 于 05:45-06:20Z 三种通道（直连 HTTPS、直连 HTTP、经 CliProxy 网关、WebFetch）全部不可达：HTTP 502 / SSL unexpected EOF / context deadline——本次证书 SAN 历史未取得，GoDaddy G2 证书 22787343855 的 SAN 列表待 crt.sh 恢复或换 censys/证书镜像源后补拉。
+- 判据：当前 166test.com 全域套 CF，无直连源站暴露；GoDaddy 残留证书暗示历史托管在 GoDaddy，2025-11-28 签发半年期（2026-11-15 仍处有效期末），其暗示的 server166-*.secureserver.net 模式主机名需 crt.sh/censys 佐证后才能定音。

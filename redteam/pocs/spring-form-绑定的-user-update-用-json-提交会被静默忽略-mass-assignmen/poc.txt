@@ -1,0 +1,9 @@
+## 结论（nanac.memenana.com，2026-11-11）
+- `/user/update` 服务端绑定形如 `@ModelAttribute User`：**只解析 form-urlencoded**；JSON body 返回 200 但零字段落库。
+- form 下可写字段仅 nickname 类资料（avatar 走审核，直接传 URL 返回 500 {"code":-1,"error":"审核失败"}）。
+- 不可写：admin / minter / authStatus / authorities（三种绑定语法均无效）/ tenantId / likes / inviteCount / inviterId / coin.usdt。
+- body 的 `id` 被忽略，写入始终落在 token 持有人（跨用户写不成立）。
+- `hcChainAddress` 不在 User 实体回显，也不在任何前端 chunk 中（不要把别的实体的字段当成本实体可写面）。
+
+## 方法论价值
+"200 + 回显未变"不能直接当字段白名单证据；必须先证明请求真的被解析。正对照（可写字段同请求携带）是唯一可靠手法。同一后端家族里，/auth/emailRegister 也被实锤需 form 绑定（JSON 体返 2035），说明这是该站统一风格。

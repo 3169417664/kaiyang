@@ -1,0 +1,39 @@
+BASE=https://hb3.redlink.com.ar
+
+设备头（全部只校验存在性）:
+  X-Os: Windows
+  X-Os-Version: 10
+  X-Browser: Chrome
+  X-Fiid: 0903
+  X-Channel-Id: HB3DE
+  X-App-Version: 0.2.2
+  X-Device-Fingerprint: <32位hex, FingerprintJS visitorId>
+  X-Tracking-Id: hb-auth-login
+  X-Client-Ip: 1.1.1.1
+  X-Request-Id: <uuid4>
+  X-Timestamp: <ms>
+  Origin/Referer: https://hb3.redlink.com.ar
+
+1) 注册/登录:
+POST /api/usuarios/autenticacion/login
+{"nombreUsuario":"<6-15位小写+数字>","clave":"<pwd>","token":"","recaptchaAction":""}
+→ 200, 响应头 Authorization: Bearer <HS512 JWT, iss/aud=HB-BACKEND, sub=<usuarioId>>
+→ body {"nombreUsuario":...,"usuarioId":"...","activo":false,...}
+
+2) 迁移（设置新用户名/口令/邮箱）:
+POST /api/usuarios/migracion/{usuarioId}/migrar
+{"nuevoUsuario":"...","nuevaClave":"...","nuevoEmail":"...","cuit":"..."}
+→ 409 USR_REG001_ERROR_NOMBRE_DE_USUARIO_EN_USO（用户名已占用）
+→ 500 Oracle OHS 页（cuit 格式/校验失败时）
+
+3) 按 CUIL 激活:
+POST /api/usuarios/{usuarioId}/activacion/cuil
+{"cuil":"23112591879"}
+→ 400 USR_ACT007_ERROR_CUIL_NO_ENCONTRADO（该 CUIL 不是本租户客户）
+→ 命中时应进入激活流程
+
+关键开关（匿名 config: GET /api/usuarios/config, 529 键, 58KB）:
+  cantIntentosErroneosPermitidosLogin=3
+  usuarioLong 6-15, 至少一个小写字母+一个数字, 禁止包含个人信息
+
+租户判别: 页面 /bancomasventas/hb/auth/login, fiid=0903, bankName="Banco Mas ventas" —— 不是 Supervielle 租户。

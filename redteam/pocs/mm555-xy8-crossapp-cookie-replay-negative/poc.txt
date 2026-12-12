@@ -1,0 +1,7 @@
+i3144 实测（2026-11-15，CliProxy TW 固定 sid 出口直连源站 https://216.250.97.6，Host 头切 vhost）：
+1) 阳性对照：mp555/As123123q1+ddddocr 验证码+本地 TOTP 登录用户线 9299967204-xy8.mm555.co 返回 {"State":1,...}，Set-Cookie token=GwYCAORa056v3J0Y...(URL编码)；同 token 以显式 Cookie: token=... 头回放用户线 /Member/Info 得 200/66444 登录态页面——回放方法学成立。
+2) 跨应用回放：同一 token 原文/URL解码原文，分别以 Cookie 名 token / tokenSID+token / .AspNetCore.Cookies / auth / AdminToken（解码+编码双形态）回放同机管理线 30107071-xy8.mm555.co 的 /Member/Info、/System/Index、/System/SysConfig 共 10 发，全部返回与未认证基线逐字节相同的 200/7747B「管理员登录」页（md5 全为 bbce0d1b6fd7ac4f2c66883cb05d2c52），无一进入系统配置/连接串页。
+3) 结论：同机两应用不共享 DataProtection 密钥环或管理应用认证 cookie 名不同；用户会话 token 对管理应用无信任。反向回放（admin token→用户应用）因无 admin 凭据未测。
+4) 附带观察：带 X-Requested-With: XMLHttpRequest 头时管理应用对未认证 /System/* 返回 200/7747B 登录页内联而非 302→/Member/Login（finding 3130 的 302 形态是无 XHR 头时的行为）——判型时注意该差分，勿把 XHR 形态误当鉴权通过。
+证伪条件：若以管理应用真实 cookie 名（需 admin 登录一次抓 Set-Cookie）回放仍 302/登录页，则「cookie 名不同」假说成立、密钥环假说需修正；若未来拿到 admin 会话发现其 token 结构与用户 token 同构（GwYC 开头 base64），则密钥环可能仍共享、只是 payload 角色不同。
+产物：/opt/artex/data/tasks/23/i3144/{replay2.py,log.txt,user_cookies.json,a_*.html,u_Member_Info.html}

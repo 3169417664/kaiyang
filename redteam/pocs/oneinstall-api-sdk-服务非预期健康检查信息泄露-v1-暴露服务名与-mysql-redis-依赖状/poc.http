@@ -1,0 +1,74 @@
+## oneinstall-api SDK 服务非预期健康检查信息泄露
+
+目标：https://www.548619.me/
+入口：GET /v1/、POST /v1/web/clicks
+链路：Express + nginx/1.30.2
+
+### 1) 健康检查信息泄露（GET /v1/）
+
+```
+GET /v1/ HTTP/1.1
+Host: www.548619.me
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36
+```
+
+预期响应：
+- HTTP 200
+- content-type: application/json; charset=utf-8
+- x-powered-by: Express
+- access-control-allow-origin: *
+
+```json
+{"ret":"OK","data":{"name":"oneinstall-api","status":"ok","dependencies":{"mysql":"ok","redis":"ok"}}}
+```
+
+含义：泄露内部服务名 oneinstall-api 与后端 mysql/redis 依赖健康状态（直连正常）。
+
+### 2) 上报接口参数校验回显（POST /v1/web/clicks）
+
+```
+POST /v1/web/clicks HTTP/1.1
+Host: www.548619.me
+Content-Type: application/json
+
+{}
+```
+
+预期响应：
+- HTTP 404
+- x-powered-by: Express
+
+```json
+{"ret":"ERROR","code":"WEB_PARAM_INVALID","message":"appKey must match /^one[A-Za-z0-9]{5}$/ regular expression; pageUrl must be a URL address; params must be an object; sha must match ... UUID regular expression"}
+```
+
+含义：服务端参数校验正则回显，泄露 appKey 格式（/^one[A-Za-z0-9]{5}$/）与枚举空间。
+
+### 3) appKey 枚举判据确认（格式合法但未注册）
+
+```
+POST /v1/web/clicks HTTP/1.1
+Host: www.548619.me
+Content-Type: application/json
+
+{"appKey":"oneABCDE","pageUrl":"https://www.548619.me/","params":{},"sha":""}
+```
+
+预期响应：
+- HTTP 404
+
+```json
+{"ret":"ERROR","code":"WEB_APP_NOT_FOUND","message":"app not found or disabled"}
+```
+
+含义：格式合法未注册 appKey 返回 WEB_APP_NOT_FOUND，可与 WEB_PARAM_INVALID 区分 → 具备 appKey 枚举条件。
+
+### 证伪条件
+
+- /v1/ 开始要求鉴权（401/403）或返回与业务后端一致的 404 空体 → 本判断失效。
+- 响应无 x-powered-by: Express、无 CORS 通配头，且与同站 SPA 壳字节接近 → 可能是 WAF/代理伪造，需对照基线排除。
+
+### 影响
+
+- 无需凭据即可获取后端服务内部命名（oneinstall-api）与存储组件健康状态（mysql/redis 直连正常） → 后端拓扑画像。
+- appKey 枚举面存在（正则已泄露，6 字符空间可控） → 可为后续针对性枚举提供判据。

@@ -1,0 +1,58 @@
+# 适用面
+mm555.co 族（或同构 ASP.NET Core MVC 彩票盘）管理线 vhost 已通过 Host 碰撞重定位到源站 IP（本例 194.29.186.171 ← vhost 69920297-wuh5.mm555.co）。本条目解决两件事：① 判该源站当前是否还活着（出 200 管理登录页即活）；② 部署面收口——14 条常见配置/源码泄露路径的阴性基线，避免重复探测。
+
+# 前置条件
+- CliProxy region-TW/CN/VN/TH/PH/JP 网关，每发换新 sid（出口 IP 轮换）
+- curl -k（源站 TLS 自签/证书不匹配），固定 Host 头直连源站 IP
+- 请求单线程，间隔 ≥1s
+
+# Step1 出口存活复测（12 发轮换）
+```
+curl -k -x "http://<CliProxy网关>/sid=<新sid>&region=<RG>" \
+  -H "Host: 69920297-wuh5.mm555.co" -o /dev/null \
+  -w '%{http_code} %{size_download}\n' https://194.29.186.171/
+```
+判据：200 / 8364B / body 含「管理员登录」= vhost 存活（与 finding 483 时的 0 字节空体状态不同，源站已恢复/迁移后仍配 vhost）。
+403 / 11610 = geo 拦截（换区域出口重试）；000 = TLS EOF 出口抖动（重发，单独一发 000 不要下结论）。
+实测分布（12 发）：10 发 200/8364，JP 一发 403/11610、PH/CN 各一发 000。
+
+# Step2 部署面 14 条路径收口（全 GET，同上出口方式）
+| 路径 | 实测结果 | 判读 |
+|---|---|---|
+| /appsettings.json | 000（出口抖动，需按证伪条件重测） | 按证伪条件重发 |
+| /appsettings.Production.json | 404 / 0B | 阴性 |
+| /web.config | 404 / 0B | 阴性（ASP.NET Core 无 IIS web.config 可读） |
+| /web.config.bak | 404 / 0B | 阴性 |
+| /.git/config | 404 / 0B | 阴性 |
+| /.git/HEAD | 404 / 0B | 阴性 |
+| /swagger/index.html | 404 / 0B | 阴性 |
+| /swagger/v1/swagger.json | 404 / 0B | 阴性 |
+| /robots.txt | 404 / 0B | 阴性 |
+| /healthz | 404 / 0B | 阴性 |
+| /api/values | 404 / 0B | 阴性 |
+| /Health | 000（出口抖动） | 重发确认 |
+| /System/Index | 302 / 0B | 登录跳转，正常路由在位 |
+| /default/ | 403 / 11609 / text/html | 目录列表被拒 |
+| /default/css/login.css | 200 / 7576 | 静态资源正常 |
+| /default/adminscript.min.js | 200 / 60596 / text/javascript | 非预期可读（见下） |
+
+# Step3 唯一非预期文本面：/default/adminscript.min.js
+200 / 60596B / text/javascript —— 管理端脚本未授权可读，与 finding 477 在旧源站的现象一致，在新源站复现，是后台路由表/接口名的外泄面，后续打该族管理线时直接抓这个 JS 提取路由与接口名。
+
+# 结论
+- 管理线源站活着且 vhost 未撤，但静态根极薄，部署配置面收口为阴性：DB 连接串仍只能从登录后 /System/SysConfig 取（登录协议见同族弹药）。
+- adminscript.min.js 是部署面上唯一非预期可读项。
+
+# 证伪条件（推翻「部署面薄」）
+任一部署路径返回 200 且 body 含连接串/源码（尤其 /appsettings.json、/appsettings.Production.json、/.git/config、/swagger/v1/swagger.json 重测翻 200）→ 部署面薄结论作废，改走配置泄露路线。
+/appsettings.json 与 /Health 的 000 结果按此条件重测再定性。
+
+# 业务面同源站参照（同一 IP 直连带该 Host，业务接口也在响应）
+- /Free/VCode → 200 / 1647B image/Jpeg（验证码通道可用，登录口令面可继续单试）
+- /Agent/GetWaring、/Notices/Msg、/Member/Online → 200 / 81B {"State":-2,...}（未登录态统一回包）
+- /Mobile/Member/AjaxLogin → 403 / 11609（出口 geo，换区域出口）
+
+# 失败常见原因
+1. 拿到 403/11610 或 11609：当前出口被 geo 拦截，换 region 出口（TW/CN/PH/VN/TH/JP 轮换），不是目标挂了。
+2. 拿到 000：TLS EOF 出口抖动，同一出口重发或换 sid，单发 000 不足以定性。
+3. 全路径 404/0B：正常阴性，说明静态根薄；不要误判为源站失效——先用 Step1 确认根路径出 200 管理登录页再收口。

@@ -1,0 +1,34 @@
+# Freshdesk 悬空 CNAME 接管判定（只读）
+
+SUB='<sub>.<apex>' ; 例 idsupport.offgamers.com
+
+# 1) 必须问父区权威 NS，避免递归缓存
+APEX_NS=$(dig +short NS <apex> | head -1)
+dig +short CNAME $SUB @$APEX_NS
+dig +short A $SUB | head
+# 典型链：$SUB CNAME <name>.freshdesk.com -> cf-routing.freshdesk.com -> 172.66.x/162.159.x
+
+# 2) 门户是否未认领：404 + claim 文案
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+curl -sS -A "$UA" -D - -o body1 https://<name>.freshdesk.com/
+# 期望：HTTP 404，body ~1127B，含 "We couldn't find" 与
+#       https://www.freshworks.com/freshdesk/signup （claim it now）
+
+# 3) 阴性对照：随机名同样返回该页 => 是“账号不存在”页而不是路径 404
+curl -sS -A "$UA" -o body2 https://zzq9x7randomnonexist123.freshdesk.com/
+sed -E 's/<name>/<domain>/g' body1 | md5sum ; sed -E 's/zzq9x7randomnonexist123/<domain>/g' body2 | md5sum
+# 一致 => 租户不存在（可抢注名称）
+
+# 4) 自定义域已脱离 Freshdesk 边缘：TLS 无证书
+echo | openssl s_client -connect $SUB:443 -servername $SUB 2>&1 | head -8
+# 期望：ssl alert number 40 / no peer certificate
+# 对照在用的同产品域（活跃租户）应有有效证书并可 302/200
+
+# 5) 历史佐证：crt.sh 证书停发时间
+curl -sS "https://crt.sh/?q=$SUB&output=json" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(sorted({x["not_after"] for x in d})[-3:])'
+# 最后 not_after 之后无新证书 => 自定义域已下线，与租户释放吻合
+
+# 6) 影响边界（是否值得升级）
+# - 看主站 Set-Cookie 的 domain/HttpOnly：domain=.www.<apex> 则子域不在作用域，不能偷会话
+# - grep 主站 HTML/邮件模板是否仍引用该子域（提供钓鱼落点论据）
+# - 真正接管 = 注册 Freshworks 账号 → 建同名租户 → 添加自定义域；需授权方可执行

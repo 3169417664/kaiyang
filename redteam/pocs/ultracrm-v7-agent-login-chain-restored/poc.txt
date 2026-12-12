@@ -1,0 +1,14 @@
+## 登录链（login/index.html + login/js/index_9_20241124.js 还原）
+1. POST /bryc/api/login/loginAuth
+   form: login_uid, login_pwd=base65encode(明文), login_ext(分机), login_yzm(验证码, captcha 强制), login_type, screen_width/height, document_height, browser_attr
+   失败回显 JSON {ret:FAIL,data:"对不起，<uid>\n 您输入的密码有误，还有N次机会！"}——存在三级 oracle：工号有误=工号不存在；密码有误=工号存在；验证码有误=验证码错。5 次失败锁死（ret:RJ base64 数据"账号已被锁死"），约 2 分钟自动解锁。
+2. 成功响应 data=base65encode("UID=..;CTI=..;EXT=..;NAME=..;SSI=<ticket>;TOKEN=..;ROLES=..;GROUP=..") → 前端存 sessionStorage，此后 Authorization: <ticket>（"2."+b64）+ Token: <token> + Cookie UltraCRMSID_28080=<sid>。
+3. GET /login/getUidProperty?data=..&token=.. （strCmd:GetPermit）对任意 uid 一律 0;PPL=0（无 oracle，验证码默认不强制，但 loginAuth 仍要 yzm）。
+4. 验证码 GET /login/validateCode?ValidType=math 返回 base64 jpg（a±/×b=?），ddddocr+正则（尾字符常误读为 7，需 [=\-].?$ 匹配）实测可用。
+
+## base65encode 实现（ctstools.js g 类）
+std b64 → 逐字符 atbash（A-Z↔Z-A、a-z、0-9）→ "S"+chr(n+97)+T[0:4]+6位校验(sum(charcodes)//n 左补随机大写)+T[4:]，n=rand(3..8)。
+token = str((sum of charcodes) ^ 5266)。
+
+## 会话复用阴性
+pcap(6周前)抓到的坐席 ticket 重放 POST /authenticate/refresh → REJECT（会话/票据已失效，绑定服务端状态，无法离线伪造——ticket 为服务端 opaque 加密串）。

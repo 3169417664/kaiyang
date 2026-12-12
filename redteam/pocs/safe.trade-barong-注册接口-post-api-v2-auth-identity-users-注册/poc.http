@@ -1,0 +1,12 @@
+POST /api/v2/auth/identity/users HTTP/2
+Host: safetrade.com
+User-Agent: <平台 Chrome UA>
+Content-Type: application/json
+
+{"email":"<新一次性邮箱>","password":"<pwd>","captcha_response":"<真Turnstile票>","state":"active","role":"admin","level":3,"uid":"ID7777000011","labels":[{"key":"email","value":"verified"}],"email_verified":true,"kyc_level":3,"data":{"state":"active","role":"admin"}}
+
+=> HTTP/2 201
+{"id":385346,"uid":"ID4281753609","role":"member","state":"pending","...":...}
+（uid 服务端生成，state=pending，role=member → 注入全部被剥离）
+登录后 GET /api/v2/auth/resource/users/me => labels=[{"key":"email","value":"pending"}]
+敏感面 GET /api/v2/trade/account/beneficiaries => 401 {"errors":["authz.user_not_confirmed"]}

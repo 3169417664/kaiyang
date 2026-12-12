@@ -1,0 +1,32 @@
+## 前置
+- 目标为 Cloudways 托管主机；持有任意 uid 的本机立足点（PHP eval 马 / webshell / LFI 任意文件读均可；本例为 wp 插件目录下的 PHP eval 马）。
+
+## 检索面
+- `is_dir('/var/cw/systeam')` → 世界可读(0755)；重点文件：
+  - `etc_varnish_v217.tar.gz`（0644，2023 代）
+  - `varnish-backup-v263/secret`（0644，2025-12 代）
+  - `varnish5/secret`（0600，读不到，但同目录 VCL 全可读）
+  - `upgrade/monit.tar.gz` → `monit/monitrc`：`set httpd port 2812 use address 127.0.0.1` + `allow <user>:<pass>`
+  - `upgrade/mysql.tar.gz` → `mysql/debian.cnf`（debian-sys-maint 口令）、`mysql/ssl/mysql_server.key`（RSA 私钥）
+  - `upgrade/varnish.tar.gz`、`cw-ansible.tar.gz`（ansible authorized_keys，from= 限 Cloudways 管理网 IP）
+  - 备份内个别文件为 0640（如 fpm/*.conf）——唯一读不到的例外，其余均 0644 root:root 全可读
+- 平台层同款权限病：`/opt/i360_pam_imunify/secret`（0644，17B）→ Imunify360 PAM 密钥，同样世界可读
+- PHP 侧直接 `gzdecode()+` 手写 tar 头解析即可（512B 块，name@0 size@124 octal），无需 exec。
+
+## 实测判据
+- monit：`GET http://127.0.0.1:2812/_status` + Basic 备份凭据 → `HTTP/1.0 200 OK (monit 5.33.0)` ⇒ 可控 varnish/nginx/mysql/apache2/fpm/memcached/redis 启停。
+- debian-sys-maint：PDO 可连 127.0.0.1:3306 认证成功，但 SHOW GRANTS 仅 `USAGE`（该平台已剥离其权限）⇒ 只有账号口令价值，无数据面。
+- varnish secret：备份值对 6082 CLI 按 varnish-6.0.18 算法 `sha256(chal32+"\n"+secret文件全部字节+chal32+"\n")` 认证失败（500）⇒ 必须先 `stat('/etc/varnish/secret')` 对比 mtime 判断是否轮换；本次 live secret mtime=2026-11-10（晚于全部备份）。
+- 轮换史：v217 tar 内 `varnish/secret` 与 v263 备份同值 ⇒ 该 secret 2023→2025-12 从未轮换，仅 2026-11-10 换过一次 ⇒ 打旧实例/旧备份的 secret 命中率仍高，先比对两代备份再决定是否打 6082。
+- i360 PAM secret：`/opt/i360_pam_imunify/secret` 0644 直接读出（<REDACTED>，17B）。
+
+## 注意
+- CageFS 只关应用用户的"跨租户家目录"，不拦 /var/cw 下世界可读文件——任意 uid（含 web 应用用户）的立足点都能收割这批平台凭据。
+- varnish CLI challenge 为 greeting(107) payload 前 32 字节；secret 按文件原文 37 字节（含尾换行）参与哈希，challenge 出现在 secret 两侧。
+
+## 常见失败原因
+- 非 Cloudways 托管 → 无 /var/cw 层，本条不适用。
+- 立足点受 open_basedir/沙箱限制 → scandir/file_get_contents 报错；纯 LFI 也可直接打这些固定路径（路径固定、无需 exec）。
+- monit 2812 仅绑 127.0.0.1，必须本机发起，外部直连不通。
+- debian-sys-maint 权限已被平台剥离为 USAGE，别指望直接拖库。
+- varnish secret 可能已轮换：先 stat /etc/varnish/secret 的 mtime 与备份代比对再打 6082。

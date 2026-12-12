@@ -1,0 +1,13 @@
+适用：epay 系聚合支付（本实例 pay.bei-bei.com，代码 /paypage/wxapplet.php、/wework.php、includes/lib/wechat/WeWorkMsg.php、WechatCrypt.php）。
+
+根因两点：
+1) WeWorkMsg::verifySignature() 用 sha1(sort([msg_encrypt, token, timestamp, nonce])) 全等比对。当 $conf['wxappkf_token']/['wework_token'] 为空串（install.sql 无默认值，admin/set_wxkf.php 只在空时 getSid() 生成，部署常留空），攻击者本地即可自算合法签名。
+2) WechatCrypt::__construct($enckey) 执行 base64_decode($enckey.'=')；$enckey='' 时得到空串，openssl_encrypt/decrypt 对 key/iv 补零 → AES-256-CBC 全零 key + 全零 iv，可本地构造/解密任意报文。
+
+利用步骤：
+- 签名：a=[enc, token(''), ts, nonce]; a.sort(); sha1(''.join(a))，作为 msg_signature。
+- 报文结构：random(16) + pack('N', len(xml)) + xml + appid，PKCS7 按 32 字节填充，AES-256-CBC(key=32×0x00, iv=16×0x00)，base64 后放 <xml><Encrypt><![CDATA[...]]></Encrypt></xml>。
+- 业务分支：wxapplet.php MsgType=event/Event=user_enter_tempsession/SessionFrom=<trade_no> 会查 pre_order 并调客服消息；wework.php MsgType=event/Event=kf_msg_or_event/OpenKfId=<kfid> 会查 pre_wxkfaccount 并写 pre_wxkflog(status=1)。
+- 反射点：wxapplet.php:24 exit($_GET['echostr']) 原样输出；wework.php:26 把 OpenKfId 拼进「该微信客服账号不存在:」原样输出，均 text/html 无 CSP → 反射型 XSS。
+
+检测判据：GET /paypage/wxapplet.php?echostr=probe 返回「签名验证失败」；用 token='' 自算签名再请求，若返回 probe 原文即证明 token 为空。wework.php 同法返回「消息解密失败」即证明签名门已过。

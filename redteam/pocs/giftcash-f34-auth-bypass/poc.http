@@ -1,0 +1,1 @@
+POST /v2/auth/login (Basic canary) → 201 {"token":"eyJ...", "type":"bearer"}（载荷 realm:api2 scopes:[aio]）；GET /keys/v1/transport + Authorization: Bearer <该token> + x-origin-app: aio → 200 {"encryptionKey":"MIGfMA0GCSq...","transportToken":"tk-01a1c74c21db73e4ad7587cdef1db2de","ttl":3}

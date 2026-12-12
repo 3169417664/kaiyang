@@ -1,0 +1,19 @@
+# APM Server 8.x 读回/配置维判定（负面情报）
+
+## 结论
+1. `/config/v1/agents` 只有 GET（查询语义）；PUT → 405 `method not supported: PUT`，POST 带 JSON 与 GET 行为一致且不持久化（POST 后 GET 仍 {}）→ **APM Server 无中央配置写端点**。写 agent config 只能经 Kibana 的 `/api/apm/settings/agent-configuration` 写入 ES。
+2. `/config/v1/agents` 读回取决于 ES output 权限：ES 不支持查询时回 **403** `Your Elasticsearch configuration does not support agent config queries...`；支持时回 **200 {}**（无配置时）。要读到真实配置必须有已存在的 `.apm-agent-configuration` 文档且猜到 service.name。
+3. RUM 写（`/intake/v2/rum/events` → 202）**不能读回**：8.x 无 trace/metric/RUM 读取 API，`GET /assets/v1/sourcemaps`、`/assets/`、`/api/status` 等全 404；需匿名 Kibana/ES 才能读。因此「配置投毒→前端 JS 注入」链不成立（RUM 事件只是数据，不回渲染）。
+4. sourcemap 上传端点（`/assets/v1/sourcemaps`）在本类部署常 404（source mapping 关闭），CVE-2026-78594 的压缩 DoS 前提不可达。
+
+## 判定命令
+```
+curl -sk "https://<APM>/config/v1/agents"                       # 400 service.name is required = 未过认证
+curl -sk "https://<APM>/config/v1/agents?service.name=x"        # 403 ES 不支持查询 / 200 {} 支持但无配置
+curl -sk -X PUT "https://<APM>/config/v1/agents?service.name=x" # 405 method not supported: PUT
+curl -sk -X POST -H 'Content-Type: application/x-ndjson' --data-binary $'{"metadata":{"service":{"name":"p","agent":{"name":"rum-js","version":"5.0.0"}}}}\n{"transaction":{"id":"aaaaaaaaaaaaaaaa","trace_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"p","type":"page-load","duration":1,"span_count":{"started":0}}}' "https://<APM>/intake/v2/rum/events"   # 202
+```
+注意 NDJSON：首行 metadata，transaction 必带 `span_count`，否则 400 validation error（是格式校验不是鉴权）。
+
+## 已排除的 CVE（8.11.4）
+CVE-2023-31416（未配 token，已属写侧）、2024-23448/11994/37286（错误日志泄文档体）、2023-31421（TLS 客户端 IPSAN）、2025-0712（Windows LPE）、2026-78594（需 sourcemap 写权限的 DoS）、2026-78608（Kibana 认证后越权）。**无远程 RCE**。

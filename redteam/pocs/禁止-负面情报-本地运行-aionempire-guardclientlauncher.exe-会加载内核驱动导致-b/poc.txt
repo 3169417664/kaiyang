@@ -1,0 +1,21 @@
+## 结论（负面情报，勿重复）
+- 禁止本地执行：`GuardClientLauncher.exe`、`bin32/bin64_guardclientlauncher.exe`、`update.exe`、`AionEmpire-Setup.exe`，以及随之释放的 `GuardDriver.sys` / `GuardClientModule.dll`。
+- 允许：静态分析（pefile / strings / capstone 反汇编 / 资源解包）、网络侧验证（HTTP 协议、票据换会话）。
+
+## 实测崩溃证据（2026-11-07）
+- 06:01:26 / 06:04:19 / 06:06:45  BugCheck 1001 = 0x0000007E（参数1 c0000005 = 访问违例，故障地址位于驱动态）
+- 06:01:06 / 06:03:58 / 06:06:25 / 06:10:18  Kernel-Power 41（系统未正常关机）+ EventLog 6008
+- Minidump：C:\Windows\Minidump\110726-27890-01.dmp / 110726-30609-01.dmp / 110726-29312-01.dmp
+- 复现条件：每 Start-Process 运行一次即崩一次，崩溃后自动重启，worker 重试即形成"反复重启"循环。
+
+## 样本信息（sha1）
+- GuardClientLauncher.exe  18401080B  9135A3E98CFB14A39EB0A0F9D60946E3AE61AFE0
+- bin32_guardclientlauncher.exe 18067768B 8D12D581754F109C36E8FF17F60FA33D6408D312
+- GuardDriver.sys 1987416B 9F8387353DE0215303826883F82BAB5AB831C9CB
+- GuardClientModule.dll 5237560B D9379154E8AD66D9C667142B4E0E6192137871C4
+- launcher.exe 3432088B A6DAA5356F6880DA0C9EDCAAB72800459B761101
+- AionEmpire-Setup.exe 1588888B 683A5C39BE77E626B41039DA2271E86556EB7323
+- update.exe 141976B 6073225258583C22230B6730184F2912F303DFB3
+
+## 本地处置
+任务目录 D:\Atrex\ARTEX\ARTEX\app\data\tasks\30\_SEALED_no_exec_guard\ 已封存全部样本（扩展名改 .disabled，目录 ACL DENY Everyone:(X)），只可静态读取。

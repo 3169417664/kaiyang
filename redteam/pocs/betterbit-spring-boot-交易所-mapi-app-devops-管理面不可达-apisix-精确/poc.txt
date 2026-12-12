@@ -1,0 +1,22 @@
+# 结论（negative）：/mapi/app-devops 的 actuator/swagger 面不可达，不要重复试探
+GET 变体清单（全部 HTTP/2 404、content-length:0、content-type: application/json; charset=utf-8，与随机同前缀路径逐字节同构）：
+  /mapi/app-devops/actuator(/、/health、/info、/env、/mappings、/configprops、/metrics、/loggers、/heapdump、/threaddump、/beans、/routes、/gateway/routes、/jolokia、/shutdown、/health.html)
+  /mapi/app-devops/swagger-ui.html、/swagger-ui/index.html、/v3/api-docs、/v2/api-docs、/swagger-resources、/doc.html、/error
+  /mapi/actuator、/mapi/actuator/health
+根路径 /actuator*、/app-devops/actuator* → nginx 302 兜底 138B。
+POST 重打 actuator 同为 404 len=0（未进 Java）。
+穿越（curl --path-as-is）：/public/v1/track/upload/../../../../actuator、..%2f、%2e%2e、%252e%252e 双编码、..;/、public/../actuator、public%2F..%2Factuator → 全 404 len=0（网关归一化/拒绝）。
+
+# 正向手法：用 Spring 白标 404 反推内部 context-path（通用可复用）
+被网关改写并转发进 Spring 的路径，末尾加斜杠会命中 Spring 默认 404（无 handler），body 带内部 path：
+  POST /mapi/app-devops/public/v1/app/collect/  (Content-Type: application/json, body 任意)
+  → 404 {"timestamp":"...","status":404,"error":"Not Found","path":"/app-devops/public/v1/app/collect/"}
+  POST /mapi/app-devops/public/v1/track/upload/ → path=/app-devops/public/v1/track/upload/
+判读：网关把 /mapi 前缀剥掉，Java 应用 context-path=/app-devops；且路由为精确 uri（/collect/x、/upload/x 回网关 404 len=0，// 双斜杠被归一化后仍命中）。由此可判断 actuator 是"未注册路由"而非"应用未暴露"——若后续发现暴露 /app-devops/* 的新路由即可重新测。
+
+# 附：异常 oracle（零凭据）
+POST 两接口空 body + Content-Type: application/json →
+  code 33309999 "Required request body is missing: public com.betterbit.vo.resp.base.Result<java.lang.String> com.betterbit.controller.CollectPublicController.collect(jakarta.servlet.http.HttpServletRequest,java.lang.String) throws java.lang.Exception"
+  （track/upload 同形态，类名 TrackPublicController）
+错误 Content-Type（text/plain、form、xml）→ code 33300001 "body is not json!"（无类名）。
+任意 /mapi/app-devops/public/* 路径带非法 JSON 或顶层数组/标量 → Go 网关信封 code 26200001 "please check params!"（路由前 JSON 对象校验）。

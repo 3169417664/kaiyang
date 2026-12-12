@@ -1,0 +1,44 @@
+# 出款链路全编程化步骤（2026-11-14 实测，i2697 + i2832 复验增量）
+前提：curl_cffi impersonate=chrome131，先 GET https://thrill1111.com/ 收 thrill-visitor-id cookie 的同一 Session（KB 5175 配方）。
+
+```python
+from curl_cffi import requests
+import json
+s = requests.Session(impersonate="chrome131", trust_env=False)
+H = {"Origin":"https://thrill1111.com","Referer":"https://thrill1111.com/","Content-Type":"application/json"}
+s.get("https://thrill1111.com/", timeout=30)
+s.post("https://api.thrill1111.com/v2/auth/login", headers=H, data='{"email":"<email>","password":"<pwd>"}', timeout=20)
+tok = s.cookies.get("token")  # Stytch RS256 JWT
+AH = {"Authorization":"Bearer "+tok, **H}
+B = "https://api.thrill1111.com"
+# ① 创建 USD 法币钱包（无审批，立即 state=OPEN）
+s.post(B+"/v1/wallets", headers=AH, data='{"currency":"USD","fiatCurrency":"USD"}')            # 200
+# ② 提交 KYC L1（纯自报字段，无证件文件，立即 201；residenceCountry 必须 Alpha-3 如 USA）
+#    【i2832 增量】姓名字段服务端正则 ^[’']?[\p{L}][\p{L}\p{M}'’\- .]{0,99}$ —— 只允许字母/省字符/连字符/空格/点，含数字即 400 method_argument_not_valid
+kyc = {"firstName":"A","lastName":"B","dateOfBirth":"1994-06-12","residenceCountry":"USA","residentialAddress":"742 St, IL"}
+s.post(B+"/kyc/v1/kyc/levels/level1", headers=AH, data=json.dumps(kyc))                         # 201
+# ②b【i2832 新增】KYC 状态读取口（REST）：GET /kyc/v1/kyc/levels
+#    提交前 {"level1":null,...}；提交后立即 {"level1":{"status":"PROCESSING","verificationRequirement":"REQUESTED","rejectLabels":[]}}
+#    前端另有 WS 推送频道 v1kyc:players#{publicId}（C1P_dyBv.js kyc_v1 protobuf 契约 KycState/KycLevelUpdate）
+# ③ 发起提现单
+r = s.post(B+"/fiat/v1/players/self/withdrawals", headers=AH, data='{"amount":1,"currency":"USD"}')  # 201 {"id":...}
+wid = r.json()["id"]
+# ④ OTP 步骤（前端 JS 还原：成功返回 {id,url,authToken} → Praxis Cashier iframe）
+s.post(B+f"/fiat/v1/players/self/withdrawals/{wid}", headers=AH, data='{"otp":"<6位>","uiTheme":"dark"}')
+```
+
+## 闸门差分矩阵（i2832 实测）
+- 无钱包+无KYC：POST withdrawals → 400 details=[constraint_violation "Wallet does not exist for <publicId> <CCY>", kyc_level_1_required]（field=initializePraxisOrder.request.*）
+- 有钱包+无KYC：400 只剩 kyc_level_1_required 单项；amount=1 与 999999999 同错误 ⇒ KYC 闸门先于金额校验运行
+- KYC L1 提交后（status=PROCESSING 受理态即算过，无需 VERIFIED 终态）：同请求 → 201 落单 {"id":"..."}；【i2832】amount=999999999 也 201 ⇒ 提现 init 层无任何金额/单笔限额校验，限额（若有）在 OTP confirm/下游
+- 出款错误契约（前端 DvmfqQ2b.js）：details[].errorCode=kyc_level_1_required → 前端判定 kyc_level1_pending 等 KYC 后自动重试；相关码 kyc_level1_pending / kyc_not_passed
+
+## 坑与风控
+- country 传 "US" 报 Alpha3Country 反序列化错误——必须 3 字母。
+- 姓名 firstName/lastName 只允许字母（\p{L} 族+’'- .），数字/下划线 400 Pattern。
+- GET /v1/wallets 需要 ?fiatCurrency=USD 参数，否则 400。
+- /fiat/v1/players/self/balance 不存在（404），余额走 /v1/wallets。
+- **风控冻结**：0 余额新号走完 ①②③ 后触发 frozen_player【i2832 定时：落单后 ~7s 仍存活，1-3 分钟内冻结；冻结封登录本身（POST /v2/auth/login → 403 frozen_player），JWT 全局吊销】。触发点在提现单创建后。要验证 Praxis Cashier iframe 需用有余额的存活号，且避免零余额提现触发冻结。
+
+## 状态语义（前端 C1P_dyBv.js kyc_v1 契约）
+KycLevelStatus: UNSPECIFIED/INCOMPLETE/COMPLETE/SUBMITTED/UNDER_REVIEW/VERIFIED/ACTION_REQUIRED/FAILED/PENDING/PROCESSING；L1=唯一纯自报层级（5 字段），L2+ 需证件上传（拒绝标签词表 FORGERY/FRAUDULENT_LIVENESS/PEP/SANCTIONS 等在前端），无第三方 KYC SDK 域字面量（sumsub/onfido/veriff 零命中）。

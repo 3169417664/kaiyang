@@ -1,0 +1,90 @@
+# RuoYi 风格 /prod-api/certification/edit：合法值被静默写成空串（业务逻辑缺陷）
+
+## 0. 一句话结论
+
+`PUT /prod-api/certification/edit` 对 `bankName` / `bankNo` **做格式校验**（非法卡号回「银行卡信息错误」且零落库），但**校验通过后实际写入的是另一组未赋值变量**，SQL 里 `bank_name` / `bank_no` 被绑定成空串 ⇒ 用户提交的合法提现银行卡被**静默清空**，接口仍回 `{"code":200,"msg":"操作成功"}`。
+
+定级 **low**（仅影响本人数据、无越权），但属可复现的数据完整性缺陷，且用户无任何感知。
+
+## 1. 前置条件
+
+- 一枚有效会员 JWT（本站注册零门槛；`/prod-api/login` 的图形码不校验，见 kb#29158）。
+- 该账号已存在 `user_certification` 实名行，且 `bankName` / `bankNo` 已有值（可先用 `POST /prod-api/certification/upUserBankInfo` 写入作为基线）。
+- `curl --noproxy '*'` 直连（走平台代理会 TLS 断链 → 000 假阴性）。
+- 可选但强烈建议：`/prod-api/druid/` 默认口令 `admin/123456`（见 kb#29152）作 SQL 计数 oracle，用于证明「请求真的执行了 UPDATE」而不是被拦截。
+
+## 2. 五步判据链（缺一步都无法定性）
+
+```bash
+H='https://www.szrmb.it.com'
+TOK='<会员JWT>'
+J='Content-Type: application/json'
+
+# ① 建立非空基线（用同站另一个合法写入口）
+curl -sk --noproxy '*' -X POST "$H/prod-api/certification/upUserBankInfo" \
+  -H "Authorization: Bearer $TOK" -H "$J" \
+  -d '{"bankName":"招商银行","bankNo":"6225888195311110306"}'
+# → 200 {"code":200,"msg":"操作成功","data":null}
+
+# ② 阳性对照：确认已落库非空
+curl -sk --noproxy '*' "$H/prod-api/certification/detail" -H "Authorization: Bearer $TOK"
+# → 200 {"code":200,"data":{"id":61267,"name":"DDD","bankName":"招商银行",
+#                            "bankNo":"6225888195311110306","zfb":"..."}}
+
+# ③ 触发点：提交完全合法的银行卡
+curl -sk --noproxy '*' -X PUT "$H/prod-api/certification/edit" \
+  -H "Authorization: Bearer $TOK" -H "$J" \
+  -d '{"name":"DDD","idCard":"33010619940725133X","bankName":"招商银行",
+       "bankNo":"6225888195311110306","zfb":"WIPETEST2"}'
+# → 200/45B {"code":200,"msg":"操作成功","data":null}
+#   同时 Druid sql-127.json: ExecuteCount +1、EffectedRowCount +1（证明真实 UPDATE）
+
+# ④ 决定性回读：提交的合法值变成了空串
+curl -sk --noproxy '*' "$H/prod-api/certification/detail" -H "Authorization: Bearer $TOK"
+# → 200 {"code":200,"data":{"id":61267,"name":"DDD","bankName":"","bankNo":"",
+#                            "zfb":"WIPETEST2"}}
+
+# ⑤ 反向对照：非法卡号被业务层拦下且零落库（排除「本来就写不进去」）
+curl -sk --noproxy '*' -X PUT "$H/prod-api/certification/edit" \
+  -H "Authorization: Bearer $TOK" -H "$J" \
+  -d '{"name":"DDD","idCard":"33010619940725133X","bankName":"招商银行","bankNo":"NOX1","zfb":"X"}'
+# → 200/66B {"code":500,"msg":"银行卡信息错误，请检查","data":null}
+#   Druid sql-127 ExecuteCount +0
+```
+
+**判据：① 成功 + ② 非空 + ③ code:200 且 SQL 计数 +1 + ④ 变空串 + ⑤ 非法值零落库。** 少了 ⑤ 就无法区分「写入取错变量」和「这个接口压根不写」。
+
+## 3. 机理证据（Druid SQL 原文）
+
+```
+UPDATE user_certification SET bank_name=?, bank_no=?, zfb=?, update_time=? WHERE id=?
+（Exec=35 / Eff=32 / Err=0）
+```
+
+⇒ handler 里做校验时读的是 `bankName` / `bankNo`（所以非法值能被拦），但真正绑定进 `PreparedStatement` 的是**另一组未赋值的局部变量**（或 DTO 映射后未回填的字段），于是 `bank_name` / `bank_no` 恒为 `''`。`zfb` 正常写入，证明 UPDATE 本身执行成功。
+
+## 4. 影响
+
+- ✅ 用户**合法提交的提现银行卡被静默清空**，接口回「操作成功」，用户无感知；提现时才发现无卡可用。
+- ✅ 三次独立复现（不同 `zfb` 值、不同 `bankName`/`bankNo` 组合），现象逐字一致 ⇒ 稳定缺陷，非偶发。
+- ⚠️ 不涉及越权：只能改会话主体自己的行（`WHERE id = <本人>`）。
+- 定级 **low**：数据完整性 + 可用性（提现被阻断），不涉及他人数据与权限。
+
+## 5. 证伪条件
+
+- 提交 `bankName`/`bankNo` 后 `GET /certification/detail` 回读到**非空同值** → 结论推翻；
+- `sql-127` 的 `EffectedRowCount` 不增（说明根本没执行 UPDATE）→ 结论推翻；
+- 非法卡号也能落库（说明校验不存在）→ 根因描述需改写。
+
+## 6. 失败时的常见原因（按频率）
+
+1. **没有先做非空基线**：账号本来就没卡，提交后回读为空，无法区分「被清空」与「从未写入」——这是本条最容易出的假阳性。
+2. **只看 HTTP 200 就下结论**：必须回读 `detail` 看真实存储值。
+3. **没有 SQL 计数归因**：看不到 `EffectedRowCount`，就无法排除「请求被网关/鉴权吞掉但回 200」。
+4. **`Content-Type` 写成 `text/plain` 或 `x-www-form-urlencoded`**：会回 200/72B「请求参数传递类型错误，请联系管理员」，SQL 零增量；必须 `application/json`。
+5. **忘了 `--noproxy '*'`**：代理对该类站点 TLS 断链，全程 000。
+6. **拿真实会员账号测**：会真实清空他人银行卡；只用自建账号。
+
+## 7. 复用要点
+
+凡「更新接口对某字段做了格式校验，但落库后该字段变空/变默认值」的现象，按这个模板做四件事即可定性：**① 用另一个合法写入口建立非空基线 → ② 主接口提交合法值并回读 → ③ 用 SQL 计数（Druid / 慢日志 / 代理抓包）证明 UPDATE 真的执行 → ④ 非法值零落库做反向对照**。第 ① 与 ④ 是排除假阳性的关键。同类缺陷普遍存在于「DTO 字段名与实体字段名不一致」「校验读 A 变量、赋值用 B 变量」的重构遗留代码中。

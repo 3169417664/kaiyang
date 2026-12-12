@@ -1,0 +1,16 @@
+## 结论矩阵（chxifk.top，2026-11-12）
+
+上游 lizhipay/acg-faka 最新 tag=3.8.6（bc266e6，2026-11-06），**3.8.6 之后 main 无任何新提交**；本地源码与 tag 逐字节一致。目标静态资产 md5 与上游相同 → 目标=完整 3.8.6。
+
+| 修复点 | 引入版本 | 目标状态 | 判据 |
+|---|---|---|---|
+| kernel 拒绝 s 路由含反斜杠（PR#1155） | 3.8.6 | 已修 | /index.php?s=Admin%5C… 三种写法全 404/13581B |
+| UploadGuard 上传加固 | 3.8.6 | 已修 | 与既有行为一致（白名单+重编码+随机名） |
+| AccountResolver（用户名禁邮箱/手机号、找回统一响应） | 3.8.6 | 已修 | 文案命中 |
+| Owner 拦截器（仅超管） | 3.8.6 | 已修（后台内控） | 源码行号一致 |
+| PHP CVE-2026-109618/109619 缓解（PHP 升级 + session.harden/use_strict_mode=1/upload_progress=Off/memory_limit=-1） | 3.8.6（docker 层） | 部分未修：use_strict_mode=0（客户端 session id 被沿用不换发）；upload_progress=Off（已按上游缓解） | 见 verified_note ③ |
+
+## 关键判据
+- 3.8.5 及更早的 kernel **没有**反斜杠检查 → `/index.php?s=Admin\Authentication/login` 会绕过 Entrance（插件只取 explode('/')[0]）直达后台登录。这是该产品最高性价比的未认证入口，3.8.6 才修。
+- 应用层 12 处 Session::set 全是固定键+服务端生成值 → 会话对象注入/serialize_handler 污染在应用层无落点；upload_progress 关闭后也没有第二条会话写入原语，entrance_status 置位类攻击不成立。
+- 版本串形如 `?v=3.8.6.1788336712` 的后缀是 filemtime(csp-bind.js)，不是自定义构建号，别误判为 fork。

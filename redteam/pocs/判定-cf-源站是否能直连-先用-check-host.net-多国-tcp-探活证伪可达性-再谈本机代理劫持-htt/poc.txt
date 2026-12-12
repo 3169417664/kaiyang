@@ -1,0 +1,13 @@
+## 现象
+目标是 Cloudflare 前置站点，找到历史源站 IP 后直连全部超时。第一反应往往是"本机代理/TUN 挡住了，要换 VPS 出口"。本轮实测证明这个推断有一半是错的：
+
+- 本机 mihomo TUN 确实会改写：`curl --noproxy "*" http://<任意IP>/ -H "Host: www.investing.com"` 返回 `Server: cloudflare / CF-RAY`；`--resolve www.investing.com:443:<源站IP>` 返回 1.3MB 的 CF 边缘首页（`X-Environment: hk-prod`）。
+- 但源站本身从公网就不可达：check-host.net 6 国节点对 `<源站IP>:80/443/8080` 全部 `Connection timed out`，另两台全部 `No route to host`；RIPEstat 显示前缀仍在（AS56647），属主机层只放行 CF 源段。
+
+## 判据
+1. 直连失败先做第三方 TCP 探活（check-host.net / ping.pe），把「本机信道问题」和「源站不可达」分开。
+2. 第三方全 timeout → 这条线在任何出口都不成立，写负面情报止损，不要再去申请 VPS。
+3. 第三方能连上 → 才需要洁净出口；本机可用形态只有「HTTPS + IP 字面量 URL + Host 头」（不发 SNI），带 domain SNI 的任何形态都会被 TUN 按域名重解回 CF。
+
+## 附带
+GCP 上的同类 LB 若公网 DNS 直指 GCP（不经 CF），则 `--resolve <domain>:443:<IP>` 也能打通（因为重解到的就是同一 IP），典型回显 `server: istio-envoy` / `Via: 1.1 google` / `via: 1.1 google`。

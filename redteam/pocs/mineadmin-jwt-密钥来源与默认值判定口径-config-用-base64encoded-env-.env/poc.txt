@@ -1,0 +1,17 @@
+1) config/autoload/jwt.php：
+   'key' => InMemory::base64Encoded(env('JWT_SECRET')),
+   'alg' => new Sha256(),
+   'ttl' => (int) env('JWT_TTL', 3600), 'refresh_ttl' => (int) env('JWT_REFRESH_TTL', 7200),
+   blacklist.enable=true, prefix=jwt_blacklist, connection=default, ttl=(int) env('JWT_BLACKLIST_TTL', 7201),
+   claims: RegisteredClaims::ISSUER => env('APP_NAME')
+   → 真实 HMAC key = base64_decode(JWT_SECRET 字面值)，不是字面串本身；空 env 则 key 为空字节串。
+
+2) 官方 .env.example 自带固定 JWT_SECRET（很多部署直接 cp 未改）：
+   JWT_SECRET=azOVxsOWt3r0ozZNz8Ss429ht0T8z6OpeIJAIwNp6X0xqrbEY2epfIWyxtC1qSNM8eD6/LQ/SahcQi2ByXa/2A==
+   候选优先级：base64_decode(该串) > 该串字面 ASCII > 空密钥 > MineAdmin / mineadmin / MineAdmin@123。
+
+3) 承载格式：前端 axios 拦截器 Authorization: "Bearer " + localStorage[VITE_APP_TOKEN_PREFIX]；CORS Allow-Headers 同时声明 authorization 与 token，故 token: <jwt> 也是候选位置。claims 形如 {jti,iat,nbf,exp,id,username,user_type,nickname,...,jwt_scene:"default"}。
+
+4) 本环境阴性实测（p1-admin MineAdmin 分叉）：上述 5 个候选 + alg=none + token 头对真实鉴权端点 GET /api/system/getAllFiles、/api/system/getInfo 全部 HTTP 401 {"code":1001,"message":"用户异常或未登录，请重新登录"}（166B/162B），说明该部署 JWT_SECRET 为私有随机值。注意：不要把 /api/system/refresh 当判据——该分叉的 refresh 是 no-op（任何输入 200 data:[]，从不校验 token）。
+
+5) 判据/证伪：401 code1001 在"签名错误"与"签名正确但用户/claims 无效"间不可区分；只有拿到 200 业务 JSON 才算默认密钥成立。默认黑名单 enable=true，即便签名正确、jti 在 jwt_blacklist 中仍会被拒。

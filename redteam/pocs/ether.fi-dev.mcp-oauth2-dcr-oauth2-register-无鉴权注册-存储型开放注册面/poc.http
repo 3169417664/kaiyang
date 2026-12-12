@@ -1,0 +1,41 @@
+# dev.mcp.ether.fi OAuth2 DCR 无鉴权（存储型开放注册面）— 复现记录
+
+## 一、概述
+目标 OAuth2 授权服务器（前端 dev.mcp.ether.fi / istio-envoy，后端 Node/NestJS dev.cash-api）开放 Dynamic Client Registration（DCR）：`POST /oauth2/register` 无任何鉴权即可注册 client，且允许携带任意/跨域 `redirect_uris`，产出 `token_endpoint_auth_method=none` 的 public client。
+
+## 二、逐步复现（本机 Windows + curl，2026-11-06）
+
+### 1. DCR 无鉴权注册成立
+无 Authorization 头：
+```
+POST /oauth2/register HTTP/2
+Host: dev.mcp.ether.fi
+Content-Type: application/json
+
+{"client_name":"audit-probe","redirect_uris":["https://attacker.example.com/cb"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","scope":"transactions:read cards:read balances:read"}
+```
+响应：
+```
+HTTP/2 201
+{"client_id":"dcr_<REDACTED>","redirect_uris":["https://attacker.example.com/cb"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
+```
+空 `{}` → 400 invalid_client_metadata。
+
+### 2. authorize 的 redirect_uri 强校验（关键，阻断升级）
+前端 `dev.mcp.ether.fi/oauth2/authorize` 为纯代理，原样透传给后端 `dev.cash-api/api/oauth2/authorize`；真正校验在后端，为**字节级 exact-match**。对注册了 `https://legit.example.com/cb` 的 client：仅精确值 → 302 下发 `external_auth_id`；跨域 / `.evil.com` 后缀 / `userinfo@` / `:8443` / 尾斜杠 / 子路径 / 加 query / **大小写不同** 全部 **400**，路径穿越 `../` → **403**。
+
+### 3. token 端点无可利用兑换面
+伪造 code → `invalid_grant`；缺 `code_verifier` → `invalid_request`（PKCE 强制）；`client_credentials` → `unsupported_grant_type`；垃圾 refresh_token → `invalid_grant`。无匿名/伪造 token 签发。
+
+### 4. 授权终点受基础设施 SSO 门保护
+跟随 `external_auth_id` → `dev.ether.fi/app/cash/ai-connect` → 基础设施 SSO `.../login?next=/sso-api?...`，`<title>Login – Vercel</title>`（部署保护 SSO 门），无真实身份无法完成 consent 拿 code。
+
+## 三、判定
+- DCR 无鉴权接受任意/跨域 redirect_uri = 存储型开放注册/开放重定向缺陷（成立）。
+- 但被后端 exact-match redirect_uri、强制 PKCE、scope 白名单、token 无兑换面、授权终点 SSO 门**五重闭合**，无法升级为授权码劫持，拿不到 token / 资金数据 → **low（加固/信息缺陷）**。
+- 证伪条件（若成立则应改判高危）：(a) 无需 SSO 身份完成 consent 的旁路；(b) token 端点对伪造 code 签发 token；(c) authorize 对未注册 redirect_uri 也放行。
+
+## 四、修复建议
+- `/oauth2/register` 增加鉴权或注册审批，redirect_uris 做业务白名单域限制。
+- 前端 authorize 增加一次 redirect_uri 白名单预校验。
+- 清理本次验证注册的 dcr_ client。

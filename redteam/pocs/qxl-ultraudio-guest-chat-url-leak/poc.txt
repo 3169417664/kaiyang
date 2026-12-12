@@ -1,0 +1,3 @@
+RN bundle 模块 406 明文硬编码访客客服页 URL：
+http://47.94.236.251:28080/ut_webcall/ut_chat/guest_mobile.html?cmd=group&uid=1&group=1&client=2&uanme=&project_id=&userid=<base64url(AES-ECB(uid,key=8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B))>&brUid=<同法(phone)>&channelKey=2
+提取位置：/opt/artex/data/tasks/18/i2028/ext/assets/index.android.bundle，模块406，搜索 '8HvTqMh0'。47.94.236.251:28080 与 UltraCRM 实例同机（finding 202 系列）。未实测该 URL 可达性/鉴权。

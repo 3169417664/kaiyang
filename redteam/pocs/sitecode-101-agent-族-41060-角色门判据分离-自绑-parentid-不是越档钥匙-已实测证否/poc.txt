@@ -1,0 +1,44 @@
+# siteCode=101 agent 族 41060 角色门：parentId 归属维已判死
+
+## 结论（负面情报）
+在 146.103.79.17（Host 字面量 153.43.236.38）siteCode=101 上，**给自建账号挂一个「上级归属」(parentId) 不能让任何 agent 写口放行**。
+角色门按**会话主体自身档位**判定，不按「是否已有上级归属」判定。三条写口在唯一变量（有无 parentId）下逐字节同档。
+
+## 实测数据
+| 写口 | 已挂 parentId 会话 | 未绑定会话 | 差异 |
+|---|---|---|---|
+| POST /hall/api/agent/promote/createAccountV2 (accountType=16) | 200/89B `{"errorCode":41060,"msg":"没有此类型账号开户权限"}` | 200/89B 同 | 仅 time |
+| POST /hall/api/agent/credit/childLoan/quota/adjust | 200/94B `41060「操作失败(error : …hex)」` | 200/94B 同 | hex 每发随机 |
+| POST /hall/api/agent/credit/rebate/editDirectRebateRate | 200/94B 同档 | 200/94B 同档 | 同 |
+
+x-env 集合也完全相同：`X-Env-Gateway: 1` + `X-Env-Go-Biz-Agent-Server: 0`。
+
+## 绑定生效的做法（reproducible，第 3 次独立复现）
+```
+POST /hall/api/member/register?siteCode=101&currency=CNY&language=zh
+Host: 153.43.236.38
+token: b2e3d672-9d88-47a7-81b4-9d7ffc62054f   # 公开 guest token，仅派生信封密钥
+x-data-mode: chipher / x-device: 0-1
+body: base64(AES-128-CBC-ZeroPad(24 字段真实注册 DTO + {agent_type:2, agent_code:"<已存在 userIdx>"}))
+→ 200/3948B（基线 3928B，稳定 +20B = parentId(9位)+parentUsername(9位)）
+→ code:1, data.userId=<新 uid>, userInfos.session_key=<直接可用>，parentId/parentUsername 回读字面命中
+```
+注意：`agent_type` 必须是 number 且=2，`agent_code` 必须是 string 且指向**已存在** userIdx；`agent_type=1`/不存在的 code/`inviterId`/`chtpf+chtjid` 全部不落地（parentId=0）。
+
+## 判据坑（重要，避免误读）
+`createAccountV2` 的 41060 文案随 **DTO 形状**翻转，与身份无关：
+- 短 username/email（如 `qa852179s16` / `qa852179s16@example.com`）→ **89B**「没有此类型账号开户权限」
+- 长 username/email（如 `qa141123a16852179`）→ **68B**「参数异常」
+同一 DTO 在已绑定/未绑定会话之间恒定。想用 89B/68B 做身份判据前，必须先固定 DTO。
+
+## 廉价阳性 oracle（零副作用，单发）
+`createAccountV2` + `accountType=15` + `username=<任一必已存在账号>` → **200/98B code:1038「会员账号已存在，不能开户」**，并带 `X-Env-Go-Biz-Member-Center-V2` + `X-Env-Go-Biz-Risk-Server`（比 41060 档多两个业务头）。
+用途：判定「这个会话到底能不能进 createAccountV2 写分支」，用来排除「阴性是因为会话无效」。
+
+## 已穷尽的身份维
+零凭据 ↔ 普通会员会话 ↔ **已挂真实上级归属的会员会话**，三档在 at=16 与 credit 族上全部同档。
+⇒ 「再找个 parentId/上下级关系就能越档」这条路已判死。若仍要追「会员→代理」，靶点应转为
+「能否取得 accountType 非 2 的会话」或站点级功能开关（`getCreateAccountConfig` 的 batchCreateDirect/Member/Agent、isProAgent，101 上均为关闭态 "2"）。
+
+## 未覆盖（不清白）
+本测试的 parentId 指向的是一个普通会员（accountType=2）而非真代理账号 —— 因为 101 上无法造出代理账号（at=16 恒拒）。所以「若上级本身是真代理，是否会把下级当代理处理」这一形态**未被证否**；但要注意本题意图问的正是「是否已有 parentId 归属」，该问法已被否定。

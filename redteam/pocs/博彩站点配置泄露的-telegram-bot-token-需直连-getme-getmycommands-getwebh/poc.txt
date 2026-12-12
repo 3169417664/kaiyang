@@ -1,0 +1,16 @@
+## 判据
+- 泄露面：任何返回站点配置的 API 里的 `tg_login_boot` / `bot_token` / `token` 字段。
+- 有效性只需一次无副作用 GET：`getMe` / `getWebhookInfo` / `getMyCommands`。
+- 价值分级：有 login/verify/balance/withdraw 命令 + 可覆写 webhook → 高（可劫持 Telegram 侧登录与提现确认）；仅 test bot、webhook 空、无命令 → 低；getMe 401 → 已 revoke，记阴性。
+
+## 命令
+```
+curl -s https://api.telegram.org/bot$T/getMe
+curl -s https://api.telegram.org/bot$T/getWebhookInfo
+curl -s https://api.telegram.org/bot$T/getMyCommands
+curl -s https://api.telegram.org/bot$T/getUpdates   # 409 = webhook 活跃
+```
+
+## 坑
+- 不要把「同租户历史 token 401」外推到新 token（本案 8503665395 401，但新租户 7498806063 有效）。
+- 未授权前不做 setWebhook/sendMessage：一次调用即影响该租户用户群。

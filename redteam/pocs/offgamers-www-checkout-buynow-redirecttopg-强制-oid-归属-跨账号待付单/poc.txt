@@ -1,0 +1,12 @@
+矩阵（2026-11-19 20:32–20:36 UTC，curl -4 --noproxy '*'，Chrome UA）：
+| 请求方 | oid 归属 | 订单状态 | 路由 | 响应 | access_token/s |
+| C 9968524 | C 47845168 | pending(新建) | /checkout/buyNow/redirectToPG/zzqF<rand>.js?oid=47845168 | 200 / 1093B / desc=MISS | 有（s=2a60f3ac…-9968524-47845168） |
+| A 9968406 | C 47845168 | pending | 同上 .js 形态 | 302 → /en/account/purchase/order/47845168 / 0B | 无 |
+| A 9968406 | C 47845168 | pending | /en/checkout/buyNow/redirectToPG?oid=47845168 | 302 → 同上 | 无 |
+| C 9968524 | A 47845087 | cancelled | .js 形态 | 302 → 订单页 | 无 |
+| C 9968524 | A 47842442 | 历史 pending 已过期 | .js 形态 | 302 → 订单页 | 无 |
+| C 9968524 | A 47841770 | USD SC 单已过期 | .js 形态 | 302 → 订单页 | 无 |
+| C 9968524 | 不存在 47849977 | — | .js 形态 | 302 → 订单页 | 无 |
+A 会话认证性证明：GET /site/getUser → 200，"id":"9968406"、loggedIn_info 存在。
+收尾：POST /en/account/cancel-purchase orderId=47845168 → {"status":1,"errorMsg":"Order Has Been Cancelled"}；回读 200 data-status-code="cancelled"。
+结论：redirectToPG 在渲染 200 表单/签发 s 之前强制 oid 归属，跨账号取他人待付单支付凭据不成立；缓存泄露面限于受害者自身订单（finding 24916 维持 High）。

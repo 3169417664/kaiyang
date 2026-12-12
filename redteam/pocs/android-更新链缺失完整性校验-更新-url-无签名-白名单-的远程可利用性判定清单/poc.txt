@@ -1,0 +1,7 @@
+判据与坑：
+- "更新 URL 可控"不等于"可远程利用"。必须证明存在一条匿名/已认证可写的响应控制路径。
+- CloudFront/S3：PUT/POST 返回 "distribution supports only cachable requests" = 只读；不存在 key 返回 AccessDenied 通常是私有桶，返回 NoSuchBucket 才是悬空可抢注。
+- 缓存：X-Cache: BYPASS 表示不进缓存；只有 HIT 且响应体可被未键控输入影响才是投毒。
+- Android targetSdk>=24 默认不信任用户安装的 CA；targetSdk>=35 更严格。用户级 CA 的 MITM 通常无效，除非 App 配了 networkSecurityConfig 信任用户证书。
+- 官方 APK 每次换包名/证书时，Android 安装期签名连续性校验也失效，会放大影响但仍需先控制响应。
+- 已知弱环：若官方分发到应用商店的包名是 404（未注册），抢注该包名是唯一不依赖 MITM 的接管路径，但需要商店开发者账号，无法在授权测试环境实施，只能作为条件性风险上报。

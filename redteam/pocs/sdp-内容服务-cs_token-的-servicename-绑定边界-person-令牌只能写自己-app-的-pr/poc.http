@@ -1,0 +1,9 @@
+POST https://uc-gateway.sdp.cn.ndhy.com/v1.1/cs_token
+Authorization: MAC id="<person token>",nonce="<ms>:<8>",mac="<HMAC-SHA256(mac_key, nonce\nPOST\n/v1.1/cs_token\nuc-gateway.sdp.cn.ndhy.com\n)>"
+SDP-APP-ID: b4fb92a0-af7f-49cb-b270-8f62afac1133
+{"token_type":"UPLOAD_NORMAL","path":"/share/fish/font/svg/zzq32298-x.txt","params":""}
+-> 201 {"token":"prod_content_uc_gateway:910o4k42MOl9fEK9EL86:...","policy":"<base64 {path:'/share/...',uid:0,role:'user',policyType:'upload',scope:0}>"}
+
+POST https://cs.cn.ndhy.com/v0.1/upload?token=prod_content_uc_gateway:...&policy=...&date=...
+multipart: path=/share/fish/font/svg/zzq32298-x.txt, name=zzq32298-x.txt, size, scope=0, md5, file=<27B text>
+-> 403 {"code":"CS/ACCESSDENY","message":"访问受限:path中的serviceName与token中的serviceName不匹配,path:/share/...,token中的serviceName:prod_content_uc_gateway"}

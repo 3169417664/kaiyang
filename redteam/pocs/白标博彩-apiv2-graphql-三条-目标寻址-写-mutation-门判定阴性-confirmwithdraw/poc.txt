@@ -1,0 +1,12 @@
+## 入参方向（schema 自省）
+- ConfirmWithdraw(withdraw_id:String!, is_usdt:Boolean)：描述「提现已到账」；无账号/无资金密码入参，目标仅由不透明单号寻址。
+- AddUserTransfer(input: AddUserTransferInputObj{user_account!「被轉帳的帳號」=收款方, bank_account!「被轉帳的銀行帳號後6碼」, transfer_amount:Int!, balance_password!（调用者资金密码）, remark, first_bank_account})：描述「用戶加款」，调用者付款。
+- AddProxyTransferGroup(input:{transfer_account_group:[{user_id:Int!「玩家id」, transfer_amount:Int!}], balance_password!, google_verify_code, proxy_transfer_type!(Bonus/AllUser), remark})：描述「批次下級加款」，调用者=代理，目标=下级。
+三条均被前端 chunk-DOUDPIHF.js 真实调用。
+
+## 判据速查
+- 任意普通会员 token 调 ConfirmWithdraw + 不存在的单号 → 10156「查无数据」= 无角色门（仅存在性）。真实待审单务必不要碰。
+- AddUserTransfer → 10713「此账号被禁止转账」/ 10623「请先绑定银行卡」= 调用者账号开关层，先于口令与目标校验；口令错/对结果同构。
+- AddProxyTransferGroup → 非直属 user_id:10145「此账号被禁止上下级转账」；直属子号才进入批次层并逐目标校验金额（负值→「金额不符合规定」）；proxy_transfer_type:AllUser 需 transfer_all_switch，否则 10713。
+- 单条 AddProxyTransfer 的关系门错误码是 10147「检查使用者代理失败」，直属子号余额 0 → 10047「您的余额不足」。
+- A=qa233637(14001) 的 user_balance=0，是任何转账成功落库的硬限制。

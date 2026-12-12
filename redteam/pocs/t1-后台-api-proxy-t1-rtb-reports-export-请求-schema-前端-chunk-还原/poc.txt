@@ -1,0 +1,11 @@
+目标：https://test-officialadmin.devadcs01.top/api/proxy/t1/rtb/reports/export（daliang JWT，token 头小写）
+
+有效 schema（从前端 chunk oa/dl/index-D3paCFNq.js 的 q() 构造函数抄出，实弹验证）：
+{"deliveryType":"RTB"|"CPD","dimension":"CAMPAIGN"|"AD_FORMAT","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","advertiserId":<int>}
+
+- 响应判定：
+  - code:1 "不能为null" = 缺 advertiserId（bean 校验层，字段级提示不分字段名）
+  - code:8102 "投放服务暂不可用" = schema 全对但上游 rtb 服务宕（与 /t1/rtb/dict/tree 同签名）
+  - code:0 + xlsx blob（content-type vnd.openxmlformats 或 octet-stream）= 成功
+- 配套 /t1/rtb/reports/query 同 schema + pageNo/pageSize（≤100）。
+- 登录：POST /api/admin-api/auth/v1/user/login {loginEmail:"daliang@devadcs01.top",password:"Test123456",recaptchaToken:"123456"}，token 放 "token" 头（Authorization 头会 6002），TTL ~2 分钟。

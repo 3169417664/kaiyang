@@ -1,0 +1,41 @@
+// Turnkey 最小客户端（Node 20, 内置 crypto/fetch）
+// newkey.json = { kty:'EC', crv:'P-256', x:<b64url>, y:<b64url>, d:<b64url>, compact:'03....' (33B hex), pub:'04....' (65B hex) }
+const fs=require('fs'),crypto=require('crypto');
+const NK=JSON.parse(fs.readFileSync('newkey.json','utf8'));
+const b64u=b=>Buffer.from(b).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const key=crypto.createPrivateKey({key:{kty:'EC',crv:'P-256',x:NK.x,y:NK.y,d:NK.d},format:'jwk'});
+function stamp(bodyStr){ // 对请求体 JSON 原文签名（不是 hash 后的 hex，直接对字节流）
+  const g=crypto.createSign('SHA256'); g.write(Buffer.from(bodyStr)); g.end();
+  return b64u(JSON.stringify({publicKey:NK.compact, scheme:'SIGNATURE_SCHEME_TK_API_P256', signature:g.sign(key,'hex')}));
+}
+async function call(path,body){
+  const s=JSON.stringify(body);
+  const r=await fetch('https://api.turnkey.com'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Stamp':stamp(s)},body:s});
+  const t=await r.text(); let j=null; try{j=JSON.parse(t)}catch(e){}
+  return {status:r.status,json:j,text:j?undefined:t};
+}
+// 1) 身份：POST /public/v1/query/whoami {organizationId} -> {userId, username:"Root User"}
+// 2) 权限：/public/v1/query/get_organization -> rootQuorum.threshold / policies
+//          /public/v1/query/list_users（看 apiKeys[].expirationSeconds 是否缺失=永久）
+//          /public/v1/query/list_policies / list_wallets / list_private_keys
+// 3) 取钱包账户地址：/public/v1/query/get_wallet_account {organizationId,walletId,path:"m/44'/60'/0'/0/0"}
+// 4) 导出助记词（非破坏性，但要 root 权限）：
+//    /public/v1/submit/export_wallet {"type":"ACTIVITY_TYPE_EXPORT_WALLET",
+//      "parameters":{walletId, targetPublicKey: NK.pub}}  // targetPublicKey 用 65B 未压缩
+//    -> activity.result.exportWalletResult.exportBundle = {"version":"v1.0.0","data":<hex JSON{encappedPublic,ciphertext}>}
+//    HPKE: X25519? 否——Turnkey export 用 P-256 ECDH + HKDF-SHA256 + AES-256-GCM，
+//    解密实现见 tasks/2/i2249/hpke2.js（用 d 做 ECDH.computeSecret(encappedPublic)，HKDF label "HPKE-v1"/suite，AAD=enc||receiverPub）。
+//    解出 12/24 词助记词后 BIP32 m/44'/60'/0'/0/0 派生私钥与地址。
+// 5) 代签（不广播）：/public/v1/submit/sign_transaction
+//    {"type":"ACTIVITY_TYPE_SIGN_TRANSACTION_V2","parameters":{
+//      "signWith":"0x<wallet address>", "unsignedTransaction":"0x02<rlp(EIP1559 unsigned)>",
+//      "type":"TRANSACTION_TYPE_ETHEREUM"}}
+//    -> activity.result.signTransactionResult.signedTransaction
+// 6) 链上验证 owner：eth_call Safe.getOwners() 0xa0e67e2b / getThreshold() 0xe75235b8 / nonce() 0xaffed0e0
+//    若派生地址=唯一 owner 且 threshold=1，则拿到 Safe 完全执行权。
+
+// 坑：
+// - X-Stamp.publicKey 必须与注册时格式一致；API_KEY_P256 注册用 33B 压缩公钥（03/02 开头），用 65B 会 401 PUBLIC_KEY_NOT_FOUND。
+// - LOGIN 凭据（邮箱 OTP 换取）用的是 65B 未压缩公钥，且通常 900s 过期；永久 API Key 用 CREATE_API_KEYS_V2 创建，不带 expirationSeconds。
+// - sign_transaction 返回的 signedTransaction 字符串可能不带 0x 前缀，做 RLP 解析时先判断。
+// - 只读验证优先：whoami/get_organization/list_* 不产生变更；export_wallet/sign_transaction 会写活动日志但不动链上资金。

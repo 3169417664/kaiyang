@@ -1,0 +1,105 @@
+# saas-pro-client-game-openapi 四个 handler 零令牌可读（task#158 / finding_id=749 / verified 2026-11-09）
+# 结论：该前缀的令牌闸在网关层真实生效（兄弟 handler 全 10001），但这 4 个 handler 个体没挂闸，
+#       匿名可读游戏线路拓扑/域名表，并可匿名换发游戏 Bearer 令牌。
+# 姊妹条（不同前缀、同一产品族，别当重复）：kb#693 / kb#568（dashboard-openapi）、kb#627（saas-activity）。
+
+## 0) 前置条件
+- 目标为 saas-pro 系 SaaS H5 开放网关，路径前缀 /api/saas-pro-client-game-openapi/。
+- 无需账号、无需 Saas-Auth 令牌；只需两个头：
+    Authorization: Basic <base64("h5:<secret>")>   # 客户端标识，从主站 H5 混淆 JS 的 $p() 现场取，勿写死
+    Origin-Domain: <TARGET_HOST>                   # 缺省回 59B「非法请求」
+    Content-Type: application/json;charset=UTF-8
+- 边缘强制 TLS1.2：curl 用 --tlsv1.2 --tls-max 1.2；requests 用 TLSv1_2 Adapter + trust_env=False。
+  若本机直连目标 CDN 网段不可达，需经可用 HTTP 代理出口。
+- 建议串行 ≥1.5s/发。
+
+## 1) 指纹确认（先做，防打错前缀）
+随机子路径做分叉基线：匿名 POST /api/saas-pro-client-game-openapi/game-line/zzznotexist
+  → 200 / 64B {"msg":"缺失令牌,鉴权失败","code":10001,"success":false}
+看到这个 64B 即说明：前缀存在、令牌闸在、路径拼错。若随机路径回 404/SPA 页，说明前缀或 Host 不对。
+
+## 2) 主请求（四条，全部不带 Saas-Auth）
+
+### 2.1 游戏线路号 + 维护开关（匿名）
+POST /api/saas-pro-client-game-openapi/game-line/one-wallet/maintain-list HTTP/1.1
+Host: <TARGET_HOST>
+Content-Type: application/json;charset=UTF-8
+Origin-Domain: <TARGET_HOST>
+Authorization: Basic <base64(h5:<secret>)>
+
+{}
+→ 期望 200 / ~595B：
+{"code":200,"success":true,"data":[
+  {"gameLineId":68,"finished":true,"message":"","startTime":"","endTime":"","enable":false},
+  {"gameLineId":83,"enable":true},
+  {"gameLineId":97,"enable":true},
+  {"gameLineId":98,"enable":false},
+  {"gameLineId":99,"enable":false},
+  {"gameLineId":101,"enable":true}],"msg":"操作成功"}
+判据：data 是数组且每项含 gameLineId + enable；用真 token 复打应逐字节同体（595B）——令牌对结果无影响。
+
+### 2.2 全域接入域名表（匿名）
+POST /api/saas-pro-client-game-openapi/fb/domain-list   body {}
+→ 期望 200 / ~1032B：
+{"success":true,"code":0,"message":"SUCCESS","data":[
+  {"type":1,"domainList":[{"domain":"https://api.<a>.com","weight":0},...]},
+  {"type":2,"domainList":[{"domain":"wss://push.<b>.com"}]},
+  {"type":3,"domainList":[{"domain":"https://h5.<c>.com"},...]},
+  ... 共 12 个 type（API/WS/H5/PC/静态/播放器/支付页/供应商 orderdetail 等）]}
+判据：code=0 且 data[] 长度 12、域名总数 ~15，域名指向第三方供应商域名（与主站不同域）——只登记不下探。
+
+### 2.3 参数化取线路钱包域名（匿名，复用 2.1 泄露的 gameLineId）
+POST /api/saas-pro-client-game-openapi/game-line/one-wallet/domain-list
+body {"gameLineId":97}
+→ 期望 200 / ~107B：
+{"code":200,"success":true,"data":{"gameLineId":97,"obj":["https://api.<wallet>.com"]},"msg":"操作成功"}
+四态对照（证明参数被真实消费、路由到实现）：
+  - body {}（空体）        → 500「服务异常」
+  - body "sb"（字符串）    → 500「您输入有误」
+  - body {"gameLineId":83} → 400「未找到对应实现」
+  - body {"gameLineId":97} → 200 返回该线路钱包域名
+四态互异即参数确实进入业务逻辑，不是统一伪 200。
+
+### 2.4 匿名换发游戏 Bearer 令牌
+POST /api/saas-pro-client-game-openapi/game/player/sb-refresh-token   body {}
+→ 期望 200 / ~454B：
+{"code":200,"success":true,"data":{"accessToken":"<JWT>"}}
+JWT payload 判据：sub=anonymous、SiteId=<租户站点号>、exp/iat 正常。即未认证方可拿到真实游戏侧身份。
+
+## 3) 真假分叉（必做，定性「个体漏挂闸」而不是「整前缀放行」）
+以下路径匿名（仅 Basic + Origin-Domain、不带 Saas-Auth）全部应回 200 / 64B
+{"msg":"缺失令牌,鉴权失败","code":10001,"success":false}：
+  /game/player/login               body {"gameLineId":68,"deviceType":1}
+  /game-line/zzznotexist
+  /game-line/one-wallet/zzznotexist
+  /game/player/zzznotexist
+  /fb/zzznotexist
+对照强化：同一 /game/player/login body 带真 token 时应回 200 / ~577B（另一线路 83 为 ~1279B）。
+⇒ 前缀令牌闸真实生效，2.1–2.4 四个 handler 是个体未挂闸；若所有兄弟路径都匿名可读，
+   那是「整前缀免鉴权」的另一类问题，不能按本条定性。
+
+## 4) 影响
+未认证第三方可枚举该租户全部游戏线路号与维护状态（68/83/97/98/99/101 及 enable 开关），
+获取 12 类共 15 个真实游戏/推送/支付页/供应商接入域名，并据此用 gameLineId 精确取回线路钱包域名；
+再用 sb-refresh-token 匿名换发真实 Bearer 游戏令牌。等于把 one-wallet/游戏接入面的线路拓扑与
+免登录身份交出去，为后续打第三方游戏平台会话与钱包面提供精确入口清单。
+
+## 5) 失败时的常见原因
+- 回 64B code=10001 → 该 handler 已修补（这四条中最容易被补），或路径拼错；
+  先跑第 1 节随机路径确认前缀台阶数。
+- 回 59B「非法请求」→ 缺 Origin-Domain 头，值必须等于被测站域名。
+- 401 / Basic 报错 → 客户端标识不对：从主站入口 H5 混淆 JS 的 $p() 现场提取 base64("h5:<secret>")，勿沿用他站。
+- TLS handshake EOF / 连接重置 → 边缘掐 TLS1.3，锁 TLS1.2 + 持久连接 + 重试。
+- 代理 403/超时 → 换出口；该目标对本机直连网段不可达时必须有可用 HTTP 代理。
+- sb-refresh-token 返回空/错误 → 先确认 body 为 {}（不是 null），并保持 Content-Type json。
+
+## 6) 边界（如实）
+- 未做「无效 bearer（垃圾 token）对照」与 gameLineId 抽样枚举（预算中断），
+  因此「设计内公开 vs 漏挂闸」的最终区分未做；本条只主张「零令牌可读这些业务数据」这一实测事实。
+- 未对 domain-list 返回的线路域名做任何业务探测：其解析 IP 与证书均与主站不同、根域亦非主站域，
+  按归属硬约束判第三方，仅登记不下探。
+
+## 7) 复现 provenance
+2026-11-09 14:4x–15:1x UTC，本机 Linux ARTEX，python3 requests + TLS1.2 Adapter，
+经 9 条实测活免费 HTTP 代理发出，每发 ≥1.5s。逐发请求/响应原文落盘
+/root/artex/data/tasks/158/i37081/raw/ 与 stage1.json/stage2.json/stage3.json/proxy_alive.json。

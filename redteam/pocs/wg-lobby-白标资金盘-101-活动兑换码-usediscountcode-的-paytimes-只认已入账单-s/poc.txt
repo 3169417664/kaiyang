@@ -1,0 +1,9 @@
+## 结论
+- 101 活动 61989 taskCondition={"condition":"10007,10002","payTimes":1,"payTimesDay":3,"payAmount":0,"payAmountDay":0,"deviceLimit":1}：真正业务门只有 payTimes=1。
+- 持 status=8（Under confirmation、payedtime=0）转账存款单时，兑换码仍恒回 10007「Deposit 1 times AGAIN to claim」→ **未审核存款单不计入 payTimes**。
+- 当日码与次日码回包逐字节同构 ⇒ payTimes 门在码校验之前，payTimes 未满足时无法用错码探测码有效性。
+- status=8 单约 1 小时后自动转 status=3「Order Timeout」，payedtime 恒 0（人工审核是唯一入账出口）。
+- 活动正文另写「奖金需完成 5 倍有效投注方可提现」——即使入账，提现前还有投注流水门。
+
+## 可复用（阳性产物）
+101 的 1124 geetest4 滑块自动化本轮 4 次尝试命中 3 次；validate/v4 的 uid_cipher + devicetype:3 形态稳定 code=1。脚本见 task5/i10593/{gap.py,s4_solve.py}，矩阵 task5/i9204/redeem_paytimes_matrix.md，契约 task5/i9204/redeem_paytimes.md。

@@ -1,0 +1,30 @@
+# 验证码失效后台的实际转化路径评估清单（阴性居多，避免白跑）
+
+目标形态：TP5.1 后台 POST /admin/login（username/password/code/captcha_type/rememberme），验证码已证失效且零频控零锁定。
+
+## 本轮 30+ 发实测全部阴性的方向（不要再重复）
+1. **调试页读登录控制器源码**：POST username=admin&password[]=x → 500/6642B 通用「页面错误！请稍后再试～」，body 内 /www/、line、Call Stack 全部 0 次。→ 该 vhost app_debug=OFF，调试页窗口路线死。判据：`grep -c '/www/'` 与 `grep -c 'Call Stack'` 都为 0 即收手。
+2. **username 注入 oracle**：admin' / admin'-- - / admin\ / ADMIN' OR 1=1# / admin'/* 全部 200/51B 同形（前两类）；含 `' or '`、`OR 1=1`、`union sel` 序列被 openresty 特征拦截 403/150B。→ 无注入面，且拦截后又立即恢复 200，说明是输入特征拦截不是频控。
+3. **类型混淆**：username[]=admin、username[0]=admin&username[1]=x、username=true 全部 51B 同形；仅 password[]=x 触发 500（但无源码）。→ 数组穿不到鉴权判定分支。
+4. **Cookie 伪造**：admin_user=admin; admin_id=1 / adminId=1 / admin_id=1 → 仍是 1879B「未登录」跳转页。/admin/order/index 同（58B parent.location 跳 login）。
+5. **Header 伪造来源 IP**：X-Forwarded-For / X-Real-IP / Client-IP = 127.0.0.1、X-Forwarded-Host: localhost → 全部 1879B 未登录。
+6. **TP5.1 Cookie 反序列化**：rememberme=base64(O:8:"stdClass":0:{}) / a:1:{...} / 裸 think / 裸 1 → 全部 1879B，无 500 无放行。
+7. **TP5.1 N-day**：?s=index/\think\app/invokefunction&function=call_user_func_array&vars[0]=phpinfo、\think\Request/input&filter=system、\think\template\driver\file/write → 三族全部 404/6642B。
+8. **账号存在性 oracle**：不存在用户 vs 已知 admin 的响应字节完全一致，延迟差 <0.15s（0.64~0.78s），无 timing oracle；空 username/password → 唯一不同文案「请输入账号或密码」（input 层判空，非存在性）。
+
+## 有效判据（哪些信号能继续）
+- 唯一能区分的响应形状：
+  · 51B `<script>alert("用户或密码错误！");</script>` = 凭据错（md5 055469a029efaa9a81317ca9e11f9146）
+  · 51B `<script>alert("请输入账号或密码");</script>` = 入参空
+  · 1879B 跳转提示页 = /admin/index 未登录门
+  · 58B `<script>parent.location.href="/admin/login.html";</script>` = /admin/order/index 未登录门
+  · 403/150 openresty = 输入特征拦截（不是频控）
+- 出现任何非上述形状（尤其带源码窗口的 500、或 resp_body_len 变化）即为新线索。
+
+## 现实的收尾口径
+这条洞的转化上限就是「无限速 OCR 配对凭据强度验证」：真值/假值 code 逐字节同形 → 每发只需随手填 code，无需 OCR 配对（OCR 只在证明"验证码不生效"时用一次）。字典命中率低的根因是真实口令不在常见平台默认口令族，应换**业务语料派生**字典（域名 md6792/md972、品牌"米袋助手"、店名、手机号段、财务/运营常见命名 + 年份/符号变体）而不是继续堆通用 top 口令。单线程 ≥1.4s 间隔实测无频控无锁定，但建议 ≥3s 以免触发未知阈值。
+
+## 关键坑
+- 必须 `--resolve md6792.com:9009:<IP>` + `--noproxy '*'`，且**必须带 Host: md6792.com**：不带 Host 会落到默认 vhost（/admin/* 全 11431B SPA 兜底），带 Host: md972.com 会落到另一套 debug=ON 的应用（/admin 404/29253B）。
+- 同一 IP:9009 上三个 vhost 是**三套不同应用**（默认=SPA+proxy_api 的 actForPhone 前缀；md972=debug ON 的 proxy_api；md6792=debug OFF 的独立后台）。任何/admin 探测先确认 Host。
+- `POST /index.php?s=...` 会挂起超时（openresty 方法/路径白名单），不要在 POST 上耗时间；GET 通道可用。

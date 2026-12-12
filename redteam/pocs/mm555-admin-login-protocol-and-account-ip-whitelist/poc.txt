@@ -1,0 +1,13 @@
+# 登录协议（curl 可全自动复现）
+1) GET https://30107071-xy8.mm555.co/ → 200/8364B「管理员登录」页，内嵌 RSA 公钥（textarea#pubkey，PKCS1_v1_5）。
+2) GET /Free/VCode → 90x38 JPEG 四位验证码（明文背景灰度~62、字符亮色>100、有干扰线）。OCR 方案：numpy 列投影去噪分割 4 字符块（块间距≥3 合并、滤掉 ≤2px 噪声列）→ 逐字符 3 阈值(100/120/140)×3 psm(10/8/6) 投票 → 识别率实测可用（vcode_ocr2.py）。
+3) POST /Member/AjaxLogin （X-Requested-With: XMLHttpRequest，Cookie tokenSID）：account=明文、password=RSA(PKCS1_v1_5).b64、code=验证码、mfacode=空。响应 JSON {"State":x,"Msg":...}。
+状态机：State:-99→MFA 要求；State:5→验证码错误（不锁）；State:-1「登入的IP无效!」→ 账号级登录 IP 白名单拒绝（先于密码校验）；State:-1「用户名或密码不正确!」→ IP 已过、到达凭据校验。
+
+# IP 白名单分层（关键情报）
+- geo 层放行 region：CN/HK/TW/JP/KH/VN（200/8364B）；MO/SG/MM/LA 撞 geo 403（11564-11566B）。
+- 账号级 IP 白名单：account=admin 在 TW/KH/VN/JP 出口全部「登入的IP无效!」——admin 账号存在且绑定运营者固定 IP 段；account=bitop/booan/administrator/mp555 无此限制，可从 JP 出口直接到凭据校验。
+- 凭据候选全部 miss（每候选 1 次、失败换 sid 新 IP）：bitop/bitop123、booan/a12345678、bitop/a12345678、booan/bitop123、administrator/a12345678、mp555/As123123q1 → 均「用户名或密码不正确!」。
+
+# 出口
+CliProxy 网关 http://hcsu1286798-region-{TW|HK|CN|JP|KH|VN}-sid-<任意串>-t-15:ddf168@us2.cliproxy.io:3010，换 sid 即换 IP、region 参数控制出口地区；requests/urllib 经此网关 CONNECT 握手会 SSLEOFError 被掐，必须用 curl。

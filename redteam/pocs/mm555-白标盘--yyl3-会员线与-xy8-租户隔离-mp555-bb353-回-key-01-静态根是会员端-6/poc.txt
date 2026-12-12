@@ -1,0 +1,7 @@
+实测命令（Linux bash）：
+env -u http_proxy -u https_proxy -u all_proxy curl -s -k --max-time 20 -x socks4://202.84.76.190:5678 --resolve 8936097313-yyl3.mm555.co:443:216.250.96.42 https://8936097313-yyl3.mm555.co/Member/Login -o b1.html -w '%{http_code} %{size_download}\n'
+# 200 7024
+# /Free/VCode -> 200/1570B (JPEG 90x38) + Set-Cookie tokenSID
+# POST /Member/AjaxLogin account=mp555&password=As123123q1&code=<ocr>&mfacode=
+# -> 200/60B {"State":-1,"Msg":"用户名或密码不正确!","Key":"01"}
+# /default/adminscript.min.js -> 200/67430B md5 2a01ea6e03c2c94d18abbdf891761cf6

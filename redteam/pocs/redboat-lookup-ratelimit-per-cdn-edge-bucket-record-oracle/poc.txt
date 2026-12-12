@@ -1,0 +1,104 @@
+# 红船计划 H5 /api/reports/lookup 限速桶按 CDN 边缘节点独立计数 → 记录读取 oracle 放大
+
+## 0. 一句话
+
+`POST /api/reports/lookup` 返回 `X-RateLimit-Limit: 15`，但计数键实际是 **(CDN 边缘节点, 客户端 IP)**，6 个边缘节点各持一个独立的 15 次/窗口桶，且桶键不含会话维度。只用目标自身 DNS 的 A 记录（无需代理池）即可把单窗口有效请求量放大 6 倍 → **15 × 6 = 90 次/窗口**。该接口 `mode=reference` 分支**无任何持有者校验**，仅提交 8 位 reference 即返回报备单的掩码姓名/手机号/排队号/状态，放大后成为高速记录读取 oracle。
+
+## 1. 前置条件
+
+1. **先过滑块**：`GET /` 取 `data-challenge` 与 `<meta name="csrf-token">`（必须吸收 `Set-Cookie`）→ 26 点线性 trace `POST /browser-verification/verify {"id":"<challenge>","duration":1000,"trace":[...]}` → `200 {"verified":true}` → 再 `GET /` 得约 19372B 报备页。
+2. 会话 cookie（`XSRF-TOKEN` + `-session`）与「已通过人机验证」状态**跨边缘节点共享**，同一 jar 可在任意节点复用。
+3. 每条请求带 `X-CSRF-TOKEN: <页面 meta csrf-token>`（注意本接口吃前者，不是 cookie 版 `X-XSRF-TOKEN`）。
+4. 客户端能**钉死边缘 IP**：`http.client.HTTPSConnection` 覆盖 `connect()`，用 `ssl.wrap_socket(raw, server_hostname="wap.redboat.me")`；`Host`/SNI 固定真实域名；**全程禁用一切代理**。
+5. 节点清单现取：`dig +short wap.redboat.me A`（会轮换，不要抄死）。
+
+## 2. 复现步骤
+
+### 2.1 基线（节点 A）
+
+```http
+POST /api/reports/lookup HTTP/1.1
+Host: wap.redboat.me
+Content-Type: application/json
+X-CSRF-TOKEN: <csrf>
+Cookie: <jar>
+
+{"mode":"reference","reference":"78808863"}
+```
+
+期望：`200 / 569B`，`X-RateLimit-Limit: 15`、`X-RateLimit-Remaining: 14`，body 含 `reference / queue_number / name(掩码) / phone(掩码) / queue_position / status / status_label / projects / team_count`。
+
+### 2.2 打满节点 A
+
+同一节点连发 15 条（间隔约 0.2s），Remaining 14→13→…→0；第 16 发：
+
+```
+HTTP/1.1 429 39B
+X-RateLimit-Remaining: 0
+Retry-After: 46
+X-RateLimit-Reset: 1794578104
+```
+
+### 2.3 决定性对照：A 封禁中切 B
+
+同一 cookie jar、同一客户端 IP，改钉 `B=154.12.34.43:443` 发 1 条同形态 lookup：
+
+```
+HTTP/1.1 200 OK
+X-RateLimit-Limit: 15
+X-RateLimit-Remaining: 14      ← 独立新桶
+```
+
+立刻回打 A → 仍 `429`、`Retry-After: 44`、`X-RateLimit-Reset: 1794578104`（排除窗口滑动）。
+
+### 2.4 六节点独立配额
+
+依次打满 B/E/D/F/C，各自 429，`X-RateLimit-Reset` 全部不同：
+
+| 节点 | 打满后 Reset |
+|---|---|
+| A 45.158.22.37 | 1794578104 |
+| B 154.12.34.43 | 1794578119 |
+| E 154.12.34.105 | 1794578136 |
+| D 154.12.34.224 | 1794578152 |
+| F 154.12.34.211 | 1794578168 |
+| C 154.201.88.248 | 1794578184 |
+
+6 个互不相同的 reset、间隔约 15–16s 恰与串行耗尽节奏一致 —— 共享单桶不可能出现该现象。合计 97 条请求 / 94.9s，90 条被计数、6 条 429。
+
+## 3. 判据（缺一不可）
+
+1. 节点 A 打满后，A 仍 429 且 reset 未到期间，同一 jar 切 B 必须 `200 + Remaining=14`；
+2. 至少两个节点的 `X-RateLimit-Reset` 必须不同（本次 6 个全不同）；
+3. 回打 A 仍 429 且 reset 不变（排除窗口滑动/时间巧合）。
+
+反证：A 封禁期间打 B 也 429，或所有节点 Reset 恒等 → 「按节点独立计数」不成立。
+
+## 4. 放大公式与用途
+
+```
+单窗口可用查询量 = 15 × 已知边缘节点数
+本次 6 节点 → 15 × 6 = 90 次/窗口
+```
+
+放大对象：
+- 8 位 `reference` 的存在性枚举（200 vs 404 二分）；
+- 无归属校验的记录读取（`mode=reference` 仅凭编号返回掩码字段）。
+
+`mode=person` 分支有持有者校验：仅 `phone` → `422`（提示补报备编号或同时填手机号和姓名）；`phone` 正确 + `name` 错 → `404`；`phone`+`name` 均正确 → `200/569B`。因此 reference 分支是纯读记录 oracle。
+
+## 5. 失败时的常见原因
+
+1. **走了代理**：平台 mitm / 本机 HTTP 代理会改写出口 IP 与响应头，甚至 HTTP/2 头重排 → 全阴性假结论；必须自定义 `connect()` 直连或 `--noproxy '*'`。
+2. **`curl --resolve` 只钉一个 IP**，连接复用/重定向可能回落默认解析；多节点对比用 `http.client` 最稳。
+3. **滑块验证态失效**：该接口先返回 `403 {"code":"verification_required"}`，与 `429` 不同；**403 分支同样消耗配额**，判读桶状态时必须区分，否则得到假阴性。重建验证态：重新 `GET /` 取 challenge + csrf → 26 点 trace verify → `GET /` 200/19372B。
+4. **challenge 一次性**：复放 verify 会 4xx，每次重新 `GET /` 取。
+5. **同节点间隔 <1.6s 或并发**：会打乱干净的 rem 递减序列，判据不可读。
+6. **数据面副作用**：reference 查询只读，不写库；不要用 200 分支做批量写入测试。
+
+## 6. 修复建议
+
+1. 限速计数键改为服务端可信的全局维度（会话 ID / 账号 ID 为主键），或用集中式计数器（Redis）保证同一 key 在所有 CDN 节点共享；不能落在边缘本地内存。
+2. 对 `/api/reports/lookup` 增加按会话与按 reference 哈希的全局日配额。
+3. `mode=reference` 分支必须补持有者校验（至少手机号 + 姓名双因子，与 `mode=person` 对齐），不应仅凭 8 位编号返回任何记录字段。
+4. 未命中 404 与命中 200 的响应体/响应时间应做混淆并同样计数，避免存在性二分。

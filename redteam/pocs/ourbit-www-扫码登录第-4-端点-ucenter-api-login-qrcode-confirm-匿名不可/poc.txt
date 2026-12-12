@@ -1,0 +1,17 @@
+复现/复用要点（T=https://www.ourbit.com）：
+1) nonce = 本地毫秒戳（与 GET /api/common/ping 的 time 一致）；
+   sign = md5(nonce + "k=v&k=v"(键名升序裸拼) + md5(nonce)[7:])
+2) generate：Content-Type: application/json，body 实发 JSON 原文
+   {"deviceId":"<32hex>","requestId":"<uuid4>","timeZoneOffset":-480}
+   而参与签名的串是该 body 的规范化 qs（deviceId=..&requestId=..&timeZoneOffset=-480）
+   ★若把 qs 当 JSON body 发 → 200 {"code":33333,"msg":"Parameter error"}
+   成功：200 {"success":true,"code":0,"data":{"qrCode":"<32hex>","timeout":120}}
+3) check：form qrCode=<qr>，签名同式 → 200 {"state":"NEW"}
+4) confirm：POST /ucenter/api/login/qrcode/confirm
+   - 变体 form qrCode+deviceId / JSON 同字段 / +requestId / +account=随机邮箱 / +device-id,platform 头
+   - 全部 → HTTP 401，Content-Length: 0，空体，无 Set-Cookie（无 uc-token / OURBIT-TOKEN）
+   - 之后 check 仍 NEW（5 次），QR 状态不推进
+5) 判据对照：对 check 发 X-Ourbit-Sign=32×'f'（错签名）→ HTTP 200 {"code":33333,"msg":"Parameter error"}
+   ⇒ 401/0B = 网关登录鉴权拦截（未进 handler）；200+33333 = 签名/参数错。
+   两者可作本项目通用指纹，用于区分"需登录"与"签名错"。
+6) 不要重复投入：除非先有真实会话（登录态/Ucenter-Token），否则该端点无匿名利用面。

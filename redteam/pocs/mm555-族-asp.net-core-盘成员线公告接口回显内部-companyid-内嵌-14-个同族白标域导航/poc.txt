@@ -1,0 +1,35 @@
+# mm555 族 ASP.NET Core MVC 盘：登录态公告接口回显内部 CompanyId + 白标族域名泄露 + 成员线上传面确证缺失
+
+## 前置
+1. 目标为 mm555 族白标盘（登录页 title「用户登录」、jQuery 1.10.2、POST /Member/AjaxLogin、/Free/VCode 特征，判型见 kb 7220）。
+2. 有效会员会话：普通账号 + TOTP（MFA），登录返回 State=1，Cookie 带 token。防 IP 风控，用干净出口（本例 TW 网关）。
+3. python requests 直连（注意本机代理干扰，trust_env=False 或等效）。
+
+## 1) 公告弹窗接口回显 CompanyId
+GET /Notices/Msg HTTP/1.1
+Host: <TENANT_HOST>
+Cookie: token=<登录 token>
+
+判据：HTTP 200，JSON 形如 {"State":1,"data":[{"id":"...","popup":1,"date":"...","content":"...官方指定导航【166.tt】...","CompanyId":"bddd213df9544c759b507e6d5796703d"}]}
+- CompanyId 为内部租户标识（32hex），公告未按公司/收件人过滤，任何会员可见。
+- content 内含官方导航域（166.tt），是同族落地入口的情报来源。
+
+## 2) 公告历史分页（同字段）
+GET /Notices/GetNoticeHis?page=1&rows=15
+→ {"State":1,"data":{"total":1,"rows":[{"Content":"...","CompanyId":"bddd213df9544c759b507e6d5796703d","SendToAll":0}]}}
+
+## 3) 页面内嵌白标域重定向脚本（Home/Index 200/~26KB 内）
+原文（三段字符串拼接以逃避静态扫）：
+var a=[["mm5","55",".co"],["nn8","88",".co"],["yy7","77",".co"],["cc5","55",".co"],["fc1","66",".co"],["166","sport",".com"],["1580q",".com"],["355090",".com"],["noc","-internal",".com"],["ping","anxile",".co"],["166t","est",".com"],["dz1","66api",".com"],["kk8","52a",".co"],["ss","666",".co"]]
+→ 拼接后得到 14 个同族白标域名 + 官方导航，用于站群测绘。
+
+## 4) 成员线无上传面（root 链证否）
+- /Home/Index 菜单仅：BettingList/{UnCheckBetting,CheckedBetting,HistoryBetList}、PlaceBet/Index、ResultHistory、GameRule、Member/{info,ChangePassword,MFASetting,Logout}。
+- 60+ 上传/资金/客服候选端点 GET+POST 全部 404/0B（/Member/{Upload,UploadImage,...,Deposit,Withdraw,Bank,...}、/Upload/*、/api/upload、/UEditor/Upload、/KindEditor/Upload 等全族）。
+- /Member/info(66KB)、/Member/MFASetting、/Member/ChangePassword 均为只读表格，无 <form>/<input type=file>；adminscript.min.js / sitetool.js 中 grep upload/multipart 零命中。
+结论：成员线无任何文件上传处理器，root 链在成员线无落马面，应转向管理线/其他子域。
+
+## 失败常见原因
+- 未登录或 token 过期 → State!=1 或 302，先重登。
+- 出口 IP 被风控 → 登录回 1007，换干净出口。
+- 若某成员盘枚举到 /api/v1/upload 等带版本前缀路由或带参路由存在上传，则「成员线无上传面」结论对该盘不成立，需重测。

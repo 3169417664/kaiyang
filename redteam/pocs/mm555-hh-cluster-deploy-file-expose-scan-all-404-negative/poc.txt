@@ -1,0 +1,34 @@
+# mm555 hh 集群部署文件泄露扫描（阴性收口）
+
+## 结论
+对 14 台 hh 节点，以目标 vhost（9299967204-xy8.mm555.co）为 Host/SNI 逐台实测 9 条泄露路径（/appsettings.json、/appsettings.Production.json、/.git/HEAD、/swagger/v1/swagger.json、/web.config、/.env、/health、/ad/、/robots.txt，共 ~136 发），全部 404/0B。无任何连接串/部署元数据泄露。此阴性把单台（216.250.97.6，前序 finding i2981）的结论扩展到全 hh 集群。
+
+## 前置条件
+- CliProxy TW 网关出口：`http://hcsu1286798-region-TW-sid-<sid>-t-15:ddf168@us2.cliproxy.io:3010`，出口 IP 不得在源站 IP 黑名单内（实测 43.129.96.26 在 sid-i3051a 出口下返回 403/11610B 黑名单页，换 sid 即 200——黑名单按出口 IP 维护，出口被烧就换 sid）。
+- curl 支持 --resolve 经 HTTP 代理 CONNECT（curl 7.81 实测可行）。
+
+## 复现命令
+```
+IP=194.29.187.20   # 逐台遍历 14 台 hh 节点
+for P in /appsettings.json /appsettings.Production.json /.git/HEAD /swagger/v1/swagger.json /web.config /.env /health /ad/ /robots.txt; do
+  curl -s --proxy http://hcsu1286798-region-TW-sid-<sid>-t-15:ddf168@us2.cliproxy.io:3010 \
+    --resolve 9299967204-xy8.mm555.co:443:$IP \
+    -o /dev/null -w "$IP $P %{http_code} %{size_download}\n" \
+    https://9299967204-xy8.mm555.co$P
+done
+# 对照 oracle：GET / 各台均 200/7974B 用户登录页
+```
+
+## 判据
+- oracle：GET / → 200 / 7974B（登录页），证明 Host 碰撞落在目标 vhost 上、节点服务面正常。
+- 全部 9 条路径 404/0B → 无部署文件泄露，判定阴性成立。
+
+## 附加结论（可复用）
+- 目标 vhost 在全部 14 台 hh 节点均返回 200/7974B 同构登录页 → 集群同构部署，Host 碰撞可在任意 hh 节点落点。
+- 出口 IP 黑名单：出现 403/11610B 即换 sid（换出口 IP）即可恢复 200。
+- member 线上传面已另条收口（无上传点），本路线不重复执行。
+
+## 失败/误判常见原因
+- 403/11610B ≠ 无此文件，而是出口 IP 被烧，换 sid 再测。
+- 未用 oracle（GET /）对照时，404 可能只是 Host 未命中目标 vhost。
+- 本阴性不覆盖：带租户前缀的部署文件（如 /9299967204/appsettings.json）、非 hh 面节点（ot 面）。若要全覆盖，需补测这两类。

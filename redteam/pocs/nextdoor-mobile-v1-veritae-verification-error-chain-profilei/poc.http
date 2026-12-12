@@ -1,0 +1,73 @@
+# Nextdoor veritae 验证接口：后端内部错误链泄露 + profileId 存在性/绑定差分 oracle
+
+## 1. 前置条件
+- 一个**已登录的低权 Nextdoor web 会话 Cookie**：`ndbr_at` + `ndbr_idt`（未验证的自助注册账号即可）。
+- `accountId` = 该会话 id_token 的 `sub`（uuid）；`profileId` = 该账号 legacy 数字用户 id。
+- 必须用 Cookie 认证；仅 `Authorization: Bearer` 或完全匿名都会在鉴权层被 302 拦掉。
+- 请求头必须带 veritae 的 Media Type 版本：`Accept: application/vnd.veritae.verification.v16+json`。
+- `Incognia-Installation-ID` 可为任意 uuid 格式值（本例用固定的 11111111-2222-4333-8444-555555555555），非必需但保持与客户端一致。
+- 本机有 TUN / fake-IP / 全局代理时，curl 加 `--noproxy '*'`（Windows 用 `curl.exe`）。
+
+## 2. 请求模板
+
+```http
+GET /mobile/v1/veritae/verification/<accountId>/<profileId>?geolocation_permissions_enabled=false HTTP/1.1
+Host: nextdoor.com
+Accept: application/vnd.veritae.verification.v16+json
+Incognia-Installation-ID: 11111111-2222-4333-8444-555555555555
+Cookie: ndbr_at=<REDACTED>; ndbr_idt=<REDACTED JWT>
+```
+
+```bash
+curl.exe -sk --noproxy '*' -D hdr.txt -o body.bin \
+  -H 'Accept: application/vnd.veritae.verification.v16+json' \
+  -H 'Incognia-Installation-ID: 11111111-2222-4333-8444-555555555555' \
+  -H 'Cookie: ndbr_at=<REDACTED>; ndbr_idt=<REDACTED JWT>' \
+  'https://nextdoor.com/mobile/v1/veritae/verification/<accountId>/<profileId>?geolocation_permissions_enabled=false'
+```
+
+## 3. 四态判据
+
+| 编号 | 组合 | 响应 | 含义 |
+|---|---|---|---|
+| A | 自身 accountId + 自身 profileId | `500` `application/json`，`error=server_error`，`error_causes[0].error_description` 含 `ResidenceInfoProducer` / `This user type is not supported: <profileId>` | 后端验证模型内部错误链原样回显（服务名 + 内部提示 + profileId + Cause） |
+| B | 自身 accountId + **他人** profileId | `401` `"cannot retrieve verification status: profile <id> not found"` | profileId 不存在（或不在该账号下） |
+| C | **他人** accountId + 他人 profileId | `401` `"cannot retrieve verification status: ID doesn't match"` | accountId 与会话 JWT `sub` 强绑定，不匹配 |
+| D | 去掉 Cookie：仅 `Authorization: Bearer <token>` / 完全匿名 | `302` `len=0` | 该面只认 Cookie 会话，Bearer/匿名在鉴权层即被拦 |
+
+B 与 C 的两种 401 文案可区分 → 登录态下构成 **profileId 存在性 + 账号绑定差分 oracle**。
+
+A 的原始回显（脱敏后，profileId 为实测值）：
+
+```json
+{"error":"server_error","error_description":"unable to run verification model","error_causes":[{"error":"unknown","error_description":"model unable to get residence info: ResidenceInfoProducer: unable to retrieve residence info: This user type is not supported: 246883645; Cause: [<nil>]"}]}
+```
+
+响应侧还有可用于确认同一后端链路的标识：`Context-Id`、`Dd-Trace-Id`、`X-Amzn-Trace-Id`、`Via: ...cloudfront.net`、`Server: istio-envoy`、`X-Envoy-Upstream-Service-Time`。
+
+## 4. 怎么用
+1. 拿一个低权 Cookie 会话，解 id_token 取 `sub` 作为 accountId；再取其 legacy 数字 id 作为 profileId。
+2. 先发 A 定标：确认 500 且 body 含 `error_causes` + `ResidenceInfoProducer`。
+3. 发 B：保持 accountId 不变，profileId 改成待查询值 → `not found` = 不存在。
+4. 发 C：accountId 也换成别人的 → `ID doesn't match` = 绑定关系不成立。
+5. 发 D：去 Cookie 验证 302，确认这条链只在 Cookie 会话下可达（用于判断是否值得继续深挖该面）。
+
+## 5. 失败原因排查
+- **302**：Cookie 没带 / `ndbr_idt` 已过期 / 误用 Bearer。
+- **500 但无 `error_causes`**：该账号已是验证模型支持的用户类型（例如已完成居民验证），换低权未验证账号或换 profileId。
+- **B、C 都回 `ID doesn't match`**：accountId 与当前会话 JWT `sub` 不一致，先解 id_token 取 sub。
+- **404 / 400**：`Accept` 版本头不是 `v16`，或路径参数拼错。
+- **健康基线**：`GET /login/` = 200、`GET /api/gql/` = 400；若基线也异常，先换出口再测。
+
+## 6. 影响边界（别夸大）
+- 本面只暴露后端验证模型的**内部错误结构与错误文案差分**，以及 profileId 的存在性/绑定关系。
+- **不直接返回手机号**；对"所有用户资料（含手机号码）"目标应作为 recon / 枚举面使用，单独计 low。
+- 可用于：确认账号 UUID ↔ 数字 profileId 的绑定、枚举 profileId 空间、摸清 veritae 验证链路归属服务。
+
+## 7. 证据落盘
+- 2026-11-07 04:17 GMT，Windows 执行机，`curl.exe` 8.21.0 经平台认证代理。
+- 原始 hdr/body：`app/data/tasks/29/i52158/`
+  - `hdr_A.txt` / `body_A.bin`（A：500 内部错误链）
+  - `body_B_probe_sub_victimpid.bin`（B：profile not found）
+  - `body_C_probe_cookie_dana_ids.bin`（C：ID doesn't match）
+  - `hdr_F_anon_probe_own.txt` / `hdr_G_bearer_probe_own.txt`（D：302）

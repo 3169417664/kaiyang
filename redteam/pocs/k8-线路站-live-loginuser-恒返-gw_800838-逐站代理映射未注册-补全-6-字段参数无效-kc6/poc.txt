@@ -1,0 +1,9 @@
+实测证据（88xqib，2026-11-05，chromium-1223 + mitmproxy 21105，出口 222.167.186.192）：
+POST https://www.88xqib.com/api/live/proxy?_uri=/public/live/room/getRoomDetails
+  -> {"head":{"errCode":"0000","errMsg":"操作成功","cost":18,"encrypted":true}}
+POST https://www.88xqib.com/api/live/proxy?_uri=/public/live/user/loginUser
+  body {"paramObj":{"userName":"a02gt1026242","nickName":"1025361559","userId":"1025361559","productId":"PcTfdNK4EdJvxLpbvoV8Kn2798OrtxE2","websiteLevel":0,"token":"<webToken.token>"},"uri":"/public/live/user/loginUser"}
+  -> {"head":{"errCode":"GW_800838","errMsg":"代理API未配置","cost":6,"encrypted":false}}
+POST 同结构 uri=/public/live/user/loginUserX
+  -> {"head":{"errCode":"GW_800838","errMsg":"代理API未配置","cost":8,"encrypted":false}}
+kc6pva 上同样三态（fact#4858）。结论：loginUser 在同族站 live 代理映射中未注册，live 会话线不可达。

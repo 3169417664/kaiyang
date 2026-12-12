@@ -1,0 +1,9 @@
+【1 信道】HOST=https://43.159.98.76（备 43.159.99.8），手工头 Host: ps.dckjwang.cn，URL=/svc/<base64url(GCM(明文path))>，头 X-Key/X-Sign/X-Encrypt-Ver:3/X-Encrypt-Timestamp/X-Encrypt-Signature；GET 签名对象=明文 path(含 query)，POST 签名对象=明文 body。p.yichuanguandao.com、synchronization.ytwaml.com 与 ps 同一后端（结果逐字一致），但 p 的 login 口有独立风控（见 4）。
+【2 零锁存在性 oracle】GET /api/v1/mms/home/check_username?username=<x> → data:false=已注册，data:true=可注册（未注册）。无需登录、无需图形码、实测未见限频；正对照用已注册账号，负对照用随机名。适合先判账号是否存在再决定是否投口令。
+【3 CONCAT 图形码（tianai-captcha）】
+- GET /api/v1/auth/captcha/v2/get?type=CONCAT → {id, captcha:{backgroundImage(dataURL 600x300), data:{randomY}, backgroundImageWidth/Height}}
+- 服务端生成器（StandardConcatImageCaptchaGenerator）：spacingY=H/4，randomY∈[H/4, 3H/4]；splitImage(randomY,true) 得到 上半=rows[0,H-randomY)、下半=rows[H-randomY,H)；再 splitImage(randomX,false) 把上半按 x 切成两段；sliderImage=上半后半段++前半段（即上半循环左移 randomX）；最终 background = sliderImage 在上、下半在下。⇒ 上半部高度 = H-randomY（不是 randomY！），正确拖动量 = randomX ∈ [W/8, W-W/5]（600 宽时 [75,480]）。
+- 解算：top=img[:H-randomY]，bot=img[H-randomY:]，cost(k)=mean|np.roll(top[-3:].mean(0),k)-bot[:3].mean(0)|，再叠加列剖面相关性排序；取 [70,W-70] 内排名第一的 k 提交。
+- POST /api/v1/auth/captcha/check {id, payload:{bgImageWidth,bgImageHeight,startSlidingTime,endSlidingTime,trackList:[{x,y,type:down/move/up,t}]}}；成功返回 data:true。同一 captchaId 失败后仍可再提交（未失效），但实测多猜无增益，按 1-2 猜/张、失败换新码重试即可（单张 30-50%）。
+【4 登录错误码】POST /api/v1/auth/mms/login {username,password(RSA),captchaId,deviceId}：14004 账号不存在 / 12003 用户名或密码错误 / 12004 账号已禁用 / 10011 触发风控【登录异常】（出现在 p.yichuanguandao.com 线路域登录口，对任何账号都报，换 ps-src 通道即正常） / 0 成功+access_token（后续 GET /api/v1/mms/front/account/info 带 Authorization: Bearer）。
+【5 纪律】每账号只投 1 次口令（社区观测第 2 次即锁定）；captcha 重试不消耗账号配额。

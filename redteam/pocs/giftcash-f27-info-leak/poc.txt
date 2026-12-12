@@ -1,0 +1,1 @@
+python3（key=base64:xyku8it…）：offer 2854 的 card_number_enc mac_ok=True → s:19:"XXXXXXXXXXXXXXX2455";，card_pin_enc mac_ok=True → s:4:"9042"; 与 card_last_4=2455 一致；批量 1015 条 usable 解出 928 条 PIN；341 条与 Vault 卡号配对的 last4 全部匹配。

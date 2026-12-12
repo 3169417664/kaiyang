@@ -1,0 +1,1 @@
+POST /trpc/admin2.Engineering.Users.impersonate {"userId":290933} → 200 {"result":{"data":"d12e5102-82d6-4db0-9be3-dc3302e4597c"}}；随后 **无任何鉴权头** POST /public/getOnetime {"uid":"d12e5102-..."} → 200 返回该用户的真实签名 JWT（payload realm=web, whoImpersonate=290933）；POST /trpc/resource.createOne {"resource":"users",...} → 200 返回新行 id=290934

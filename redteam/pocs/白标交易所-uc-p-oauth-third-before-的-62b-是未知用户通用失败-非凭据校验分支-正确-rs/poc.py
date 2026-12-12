@@ -1,0 +1,5 @@
+复现/复核要点：
+1) 契约来源判定：对 live main.02b1e06f.chunk.js（sha256 343d35c9846a1f9a48067ec3467ad8611ff476529001c02d86e9dbc5a97817f0）与全部 95 个业务 chunk 检索 "oauth"/"third/before" 均为 0；同主机 /oauth/ /login/ /m/ /h5/ 均为同一 7299B SPA；tebbit Flutter libapp.so 亦无 oauth → 该端点非 tebbit 前端使用。
+2) 同栈 uc 口令契约（login/first、register、reset/second 调用点）：POST form-urlencoded；字段 username/telCountryCode/password；password=Object(vo.a)(pwd) = 每 117 字符分段用公钥 K1=MIGf...CyJdVX... 做 RSA PKCS1v15，逐段 base64 后英文逗号拼接，无 timestamp 后缀。验证方法：同样 enc() 生成的密文提交 reset/second，服务端解出并返回 "Password must be 8–22 characters long"。
+3) 重测矩阵（用户名用自控不存在地址）：明文/空/缺 password/K1 RSA 8·13·30字/K2 RSA/#timestamp/明文1000字/base64坏填充/HPP 全部 200/62B {"code":-1,"msg":"Incorrect username or password"} 同 sha；telCountryCode 空/abc/999999、username 字母/手机号、口令 7·22·23 字均无分叉；JSON 体→48B invalid_username；空 username→54B "Interval Service Error"；GET→405。
+4) 判据：若拿到真实存在账号，用正确口令按 K1 RSA 编码提交，出现非 62B 响应/票据/token/剩余次数则推翻本结论；否则该端点仅为通用失败面。

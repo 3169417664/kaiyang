@@ -1,0 +1,11 @@
+入参 DTO（信封 md5(session_key+uid)[:16] AES-128-CBC，IV=5421698523412578，x-data-mode:chipher，Content-Type:text/plain）：
+{"id":"<自有提现账户id>","money":"10","isWallet":false,"passwd":"<提现pin>","accountType":6,"twoStepVerifyInfo":null,"withdrawResetBonus":2,"authVerify":{}}
+
+矩阵（uid 164950786，余额 0，15 发串行 2.8s）：
+- money="-1" / "-0.01" / "0" / JSON number -1 → 200 code=0 errorCode=41050「参数异常」
+- money="0.0000001" / "1e-7" → 200 code=0 errorCode=41050「提现金额不正确」
+- money="10.000000000000000000000000000001" → 200 code=0 errorCode=41050「用户提现资金不足」（在验证阶段被接受/截断，进入余额校验）
+- money="10" 同请求原样重放 2 次 → 均「用户提现资金不足」，除 time 外逐字节同构
+- 回读 userWalletInfo → rmbBalance="" 全 0；withdrawRecord → totalCount=0
+- 对照：错误 pin → 423 errorCode=4105423「提现密码错误」；随机 id=999999 → 仍「用户提现资金不足」（先查余额后校验账户）
+结论：零余额账上金额边界/重放不可利用；并发前置（需回成功/处理中）不满足故未测。若后续拿到有余额测试号，优先复核超长小数是否产生舍入/截断分差。

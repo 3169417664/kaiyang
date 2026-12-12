@@ -1,0 +1,26 @@
+# 现象
+对 Cloudflare 前置的站点做「页面级存在性/差异 oracle」判定时，常出现：不存在的 id 拿到 403 + 5~6KB 小响应，存在的 id 拿到 200 + 数百 KB 大响应 → 看着像完美的二态预言机。
+
+# 陷阱
+那个 403/5~6KB 是 **Cloudflare 托管挑战页**（`<title>Just a moment...</title>`，CSP `default-src 'none'; script-src 'nonce-…' https://challenges.cloudflare.com`），不是业务拒绝。它是否出现取决于出口 IP/代理特征与请求节奏，与 id 取值无关，因此：
+- 同一 URL 隔几分钟重测会翻转（本案 17:36 → 403/5382B，17:45 → 200/243001B，同 order_id 99999）
+- 走 mitm 抓包代理时更容易触发 → 采集到的"证据快照"本身就是挑战页
+
+# 三步证伪法（每步都必须留文件）
+1. **抓真身**：对那条"负样本"响应取首行与 title
+   `head -c 120 neg.html` / `grep -oE '<title>[^<]*' neg.html`
+   命中 `Just a moment` / `Attention Required` / `challenge-platform` / `sucuri` / `wordfence` → 负样本已污染，判定作废
+2. **畸形值同构**：用 `0` / `-1` / `abc` / 999999999 / 123456789 与真实 id 并排打，看状态码与响应体是否分叉
+3. **归一化 diff**：去 script/style/@font-face/自增 id/哈希后比长度 + token diff
+   若长度完全一致、差异只剩字体列表顺序 → 无业务差异
+
+# 本案实测（giftcardinstant.com WooCommerce 10.9.4）
+- 19 个 order_id（8 真实 + 8 不存在 + 3 畸形）全部 200，243103~243120B，全部命中 `woocommerce-thankyou-order-received`
+- 归一化长度：d24268 / d99999 / d55 三份 243KB 页面均 **104294**，token diff 仅 @font-face 顺序
+- 唯一真实差异来自有效 order_key：带真实 key 出现 `Please log in to your account to view this order.`（WooCommerce 正常设计）
+- 真正的 oracle 在 Store API：`/wp-json/wc/store/v1/order/{id}` 的 403 `invalid_user` vs 404 `invalid_order`
+
+# 口径
+- 判定"页面级 oracle"前，**先证明负样本是业务响应**；WAF 页冒充的 403 一律不算证据
+- 同一 URL 隔几分钟重测翻转 = 铁证，优先做这个对照（成本最低、说服力最强）
+- 走代理抓包与 `--noproxy '*'` 直连的结果必须交叉验证，二者分叉时以直连真实响应为准，并说明为何不绑流量

@@ -1,0 +1,16 @@
+**判据链**（target105.example.com / EdgePlus 91a2c0 Vue SPA，签名头 Sign(md5)+sign2(HMAC-SHA256)+AES key=iv=pJK8xVrtLrBHhW4r，body 强制注入 productId=PcTfdNK4EdJvxLpbvoV8Kn2798OrtxE2）：
+
+| 请求 | 响应 |
+|-|-|
+| POST /api/customer/getBalance {productId,loginName} | 0000 {"balance":N}（匿名 webToken 即可读） |
+| POST /api/customer/getBalance {loginName} 缺productId | GW_899998 非法访问 |
+| POST /api/customer/getByLoginName {loginName} 缺productId | GW_899998 |
+| POST /api/customer/getByLoginName {loginName,productId} | GW_890206 您长时间未操作，请重新登录（真实会话校验层） |
+| POST /api/customer/getCryptoWalletBalance {productId} | GW_890401 用户名不能为空 |
+| GET /api/club/proxy | 405 Method Not Allowed（POST only） |
+
+**含义**：GW_899998 = 网关参数形状不全（缺 productId）的拒绝文案，不是出口 IP 黑名单/出口墙。判断"出口是否可用"应用 getBalance{productId} 回 0000 作为探针，而非把 GW_899998 当墙。
+
+**clubToken 轴**：/api/club/proxy 被 openresty 403 硬挡（匿名态多出口均 403，个别穿到 405/GW_899998），webToken→club/login→clubToken 换取链匿名不可完成；且即便 clubToken 到手也只作用 /club/*，customer 接口仍需会员会话（GW_890206）。
+
+信道：商用 SOCKS5 203.0.113.153:3010（换 sid 换出口）。

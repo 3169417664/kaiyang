@@ -1,0 +1,42 @@
+# 判型目标
+对 mm555.co 族管理线 vhost 判定未登录暴露面：是否存在自助注册/找回口令/短信通道，以及信息类接口是否吐数据。结论：注册/找回维度整体判死，唯一未登录可用接口是 /Free/VCode，进后台只有「账号+口令(+MFA)」一扇门，凭据维必须继续收窄。
+
+# 前置条件
+1. 出口：CliProxy region 出口池，每发换 sid（同 sid 连发会触发出口侧 geo 拦截页 403/11.6KB，属出口噪声非应用 404，须换 sid 重发再判）。
+2. 直连口径：curl -k / python3 requests trust_env=False，IP 直连源站 + 固定 Host 头（例：https://216.250.97.6/ + Host: 30107071-xy8.mm555.co），绕过 CF 边缘。
+3. 每轮先 GET / 打 oracle 确认出口干净（200/7974B 含「用户登录」或管理登录页即干净；403/11xxx B 是 geo 拦，换 sid）。
+
+# 探针清单与判据（26 条候选路由，真实 GET）
+/Member/{Register,RegisterView,Forget,FindPassword,ResetPassword,CheckAccount,ExistAccount,IsExist,AjaxRegister,AjaxCheckAccount,SendSms,SendCode,GetSmsCode,SendMsg}
+/Free/{SendSms,SendMsg,CheckAccount,IsExistAccount,GetAccount,AgentList,MemberList,LineInfo,SiteInfo,Config,GetConfig,Notices,Notice,ServerTime,Version}
+
+判据：
+- 404 + Content-Length: 0 + 正文空 → 路由真不存在，判死。
+- 200 且含 form/JSON 业务结构 → 「无自助注册/找回」被推翻（证伪条件）。
+- 403 + 11.6KB geo 页 → 出口被拦，换 sid 复测后才能下结论（本判型中 /Member/SendMsg、/Free/SendMsg、/Free/Version 三发即此形态）。
+- 200 / image/png → 未登录可用（仅 /Free/VCode 命中）。
+
+# 实测回显（26 条全 404/0B，2026-11-15 16:40Z）
+/Member/Register .. /Member/GetSmsCode 13 条全 404 0B
+/Free/SendSms .. /Free/ServerTime 13 条全 404 0B
+/Free/VCode?_=1 → 200 / image/png（唯一可用未登录 Free 接口）
+
+# 附带坐实：真实存在的 9 条信息接口登录前全不吐数据
+/Free/VCode、/Home/ServerTime、/Member/Online、/Member/RefleshToken、/Agent/GetWaring、/Cash/Message、/Cash/UnCheckedTransfer、/Notices/Msg、/Notices/WarningNotification
+→ 一律 200 / 81B {"State":-2,"Msg":"您的帐号会话已经超时或在其他地方被登陆！"} 或空体，不泄露任何业务数据。
+样例：
+GET /Agent/GetWaring → 200 / 81B / {"State":-2,"Msg":"您的帐号会话已经超时或在其他地方被登陆！"}
+
+# 判定逻辑（为什么成立）
+- 26 条候选路由全部 0B 404（剔除 3 发出口噪声后复测仍 404），证明管理应用未部署注册/找回/短信控制器 → 无短信找回可绕、无自助注册可开号。
+- 9 条真实接口未登录全部回 State:-2 会话门，证明信息面在登录前零数据泄露。
+- 合并结论：管理线唯一进门是「账号+口令(+MFA)」，后续预算全部投向口令/MFA/凭据泄露维，不再烧未登录路由枚举。
+
+# 失败时的常见原因
+1. 误把出口 geo 403/11.6KB 拦截页当成「接口存在但被拦」→ 必须 GET / 打 oracle + 换 sid 复测后才能判存在性。
+2. 漏带固定 Host 头直连，落回 CF 边缘拿到的是另一线路 vhost 的响应。
+3. 代理污染回显（python 未 trust_env=False / curl 未 --noproxy）导致状态码错乱。
+4. 同 sid 连发触发风控 → 状态码在 404/403 间抖动，换 sid 后才稳定。
+
+# 复现环境
+执行机 Linux /opt/artex/data/tasks/23/iX23d（probe.py + probe.log），2026-11-15 16:40Z，python3 requests 经 CliProxy（每发换 sid），Host 头直连源站。

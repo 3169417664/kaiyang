@@ -1,0 +1,9 @@
+# 复现
+/opt/artex/data/tools/ksubdomain enum -d geckoterminal.com -f sample.txt -o sample.out --silent --wild-filter-mode none -b 5m
+# → 1500 名里 64 条假阳性，含确定不存在的 zzznotexist-zz.geckoterminal.com => 66.220.149.32
+# 复核
+dig +short zzznotexist-zz.geckoterminal.com @1.1.1.1        # 空（NXDOMAIN）
+dig +short zzznotexist-zz.geckoterminal.com @jack.ns.cloudflare.com   # 空
+# 修正用法
+/opt/artex/data/tools/ksubdomain enum -d geckoterminal.com -f sample.txt -o sample.out --silent -r 1.1.1.1
+# → 不再出现伪造答案

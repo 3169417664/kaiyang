@@ -1,0 +1,33 @@
+# swapnivo.org POST /api/transactions —— 原始 Postgres 外键约束错误原文回显（信息泄露 / 报错 oracle）
+# 原理：paymentMethodId 不做 UUID 格式校验，任意字符串参数化写入 INSERT；
+#       FK 约束报错未被捕获/脱敏，express errorhandler 默认行为把原文以 400 返回客户端。
+# 价值：错误文本泄露表名 transactions 与约束名 transactions_payment_method_id_payment_methods_id_fk；
+#       可作为后续报错型注入的现成 oracle；并暴露 payment_method_id 为 text、仅存在性 FK 校验。
+# 边界：实测该值为参数化字面量（' OR '1'='1 / pg_sleep(8) 返回逐字节相同的 145B 报错、无语法错误），此点本身不可注入。
+
+### 前置：任意已注册并登录的普通账号（实测 qb1793888046@example.com）
+POST /api/signin HTTP/2
+Host: swapnivo.org
+Content-Type: application/json
+
+{"email":"qb1793888046@example.com","password":"Str0ngPass!2026"}
+
+### 触发（paymentMethodId 塞非法字符串）
+POST /api/transactions HTTP/2
+Host: swapnivo.org
+Cookie: connect.sid=<sid>
+Content-Type: application/json
+
+{"cardType":"Amazon","cardValue":"25.00","cardCondition":"New","cardFormat":"Digital","cardNumber":"INJ-PROBE-7733","imageUrls":[],"paymentMethodId":"abc"}
+
+### 判据
+# HTTP 400 且 message 为：
+# {"message":"insert or update on table \"transactions\" violates foreign key constraint \"transactions_payment_method_id_payment_methods_id_fk\""}
+# ⇒ 原始 DB 错误回显成立（表名/约束名泄露）。
+# 对照：paymentMethodId 合法或缺省 → 200 创建成功（排除业务性拒绝）。
+# 注入探针（' OR '1'='1、pg_sleep(8)）→ 逐字节相同 145B 报错 ⇒ 参数化字面量，无拼接点。
+
+### 失败时的常见原因
+# 401/403：会话失效，重新 /api/signin 取 connect.sid。
+# 400 提示字段格式校验（如 "Invalid paymentMethodId"）：目标已补 UUID 校验，该 oracle 已修复。
+# body 业务字段不符枚举值被先拦：按站点实际 cardType/cardCondition/cardFormat 取值调整。

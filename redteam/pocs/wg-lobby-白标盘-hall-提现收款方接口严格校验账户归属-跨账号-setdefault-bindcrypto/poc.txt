@@ -1,0 +1,15 @@
+测试方法（可复用判型，≤8 发）：
+1) 取两个自有账号 A/B，各自 verifyWithdrawalPasswordV2 拿到自己的 withdrawalUUID（UUID 每次 verify 新发）。
+2) 判 setdefault：A 会话 POST /hall/api/finance/certify/setdefault {"id":"<B 的账户 id>","accountType":6}
+   - {"errorCode":41050,"code":0,"msg":"提现账号不存在"} = 归属校验存在（查询按 uid 过滤）
+   - {"code":1,"data":<id>} = 可跨账号（严重）
+   正控：A 操作自有 id 必须 code=1。
+3) 判 bindCrypto：A 会话 POST /hall/api/finance/certify/bindCrypto {...,"withdrawalUUID":"<B 的 UUID>"}
+   - {"errorCode":41050,"code":0,"msg":"提现密码验证失败"} = UUID 与 uid 绑定
+   关键对照：同一 B_UUID 由 B 会话发同形状请求应 code=1（证明 UUID 未过期，排除假阴性）。
+4) 判身份来源：A 的 token + x-object-id {"uid":"<B uid>","device":"<新UUID>"} 调 /hall/api/member/v2/user/info，正常返回 A 自己 username = 身份只认 token；再在 withdrawAccountInfo body 塞 uid/useridx=B，仍返回 A 的账户。
+5) 读侧：A 会话 withdrawAccountInfo {"withdrawAccountIds":["<B 的 id>"]} → accounts:[]（空集，按 uid 过滤）；自有 id → 返回。
+6) 注意：cashV3 在余额为 0 时对「自有/他人/不存在」id 返回完全相同的「用户提现资金不足」，余额校验先于账户解析，不能用作归属判据；如需彻底排除订单层 IDOR 必须用有余额的自有账户。
+
+影响口径：该族收款地址替换（bindCrypto+setdefault）是「会话本人账户内」的自助操作，缺少再认证（已有 finding 覆盖），但不构成跨账号资金劫持；不要把它报成「持任一会员会话即可替换任意用户收款方」。
+边界：仅用自有账号与自生成地址，不发起真实提现；副作用会新增自有提现账户（无删除接口）。

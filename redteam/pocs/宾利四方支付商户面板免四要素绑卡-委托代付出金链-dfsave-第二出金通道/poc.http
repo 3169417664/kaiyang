@@ -1,0 +1,10 @@
+前置：商户弱凭据验证（shanghu/123456，user_Login_checklogin.html，varification 验证码可 ddddocr）。登录后：
+1) GET /agent_Account_addBankcard_id_3.html 取 __hash__（会话内可反复重放，服务端不失效）。
+2) POST /agent_Account_addBankcard.html，体 id=3（编辑模式，0=新增）&b[bankname]=银行名&b[subbranch]&b[accountname]&b[cardnumber]&b[province]&b[city]&b[alias]&auth_type=0&__hash__ → {"status":1} 免四要素绑任意卡；auth_type=1 状态提升被拒 {"status":0}。
+3) 委托代付资金下发链路验证（独立于 saveClearing）：POST /agent_Withdrawal_dfsave.html，体 item[1][tkmoney]=100&item[1][bank]=<卡id>&item[1][extend][bankCode]=ICBC&item[1][extend][1]=户名&item[1][extend][1l]=卡号&item[1][extend][1l']=支行&password=<支付密码>&auth_type=0&__hash__ → {"info":"委托结算提交成功！","status":1,"url":""}，真实扣余额（金额+3 元手续费/笔，非幂等可连发，__hash__ 同 token 重放不失效），收款卡取商户在档卡（GET /agent_Withdrawal_dfapply.html 取 __hash__ 与在档卡 value）。
+4) 验证回显：GET /agent_Withdrawal_payment.html 新单 w_id=<n>（商户ID/金额/手续费3.0000/银行 支行 卡号|户名/未处理）；GET /agent_Index_main.html 余额逐笔 -103（实测 38953.39→38644.39→38541.39，w_id=12/13）。
+5) 状态推进：POST /agent_Withdrawal_dfPassBatch.html id=<w_id>&password=<支付密码> → 商户身份恒 {"status":0,"msg":"审核失败！"}——状态推手在 admin 会话侧，确认「提交」与「审核」权限分层。
+附：agent_Withdrawal_payment.html 泄露全部历史资金下发链路验证单（他户卡号+姓名）。
+判据：dfsave 返回 status:1 + payment 列表出现新单 + main 页余额递减三者齐备才算成立；仅返回 status:1 无余额变动记 unconfirmed。
+失败常见原因：__hash__ 缺失或取自非 dfapply 页（回 status:0）；支付密码错（回支付密码错误）；未先绑在档卡导致 item[1][bank] 无效；会话过期需重新登录。
+修复建议：代付/提现提交增加四要素核验或人工双录审核+阈值风控；__hash__ 改一次性并做幂等；支付密码与登录密码分离并强制复杂度；历史单明细对商户脱敏卡号/姓名。

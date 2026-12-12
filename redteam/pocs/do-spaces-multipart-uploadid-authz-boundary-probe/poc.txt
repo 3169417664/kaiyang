@@ -1,0 +1,53 @@
+# DO Spaces / Ceph RGW 匿名 multipart 边界（含 part 语义判定 · 2026-11-06 终版）
+
+## 适用条件
+- 已确认目标桶匿名放行 `ListMultipartUploads`（`GET /?uploads` → 200 + `<ListMultipartUploadsResult>`）。
+- 想判断「拿到窗口内真实 UploadId 后能做什么」，或判断「分片读能否绕过对象级 403」。
+- 前提纪律：只发只读探针；**绝不能用真实 uploadId 发 Abort/Complete**（破坏生产备份）。
+
+## 三步判定（零凭据、只读、无副作用）
+
+```bash
+B=https://<bucket>.<region>.digitaloceanspaces.com
+K=test/.cache/metrics-index.json       # 选一个匿名可读对象做对照
+P=backup/pg_db/2026/11/06/xxx.sql.gz   # 受保护对象
+
+# 0) 列表面
+curl -s -o /dev/null -w 'uploads %{http_code}\n' --noproxy '*' "$B/?uploads&prefix=backup/"
+
+# 1) 写面（应在 upload 解析前就被匿名鉴权拒绝）
+curl -s -o /dev/null -w 'UploadPart %{http_code}\n' -X PUT  --data x "$B/$K?partNumber=1&uploadId=FAKE"
+curl -s -o /dev/null -w 'Complete   %{http_code}\n' -X POST --data '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"abc"</ETag></Part></CompleteMultipartUpload>' "$B/$K?uploadId=FAKE"
+curl -s -o /dev/null -w 'Abort      %{http_code}\n' -X DELETE "$B/$K?uploadId=FAKE"
+
+# 2) 【关键】part 语义判定：对匿名可读对象加 partNumber，看是否返回整对象
+curl -s -o /dev/null -w 'objPN0 %{http_code} %{size_download}\n' --noproxy '*' "$B/$K?partNumber=0"
+curl -s -o /dev/null -w 'objPN1 %{http_code} %{size_download}\n' --noproxy '*' "$B/$K?partNumber=1"
+curl -s -o /dev/null -w 'plain  %{http_code} %{size_download}\n' --noproxy '*' "$B/$K"
+
+# 3) 受保护对象对照：partNumber 与 plain GET 是否同一闸门
+curl -s -o /tmp/pn.xml  -w 'protPN1 %{http_code}\n' --noproxy '*' "$B/$P?partNumber=1"
+curl -s -o /tmp/pl.xml  -w 'protGet %{http_code}\n' --noproxy '*' "$B/$P"
+# 两者响应体归一化（去 RequestId/HostId/时间）后逐字节比较
+```
+
+## 判据表
+| 现象 | 含义 |
+|---|---|
+| 写类 `?uploadId=FAKE` → 403 AccessDenied | 匿名写面关闭：无法 UploadPart/Complete/Abort，即便拿到真实 uploadId 也不能注入/接管/中止备份 |
+| `GET /key?uploadId=FAKE` → 404 NoSuchKey | 读路径已过桶读鉴权、仅 upload 解析失败（但见下条：ListParts 只回元数据） |
+| **可读对象 `?partNumber=0/1/2` → 200 且 size 与 plain GET 相同** | **该实现根本不实现 part 级返回语义 → 「?uploadId&partNumber 读分片字节」路线整体不成立，直接放弃** |
+| 受保护对象 `?partNumber=1` 与 plain GET 同 403 且响应体逐字节相同 | 分片读与对象 ACL 同一闸门，不存在独立分片读通道 |
+| 可读对象 `?partNumber=N` 返回约 1/份数 的长度 | 才有进一步评估价值（少见，需再验是否可跨对象套用） |
+
+## 2026-11-06 实测结论（该端点）
+- `GET /?uploads&prefix=backup/` → 200 空 `<ListMultipartUploadsResult>`（非窗口期）。
+- PUT `?partNumber=1&uploadId=FAKE` / POST Complete / DELETE Abort → 全 403 AccessDenied。
+- 匿名可读对象 `?partNumber=0/1/2` → 全 200、均返回完整 53633B 对象（= plain GET），**无 part 语义**。
+- 受保护备份对象：plain / HEAD / Range / `?partNumber=1` / CDN 端点 → 全 403，响应体归一化后逐字节相同。
+- 结论：即使在上传窗口内匿名抓到真实 uploadId，`GET /key?uploadId=X` 也只是 ListParts（分片 **元数据** XML：PartNumber/Size/ETag/LastModified，不含字节），叠加无 part 语义，**分片拼库路线证伪**，无需再等窗口。
+
+## 误判提醒
+- 404 与 403 的差别：403=鉴权层拒绝；404 NoSuchKey=已过鉴权、仅对象/上传不存在。但 404 不代表能读到分片字节。
+- 用真实 UploadId 做 Abort/Complete 是破坏性动作，禁止用于验证。
+- 全程 `curl --noproxy '*'` 直连，以响应体 S3 XML 与 Content-Length 为准，不要只信状态码。

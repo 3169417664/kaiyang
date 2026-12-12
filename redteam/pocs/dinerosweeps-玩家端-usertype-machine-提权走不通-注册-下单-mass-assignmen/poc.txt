@@ -1,0 +1,11 @@
+## 结论（已实测证否）
+1. **注册 mass assignment 无效**：`POST /api/v1/user/sign-up` 的 DTO 只认 firstName/lastName/email/password/dob/terms，`userType:"Machine" / machineId / storeId / isMachine / signInType / role` 全部被静默丢弃（200 建号 userId=24，但 GET /api/v1/user 读回 userType=null、machineId=null、storeId=null、signInType="NORMAL"）。
+2. **下单 body 级提权无效**：`POST /api/v1/payment/gateway/deposits {packageId:4,paymentType:...}` 无论 paymentType=card/xxpay、加 providerCode/methodKey/machineId/userType，均 400 `This payment method is not available.`（带 XXPay/Dollarpay 商户头也一样）。
+3. **玩家 API 没有任何机器路由**：/api/v1/machines*、/machine-hierarchy、/stores、/user/machine(s)、/user/link-machine、/user/join-machine、/user/switch-machine 全部 Express 404 `Cannot GET ...`。
+4. **前端 isMachine 是假的**：chunk 模块 83193 里 `isMachine` 由 useAuth().authenticated 推导（`n ? {isMachine:!0} : {isMachine:!1}`），与 userType 无关；它调用的 `GET /api/v1/payment/machine-deposit-config` 对任意登录用户都返回 {"normalDepositsEnabled":true,"methods":[{"key":"card","providers":["coinflow","dollarpay","xxpay"]}]}，所以前端会显示 XXPay 选项，但后端仍按 DB 账号判定拒绝。
+
+## 唯一理论上的写入面
+`POST /api/v1/user/login` 响应体带 `userType/machineId/storeId/lastLoginMachineId`，说明模型存在；写入侧只出现在 admin 后台（machine admins 创建字段 adminUsername/password/machineId/fundingMode/prepaidBalance、users/list 的 machineId 绑定），而 admin.dinerosweeps.com 的 Postgres(127.0.0.1:5433) 处于 ECONNREFUSED，无法验证。
+
+## 复现
+见 verified_note 与 signup_mass.py（mail.tm 需走平台代理，目标站需 --noproxy）。

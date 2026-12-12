@@ -1,0 +1,79 @@
+## 结论
+api.<bank> 的 PSD2 网关（Spring Boot WebFlux + springdoc-openapi + Swagger UI，Akamai 前置）文档面全部匿名可读：
+- `GET /v3/api-docs` → OpenAPI 3.1 全文；
+- `GET /swagger-ui/index.html` → 交互 UI；
+- `GET /v3/api-docs/swagger-config` → 文档分组名。
+泄露内部组件名/用途/版本与鉴权设计（BearerAuth JWT + 自定义头 x-<client-id>）。
+本例 paths 仅 `/__fallback__` 骨架，未泄漏业务端点；业务路径 404 的错误体还会二次回显内部应用名。故评低危。
+
+## 前置
+- 目标主机公网可解析（本例 Akamai 前置，23.35.148.x）；零账号 / 零 Cookie / 零 Token。
+- UA：桌面 UA 亦可；若边缘按 UA 拦，用 `okhttp/4.12.0` 或 iPhone Safari UA。
+- 请求间隔 2–3s（实测 6–8s 更稳）；本机挂 HTTP 代理/fake-ip 时 curl 必须 `--noproxy '*'`。
+- 未注入任何 gw-app-key 等业务密钥，只做无凭据读取。
+
+## 复现（4 条 curl）
+
+### 1) 一击定性
+```bash
+curl -sk --noproxy '*' -D - -o docs.json -A 'okhttp/4.12.0' \
+  'https://api.<BANK_DOMAIN>/v3/api-docs'
+```
+期望：`HTTP/2 200`、`content-type: application/json`、JSON 可解析。本例回显（约 630B）：
+```json
+{"openapi":"3.1.0",
+ "info":{"title":"gbr-snisnis-sniproxy","description":"PSD2 API Gateway - Proxy para CCME","version":"1.0.0-SNAPSHOT"},
+ "servers":[{"url":"https://api.<BANK_DOMAIN>"}],
+ "paths":{"/__fallback__":{"get":{"tags":["fallback-controller"],"operationId":"fallback"}}},
+ "components":{"parameters":{"x-santander-client-id":{"name":"x-santander-client-id","in":"header","description":"Santander Client ID"}},
+   "securitySchemes":{"BearerAuth":{"type":"http","scheme":"bearer","bearerFormat":"JWT"}}}}
+```
+
+### 2) Swagger UI 可交互
+```bash
+curl -sS --noproxy '*' -o ui.html -w '%{http_code} %{size_download}\n' \
+  'https://api.<BANK_DOMAIN>/swagger-ui/index.html'
+```
+期望：`200 5114`，body 含 `<!-- HTML for static distribution bundle build -->` 与 `<title>Swagger UI</title>`。
+
+### 3) 文档分组
+```bash
+curl -sS --noproxy '*' 'https://api.<BANK_DOMAIN>/v3/api-docs/swagger-config'
+```
+本例回显：
+```json
+{"configUrl":"/v3/api-docs/swagger-config",
+ "urls":[{"url":"/v3/api-docs/API Gateway","name":"API Gateway"},
+         {"url":"/v3/api-docs/api-web","name":"api-web"}]}
+```
+分组 url 含空格，取文档时要 URL 编码（`/v3/api-docs/API%20Gateway`）。
+本例两组实测 paths 为空骨架（API Gateway 仅 /__fallback__，api-web 无业务路由）。
+
+### 4) 阴性对照：业务路径不可达 + 错误体二次泄露内部应用名
+```bash
+curl -sS --noproxy '*' 'https://api.<BANK_DOMAIN>/v1/accounts?gw-app-key=<任意值>'
+```
+本例回显：`HTTP/2 404`
+```json
+{"errors":[{"code":"404","description":"No static resource v1/accounts.",
+  "message":"<epoch>-gbr-snisnis-sniproxy-org.springframework.web.reactive.resource.NoResourceFoundException-No static resource v1/accounts. in /v1/accounts"}]}
+```
+要点：业务面不可达（不要把它当接口未授权），但 WebFlux 异常 message 再次回显了内部应用名 `gbr-snisnis-sniproxy`。
+
+## 判据（全过才算成立）
+1. `/v3/api-docs` 200 且 JSON 含 `openapi` / `info` / `paths` 三键；
+2. `/swagger-ui/index.html` 200 且含 Swagger UI 标记；
+3. 全程无 Authorization / Cookie；
+4. paths 若只有 `/__fallback__` 之类骨架 → 仅信息泄露，不要报「接口未授权/业务端点暴露」。
+
+## 常见失败原因
+- 本机挂 HTTP 代理/fake-ip 未加 `--noproxy '*'` → 代理页伪造 200/假 JSON（本类第一误报源）。
+- Akamai 按 UA 拦截 → 换 `okhttp/4.12.0` 或 iPhone Safari UA，间隔 ≥3s（偶发 TLS reset，curl 退出码 000 时重试）。
+- Spring Boot 配了 context-path → 需带前缀（`/<app>/v3/api-docs`）。
+- 边缘按路径 deny-list 拦：表现为 404 + `content-length: 0` 的空响应（真 404 通常有 HTML/JSON 体），
+  可试 Tomcat 矩阵参数 `;x` 绕过（见 kb 1360）。
+
+## 价值与边界
+- 可直接确认内部组件名/版本/用途、鉴权方案与自定义头名，为后续伪造 `x-<client-id>` 类头、
+  推断 JWT 签发方、定位 PSD2 业务面提供线索。
+- paths 只有骨架时无业务数据价值，按信息泄露低危处理；错误体泄露内部应用名可作同一族低危旁证。

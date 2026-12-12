@@ -1,0 +1,91 @@
+# 交易所子账户划转：金额符号未校验（负数绕过可用余额闸门）
+
+## 结论一句话
+POST /asset/sub_account/transfer 对 amount 未做 >0 校验；可用余额检查为 `balance < amount` 形式，
+负数可穿过该闸门进入更深层账务逻辑并抛未捕获异常（HTTP 500 原始 Spring 错误体）。
+**本次未产生任何账本变动** → 输入校验缺陷，非可直接见血的资金漏洞。
+
+## 前置
+- 任意已登录账号会话：`x-token`、`x-au-token`、`x-platform: PC`
+- 两个子账户的真实 accountId / accountType / accountIndex（从 /user/account/sub_account/query 取）
+  - 实测形态：`{"accountId":"<ID_SPOT>","accountType":1,"accountIndex":0}`、`{"accountId":"<ID_FUTURES>","accountType":3,"accountIndex":0}`
+- 可用余额 0 也可复现
+
+## 对照实验（2026-11-10 17:18–17:20 UTC）
+同一端点、同一八字段、同一对子账户，唯一变量 = amount。
+本机经平台出口 `--proxy http://127.0.0.1:13131` 访问目标，工具 curl，自建账号会话。
+
+### 0) 取端点参数
+```
+GET /user/account/sub_account/query
+Headers: x-token: <CTOKEN> / x-au-token: <AUTOKEN> / x-platform: PC
+
+HTTP 200
+{"code":"0","data":[
+  {"accountId":"<ID_SPOT>","accountType":1,"accountIndex":0},
+  {"accountId":"<ID_FUTURES>","accountType":3,"accountIndex":0},
+  ...
+]}
+```
+
+### 1) 正控：amount=0.00000001
+```
+POST /asset/sub_account/transfer
+Content-Type: application/x-www-form-urlencoded
+
+amount=0.00000001&token_id=USDT&from_account_id=<ID_SPOT>&from_account_type=1&from_account_index=0&to_account_id=<ID_FUTURES>&to_account_type=3&to_account_index=0
+```
+```
+HTTP 200
+{"code":"7040004","msg":"Insufficient account balance","data":null,"succ":false}
+```
+判据：字段契约正确，请求已正常进入业务层余额校验。
+
+### 2) 变量：amount=-1
+```
+POST /asset/sub_account/transfer
+Content-Type: application/x-www-form-urlencoded
+
+amount=-1&token_id=USDT&from_account_id=<ID_SPOT>&from_account_type=1&from_account_index=0&to_account_id=<ID_FUTURES>&to_account_type=3&to_account_index=0
+```
+```
+HTTP 500
+{"timestamp":"2026-11-10T17:19:03.189+00:00","status":500,"error":"Internal Server Error","path":"/asset/sub_account/transfer"}
+```
+判据：未出现业务错误码（704xxxx），而是容器级未捕获异常 → 服务端未做金额符号校验。
+若服务端有 `amount > 0` 的显式校验，此处应返回业务码而非 500。
+
+### 3) HPP：重复 amount
+```
+amount=0&token_id=USDT&from_account_id=<ID_SPOT>&from_account_type=1&from_account_index=0&to_account_id=<ID_FUTURES>&to_account_type=3&to_account_index=0&amount=-1
+```
+```
+HTTP 500
+{"timestamp":"2026-11-10T17:19:52.826+00:00","status":500,"error":"Internal Server Error","path":"/asset/sub_account/transfer"}
+```
+判据：重复参数同样打到异常路径，没有干净的参数校验拒绝（普通 `@RequestParam` 单值绑定在 Spring 下通常不会 500，
+说明此处取的是 values/最后一个值或直接进 BigDecimal 运算）。
+
+## 账本对账（三次动作后，必须做，否则会误报资金漏洞）
+```
+GET /asset/get?id=balance
+→ {"total":"0","free":"0","locked":"0"}
+
+GET /asset/queryBalanceFlowByFlowType?bizType=2&account_id=<ID_SPOT>&limit=20
+→ {"total":0,"rows":[],"hasNext":false}
+
+POST /asset/sub_account/transfer/available  (SPOT)     → {"code":"0","data":"0"}
+POST /asset/sub_account/transfer/available  (FUTURES)  → {"code":"0","data":"0.00000000"}
+
+GET /asset/futures/info?accountId=<ID_FUTURES>
+→ marginBalance / walletBalance / availableBalance 全 "0.00000000"
+```
+全部为零且无新增流水 → 本次动作未造成资金变动。
+
+## 定级与后续
+- 定级 low：输入校验缺陷 / 服务端异常，未穿透到账本。
+- 可继续试探的相邻面（未测，勿直接写成实锤）：
+  - `to_amount` / 手续费字段是否同样接受负数
+  - 大精度（1e-18、超长小数）与溢出（amount=1e309、0x 前缀）
+  - 500 响应体在 debug/非生产环境是否带栈（当前仅返回通用体，无栈泄露）
+- 复现产物（原环境）：`/opt/artex/data/tasks/264/i23889/varA_20261111-011857.txt`、`varB_20261111-011948.txt`、`varC_20261111-012014.txt`

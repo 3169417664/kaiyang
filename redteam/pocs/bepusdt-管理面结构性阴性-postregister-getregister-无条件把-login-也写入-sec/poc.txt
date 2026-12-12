@@ -1,0 +1,27 @@
+源码结构（tag v1.23.6，commit eeb7ac1，与 main HEAD 一致）：
+
+1) app/router/router.go PostRegister / GetRegister：
+   authRoute[route] = checkAuth
+   secureRoute[route] = struct{}{}   // 无条件写入，不受 checkAuth 影响
+   ⇒ PostRegister(authRtr, "/login", false, ...) 的 login 同样进 secureRoute。
+
+2) sessionAuth() 判定顺序【先 secureRoute 后 authRoute】：
+   命中 secureRoute 且 session 的 admin_secure != true → ctx.JSON(403, {"code":403,"msg":"unauthorized access"}) + Abort
+   ⇒ 走不到 authRoute 的 admin_token 分支，更走不到 handler。
+   ⇒ 无 admin_secure 会话时，管理面每条路由（/api/auth/* 5 条、/api/conf/* 10 条、/api/wallet/* 4 条、
+     /api/order/* 6 条、/api/rate/* 4 条、/api/dashboard/home）一律 403/40B，没有白名单例外。
+
+3) 唯一拿 admin_secure 会话的途径 —— engine.NoRoute(noRoute())：
+   if ctx.Request.URL.Path == model.GetC(model.AdminSecure) {
+       session.Set(conf.AdminSecureK, true); session.Save(); ctx.Redirect(302, "/#/login")
+   }
+   ⇒ 只要知道 10 位随机安全入口路径，一条 GET 就白拿 session。
+
+4) 安全入口不可推导（0 请求即可排除「站点名派生口令」这类假设）：
+   app/model/conf.go ConfInit: secure = "/" + hash[:10]; username = hash[10:20]; password = hash[20:30];
+   hash = sha256(md5(now)) 的 hex，bcrypt(password) 入库。
+   app/cmd/reset.go 重置: entrance = "/" + hash[10:20]。
+   ⇒ 用户名/口令/入口都是 10 位随机 hex 子串，与域名、站点名、年份无关。
+
+5) 一旦拿到 secure 会话，/api/auth/info（源码 GetRegister(authRtr,"/info",true)）会零成本回吐 admin_username 明文，
+   把 login 从「猜账号+口令」降为「只猜口令」；/api/conf/{get,gets} 则是目标④（订单/通道配置）的直接读写面。

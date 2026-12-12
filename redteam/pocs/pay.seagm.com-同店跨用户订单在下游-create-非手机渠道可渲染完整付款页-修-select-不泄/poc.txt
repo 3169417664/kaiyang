@@ -1,0 +1,25 @@
+# 关键响应片段
+## /select?trade_id=95523710&mch_code=seagm (200, 170243B)
+"item_id":"478-3387","item_name":"PSN Card 1000 Baht TH","item_variant":"Available"
+var clientData = {"user":{"id":7056558,"name":"OPPO-TH-New"},"tradePayAmount":"1019.7","currencyTrade":"THB","trade_id":95523710,...}
+
+## /create?mch_code=seagm&trade_id=95523710&pay_method_id=551 → 302
+Location: https://pay.seagm.com/seagm/process?mch_code=seagm&trade_id=95523710&pay_method_id=551&flag=offline&use_balance=0
+
+## /seagm/process → 200 (39572B)
+<span class="pid">P95523710</span>
+<span class="name">PlayStation Network Card (TH)</span>
+<span class="sku">PSN Card 1000 Baht TH</span> <span class="qtt">&times; 1.00</span>
+<b class="acc">0633881987</b> <b class="holder">Kaleoz Interactive Co., Ltd.</b>
+<span class="pri total">THB <b>1,019.70</b></span>  Pending Payment
+
+## 渠道分类（oppo-thb THB 店铺 /select 可见）
+- 手机门禁：953/954/955/956/1429（mobile=y）；skrill 993、paysafecard/smart2pay 84 同样 200 2672B KYC
+- 非手机、无门禁：934 ShopeePay/AirPay（302 pay.airpay.in.th/h5pay/pay?...order_id=S-<trade>）、942 TripleA（200 1917B confirm 表单，POST /create 带 trade_id&user_id=7056558&password=）、551 KBANK(Kaleoz offline)、552 SCB(Kaleoz)
+
+## PII 阴性
+marker 邮箱（每次建单自填）与 email 正则在 /select、/create、/seagm/process 全部 0 命中；无 CustomerEmail/CustomerName/phone/address/playerid。
+
+## 附带观察
+- 付款页 “My Orders” 深链 mini.seagm.com/oppo-thb/orders/<uuid> 中的 uuid 经 /api/store/order-detail 解析回**会话自身**订单（id=95526293），不是目标 trade 的 uuid → 未形成跨单 uuid 泄露。
+- 记录代理固定节点 GW-01 对 mini.seagm.com 持续 TLS EOF，需 --noproxy 直连；create-order 在 18:08 后稳定回 {"errcode":0,"message":"Create payment error"}（上游瞬态，需复核）。

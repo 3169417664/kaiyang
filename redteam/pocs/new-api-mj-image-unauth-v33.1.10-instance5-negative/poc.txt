@@ -1,0 +1,38 @@
+# 第五实例族：SHELL-API v33.1.10 定制 fork（209.236.112.246:3000）
+
+> 与 kb#661（首例 v33.2.7 fork）同源同缺陷，本条补充：**v33.1.10 fork 仍未修**，且该实例的三项落地前置全部缺失。判据与源码解释以 kb#1293 为准。
+
+## 指纹
+- `GET /api/status` → 200 / 6242B：`version=v33.1.10`、`instanceId=KkYwL9qMoR6qJgd13798F84b7a38429d84A89aD03bEf3048`、`MidjourneyEnabled=True`、`turnstile_check=true`、`CaptchaCheckEnabled=false`、`PasswordRegisterEnabled=false`、`RegisterEnabled=true`
+- 响应头：`X-Shellapi-Request-Id: <epoch+随机>`（区别于 new-api 的 `x-oneapi-request-id`）
+- 401 鉴权信封为英文 `Invalid token` + `type":"shell_api_error"`（117B），**不要绑定字节数**
+
+## 复现（照着打）
+```bash
+B=http://209.236.112.246:3000
+curl -s -m 8 -o /dev/null -w '%{http_code} %{size_download}\n' "$B/mj/image/1"            # 400 37
+curl -s -m 8 -H 'Authorization: Bearer sk-INVALIDPROBE' -o /dev/null -w '%{http_code} %{size_download}\n' "$B/mj/image/1"   # 400 37（resp_hash 同）
+curl -s -m 8 -o /dev/null -w '%{http_code} %{size_download}\n' "$B/mj/task/1/fetch"       # 401 117
+curl -s -m 8 -o /dev/null -w '%{http_code} %{size_download}\n' "$B/mj/mj/image/1"         # 400 37
+curl -s -m 15 "$B/api/pricing" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(len(d),sum(1 for m in d if str(m["model_name"]).startswith("mj")))'   # 38 0
+```
+
+## 落地前置核查（本实例全缺）
+| 面 | 实测 | 结论 |
+|---|---|---|
+| MJ 通道 | `/api/pricing` 200/38507B，38 模型，mj_* = 0 | 未启用，产不出 mj_id |
+| 自助枚举 | `/api/mj/self`、`/api/task/self` → 401/158B AUTH_REQUIRED；`/api/mj/task/self`、`/api/mj/config`、`/api/mj/pricing`、`/api/status/mj` → 404 | 匿名无从拿 mj_id |
+| 写入面 | `POST /mj/notify` → 200/**3257B SPA 回落**（=未注册）；`POST /mj/submit/imagine`、`POST /mj/task/list-by-condition`、`GET /mj/task/1/image-seed` → 401/116-117B | 无匿名写 ImageUrl，SSRF 升级路径不成立 |
+| 候选 mj_id | 0741798445574458 / 14001929738841620 / 1788200000000000000 / 1790000000000000000 / 1792000000000000000 → 全 400/37B | 库内无任务 |
+| 自建身份 | `POST /api/user/register` → 85B「Password registration is disabled by the administrator.」；`POST /api/user/login`、`GET /api/verification` → 55B「Turnstile token is empty.」 | 无注册/登录路径 |
+
+## 注入面（阴性）
+id 变体 `0 / abc / 1.5 / -1 / 1' / 1 OR 1=1 / 1) / 大数 / UUID / 1.png / 1e3` 全部 400/37B，无 SQL 报错、无 500、形态无差异 ⇒ 参数化查询，无二次注入。
+
+## 判据速查（本族新增）
+- 版本指纹读 `GET /api/status` 的 `version`；401 信封含 `type":"shell_api_error"` 而非 `new_api_error` → SHELL-API 定制 fork。
+- 路径穿越型 id（`..%2f..%2f`）会命中 SPA 回落 200/**3257B** 而非 400，属 gin 路径清洗后的路由不匹配，不是文件读取。
+- `MidjourneyEnabled=true` 只是前端开关，**不能**作为 MJ 通道启用判据；必须以 `/api/pricing` 的 mj_* 计数为准。
+
+## 结论
+structural 成立（匿名越过 TokenAuth + 无归属校验）、影响未落地，据实 **medium**。不做进一步利用投入；若后续该实例启用 MJ 通道（pricing 出现 mj_*）或出现可写 ImageUrl 的面，再按 kb#1293 第二实例族的取图步骤升级验证。

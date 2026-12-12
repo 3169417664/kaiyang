@@ -1,0 +1,5 @@
+实测矩阵（脚本 /opt/artex/data/tasks/18/i2098/probe*.py，私钥 /opt/artex/data/tasks/18/i2091/common_priv.der）：
+1) checkSceneUser.do POST JSON：uid=70433115（eris oracle 坐实的真实注册用户）→ 200 {"code":200,"message":"成功","data":false}；uid=任意数字（1/2/70433116/99999999）同样 200/data:false；uid=手机号串 → 10001。无 sign 头/坏 sign/错位 sign/好 sign 四组对照响应字节级一致 ⇒ sign 头在该接口完全不参与校验，且任意数字 uid 均被接受、无用户身份数据回显。
+2) 其余 userCenter .do（insertLoginInfo/refresh/logout/forget/operatorPhoneVerify/checkVersion/wachatLogin）form+JSON 全部 400 whitelabel（wachatLogin 500），checkLoginDevice/getHost 仅回 code:0 无数据。
+3) picVerify.do：真实注册手机号 13912345678 与假号 13800138000 响应完全一致（50001）；md5 规则（sendMsg/sendVoice/picVerify URL 源、大小写、flag 1/2/N/缺省、phone 参数名）、签名串（query 字典序/完整 URL/md5-only）、GET/POST form、Host user/orion 互换（user→502）全维变体均恒 50001 ⇒ 50001 与 unionId 真伪、签名正确性、md5 规则均无关，是该验证服务的固定业务拒绝（疑似功能下线/需前置状态）。
+证伪条件：若某变体出现非 50001 且含 id/bgPic/ttl 数据，则上述结论作废。

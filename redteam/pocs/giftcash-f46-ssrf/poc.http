@@ -1,0 +1,1 @@
+POST aioPostHandler {serviceName:"gcPythonApi",method:"callPythonApi",argsObj:{endpoint:"/jrjModelRegistry/searchModels",body:{}}} -> 201 [{"modelName":"simple_class_df","s3Url":"gc-model-registery/simple_class_df__v1.1.pkl.zip"},...]；endpoint:"/ping" -> 500 "API call failed after 5 attempts (last base: http://10.252.0.4:9996 key: 57672689-...): HTTP error! Status: 405"。

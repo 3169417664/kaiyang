@@ -1,0 +1,8 @@
+判据（siteCode=2958，API 主机 *.4nwka1.top，61 发串行）：
+1) 头名特异：/hall/api/<随机不存在叶> + 任意头 → 404/36B {"error_msg":"404 Route Not Found"}；换成 X-Claim-Token:<任意值> → 200/99B {"code":0,"err_code":41000,"time":0,"version":"","msg":"Operaten Failed(error: <hex>)"}。近似头名 X-Claim-Token-Id 不触发。
+2) 短路先于路由：随机叶也 200，证明在网关层拦下，未进任何业务 handler；故正常请求上的 x-env-go-biz-* 注解头整组消失只是「没到业务层」，不是「换了一个上游」。
+3) 值零梯度：base64 JSON{uid/userIdx/siteCode}、32hex.32hex 票据、342B/4096B 超长 base64、JWT 三段式、1 字节 "x" 全部同 99B 同结构，无 uid/claim/user/order 字段回吐，无 err_code 迁移。
+4) 值为边缘自生成：msg 内 "error: <hex>" 恒等于同响应 X-Trace-Id（3/3 逐字符相等），头值从未被解析。
+5) 空值不触发（"" 走正常上游）；作用域是整个 /hall/ 前缀（/hall/<rand>、/hall/api/<rand>、/hall/gameApi/v1/... 均 99B），无 /hall 前缀不触发。
+6) 非缓存投毒：X-Cache-Status 恒 MISS、Cache-Control: no-cache、X-SAAS-SERVER-ID 每发不同；带头后连读 4 次均回到正常 2732B。
+结论：这是边缘层对特定头的 fail-closed 统一错误信封（很可能是有意拦截/丢弃该头），无信息泄露、无鉴权变化、不可作越权原语。后续遇到同站群不必再在这条头上投入。

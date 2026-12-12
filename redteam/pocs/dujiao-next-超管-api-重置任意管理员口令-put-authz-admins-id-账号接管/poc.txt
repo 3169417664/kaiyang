@@ -1,0 +1,5 @@
+已持超管 JWT 时：
+1) 列表：GET /api/v1/admin/authz/admins → data 数组含 id/username/is_super/totp_enabled
+2) 重置任意管理员口令：PUT /api/v1/admin/authz/admins/{id}，body {"password":"<新口令>","username":"<该账号用户名>"} → 200 status_code=0
+3) 验证：POST /api/v1/admin/login {"username":"<目标>","password":"<新口令>"} → status_code=0
+SPA bundle（index-cs-*.js）grep "authz/admins" 可见全部相关 API：create=post /admin/authz/admins、update=put /admin/authz/admins/{e}、resetAdmin2FA=post /admin/authz/admins/{e}/2fa/reset。所有路径真实前缀为 /api/v1。

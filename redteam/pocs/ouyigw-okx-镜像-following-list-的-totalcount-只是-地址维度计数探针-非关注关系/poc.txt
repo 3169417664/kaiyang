@@ -1,0 +1,32 @@
+## 目标与接口
+宿主 www.ouyigw.kim（OKX 官网服务端镜像）
+GET /priapi/v1/holder-intelligence/cluster/following/list?chainId=1&walletAddress=<addr>&pageNum=1&pageSize=10
+无 Cookie / 无 Authorization / 无签名头即可访问。
+
+## 实测语义（6 发，直连 --noproxy，串行 ≥5.3s）
+| 地址 | 来源 | 响应 |
+|---|---|---|
+| 0xad354cfbaa4a8572dd6df021514a3931a8329ef5 | 落盘 cluster/info，Rank-2 whales+topHolder，从未使用 | 200 / 82B / sha16=2ee25e48a0a7cd9b / code:3 no more data |
+| 0xe1940f578743367f38d3f25c2d2d32d6636929b6 | Rank-3 | 200 / 82B / 同 sha / code:3 |
+| 0xd54f23be482d9a58676590fca79c8e43087f92fb | Rank-5 | 200 / 82B / 同 sha / code:3 |
+| 0x98c23e9d8f34fefb1b7bd6a91b7ff122f4e16f5c | Rank-10 | 200 / 82B / 同 sha / code:3 |
+| 0x37305b1cd40574e4c5ce33f8e8306be057fd7341 | Rank-1 children[0]，本任务从未写入 | 200 / 130B / sha16=b460293d807ee81e / code:0 totalCount=1 clusterList=[] |
+| 0xe446d1422af83ac65fe9c22ac4ae1ca5b1f039e8 | 本任务 11:36:49 写入 1 条 clusterId=29906415 | 200 / 130B / 同 sha / code:0 totalCount=1 clusterList=[] |
+
+## totalCount 语义已双向钙实
+- 写 1 条 → totalCount=1（本任务 0xe446d142）
+- 写 4 条 → totalCount=4（i139916 / finding 3790 的 0x7f0fb914015bd105b22475be260a188eb0c67b69）
+- 从未写入 → code:3 no more data
+即 totalCount = 该 walletAddress 的关注记录条数，身份完全不参与，服务端确实按入参地址查表。
+
+## 为什么不能当「跨用户读取关注关系」上报
+1. clusterList 在所有 code:0 响应中恒为 []，从未返回过一条关注对象（clusterId/clusterName/时间）明细。
+2. 信息量上限 = 一个布尔位（有/无记录），totalCount 实测只出现过 0 与 1。
+3. 覆盖 128 个真实持币地址（100 个 cluster 的全部 children），仅 1 个有记录，命中率 1/128。头部 whales 地址（持币数十亿美金）全无记录，不符合活跃平台真实用户关注行为；更像平台预置运营数据或历史遗留测试写入。
+4. 不能排除写入污染以外的解释，但已用时间线排除「本任务写入污染」：0x37305b1c 的 totalCount=1 在 2026-11-13 10:35:33 即存在（i138892/raw/B1_following.body，同一 sha16），而本任务唯一 follow 写入发生在 11:36:49，晚 70 分钟；且全盘所有 follow POST 请求体中的 walletAddress 只有 0xe446d142 一个。
+
+## 未测边界
+自铸 DEX JWT（GET /priapi/v1/dx/market/user/sign → personal_sign → POST /dx/market/user/login）后重读该接口，clusterList 是否会被 token 身份填充、是否与入参地址不符 —— 未执行，属未测。若要继续这个方向，应走「token 身份 A 读地址 B」的错配维度，而不是继续扩地址。
+
+## 结论
+该接口的真实缺陷是**零凭据的地址维度布尔探针**（可判定任意链上地址是否关注过俱乐部，且可被匿名写入污染，见 finding 3790），属低危。不要据此声称拿到真实用户关注关系。

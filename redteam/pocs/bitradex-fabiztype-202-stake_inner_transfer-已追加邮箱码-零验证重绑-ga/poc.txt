@@ -1,0 +1,25 @@
+# 2026-11-15 复核：BitradeX stake inner-transfer 的邮箱门
+
+## 结论
+KB650（11-13，19 户 27.7 万 USDX 全额搬出）依赖的「零验证重绑 GA + faBizType=202 铸 fid + /v1/stake/inner-transfer」链，在 11-15 的现网上对**已绑定邮箱**的账户全部失效：202 的 faItems 多出一项 `{"msgType":"STAKE_INNER_TRANSFER","validateItemType":0}`（邮箱码），而 getFaResult 会依次校验 GA(1305) → 邮箱码(1304) → 码值(1307)。
+
+## 实测分布（48 个 ECOLOGY>100 USDX 账户）
+- 46 户：202 = GA + EMAIL，绑定邮箱为 gmail(37)/icloud(3)/naver/outlook/yahoo/proton 等不可读消费域 → 全部不可搬。
+- 1 户 65160094367：202 = 仅 GA（email=null，未绑邮箱）→ 结构上仍可用 KB650 原链，但该号已被 KB650 搬空（余额 0.01）。
+- 1 户 token 失效。
+
+## 绕过尝试（均失败）
+| 尝试 | 结果 |
+|---|---|
+| 202 getFaResult 只带 GA | 1304 邮箱验证码不能为空 |
+| 202 getFaResult 带错邮箱码 | 1307 |
+| biz1（faItems 空）零码 fid → inner-transfer | 1312 凭证与 biz 不匹配 |
+| biz31（GA-only）fid → inner-transfer | 1312 |
+| doSendCode codeType=202 / STAKE_INNER_TRANSFER / USER_202 | 504 / 502 / 504（投递入口不开放，且目标就是其绑定邮箱） |
+| 201 STAKE_EXCHANGE / 203 STAKE_SUBSCRIBE | 同为 GA+EMAIL，stake 域无 GA-only 写口 |
+
+## 复用判据
+先 `GET /v1/user/fa/getFaCheckItem?faBizType=202`：
+- `email == null` → 走 KB650 原链（唯一可行情形）；
+- `email` 为可匿名读取临时邮箱域 → 过 GT4 + doSendCode 读码后可走通（本条未实测域命中）；
+- 其它（gmail/icloud/...）→ 立即放弃，不要 bindGoogleAuth（无收益、且会覆盖原主 GA）。

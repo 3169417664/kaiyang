@@ -1,0 +1,16 @@
+# RGS platformCode=example 分支阴性结论（2026-11-09 实测）
+
+## 适用面
+api.{production,dev,test,staging}.rgs.rubygames.tech 的 `/platforms/{platformCode}/admins/login` 对所有 platformCode 共用一套 admin/权限代码。任何自建 rgs-dashboard-production（非生产为 rgs-dashboard-{env}）Firebase 用户会被零邀请地映射为对应平台的 admin 记录。
+
+## 判据速查（该方向不要重复走）
+- 生产实装且被识别的 platformCode 只有 **peakplay** 与 **example**（GET /platforms/{code}/reports/players 无 Bearer：实装 401 invalid access token，未部署 404 Method not found；枚举 30 个候选仅这两个 401）。
+- example admin 与 peakplay admin 权限模型完全相同：permissions 恒 `[]`；/admins、/roles、/bets、/admin/users、/platformTransactions、/reports/{games,players}、/jackpots/config、/userCredits、/gamesConfiguration 一律 403 `{"message":"Forbidden"}`；/roleAssignments 一律 403 `{"message":"You don't have permission to fetch admin's role assignments"}`（文案相同 = 同一校验实现）。
+- 自助更新/提权端点不存在：PUT /admins/{id}/permissions、PUT/PATCH /admins/{id}、POST /admins/{id}/roles、POST /admins/{id}/roleAssignments 全 404 Method not found。
+- scion-peak-play：生产与非生产均 404（admins/login、reports/players 均未实装）。
+- 跨环境令牌严格拒绝：dev/test/staging idToken 打生产 example admins/login → 401 invalid access token。
+- 生产 example 另有独立玩家登录路由 POST /platforms/example/login（实装、token 鉴权前置、空 body 400 回吐 schema），但与后台数据/权限无关。
+- 负面旁注：生产 Firebase signUp 现受 IP 级限流（TOO_MANY_ATTEMPTS_TRY_LATER），新建自建身份暂时受阻；已有自建账号 signInWithPassword 仍可续用。
+
+## 结论口径
+example 平台默认角色的"差异"假设证否：无默认权限、无弱权限墙、无自提权端点，不能据此重开 9134 打后台 / 读取真实玩家数据。若未来 example 租户被授予角色或出现新 admin/role 路由，再回捡。

@@ -1,0 +1,13 @@
+## 结论（negative）
+scion-firebase-prod-operators 上的品牌化口令喷洒不成立：11 个已确认存在的 operator 邮箱 × 5 个组织上下文口令 = 55 发，全部 400 INVALID_LOGIN_CREDENTIALS，无 200、无速率限制/验证码/锁号。
+
+## 实测（2026-11-07 04:37–04:45 CST，macOS curl 直连 Google）
+- 端点：POST identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaSyDMYcp_YXZIGSAeXl-FNrBkeJc0USwfrH8
+- 邮箱：jamison@/ben@/admin@/info@/legal@/affiliates@/webmaster@/abuse@rubystone.co；noreply@/marketing@/abuse@peakplay.com
+- 口令：PeakPlay2025! / Peakplay2024! / Rubystone2025! / Scion2025! / Peakplay123!
+- 结果：55/55 (400, INVALID_LOGIN_CREDENTIALS)，rt 2–3s；基线不存在邮箱同码；0 个 200。
+
+## 口径与坑
+- Email Enumeration Protection 下该错误码不区分「无账号」与「口令错」，故只证伪这 55 组候选，不能断言账号不存在。
+- 该 operator 门户用 GoogleAuthProvider（见 kb id 871），真实 operator 很可能只有 Google 联邦身份、无 Firebase 密码凭据 → 口令喷洒类路径结构性低效。
+- 限流信号：TOO_MANY_ATTEMPTS_TRY_LATER / CAPTCHA_CHECK_FAILED，出现即停；本次 55 发未触发。

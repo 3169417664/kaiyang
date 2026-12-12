@@ -1,0 +1,48 @@
+# SSO 会话 Cookie 未设 Secure + 明文 HTTP 完成认证（Domain=.adcs02.top 全子域共享）
+
+## 前置条件
+- 能访问 officialauth.adcs02.top / official.adcs02.top / officialadmin.adcs02.top（Cloudflare 前置，走代理时加 -sk）。
+- 一个有效登录账号（实测 daliang@devadcs01.top / Test123456，recaptchaToken 可传任意值）。
+- 客户端不受 HTTPS 强制约束（三个子域均无 HTTP→HTTPS 跳转、无 HSTS，这是本漏洞成立的关键前提）。
+
+## 漏洞本质
+SSO 登录接口允许通过 http:// 明文完成认证并下发会话 Cookie：SSO_SESSION_ID；Path=/; HttpOnly; Max-Age=86400; SameSite=Lax; Domain=.adcs02.top，缺 Secure。Domain 为父域使 Cookie 覆盖全部 *.adcs02.top 子域。因三个子域无跳转、无 HSTS，网络中间人可在明文通道直接截获有效会话 Cookie，同域内任一被控/存在 output encoding 缺陷的子域亦可读取。实测该 Cookie 带到 officialadmin 的 /admin-api/** 返回 login.token.invalid（admin 侧走 Authorization token），故影响为会话材料明文暴露与同域读取，未达直接接管后台。
+
+## 复现步骤（有回显才算）
+
+### 1) 明文 HTTP 完成认证并取会话 Cookie
+```bash
+curl -sk -D- 'http://officialauth.adcs02.top/admin-api/auth/sso/login?redirectUri=https%3A%2F%2Fofficialadmin.adcs02.top%2F' \
+  -H 'Content-Type: application/json' \
+  -d '{"loginEmail":"daliang@devadcs01.top","password":"Test123456","recaptchaToken":"123456"}'
+```
+期望回显：
+```
+HTTP/1.1 200 OK
+Set-Cookie: SSO_SESSION_ID=c971b7977b4d46f992311046c74a2471; Path=/; HttpOnly; Max-Age=86400; SameSite=Lax; Domain=.adcs02.top
+{"code":0,"msg":"操作成功","data":{"redirectUri":"https://officialadmin.adcs02.top/?ticket=..."}}
+```
+判据：200 + Set-Cookie 无 Secure + Domain=.adcs02.top + body code:0 ⇒ 口令与会话 Cookie 明文过网。
+
+### 2) 确认三子域缺失 HTTPS 强制与 HSTS
+```bash
+curl -sk -D- -o /dev/null 'http://official.adcs02.top/'
+curl -sk -D- -o /dev/null 'http://officialadmin.adcs02.top/'
+curl -sk -D- -o /dev/null 'http://officialauth.adcs02.top/'
+curl -sk -D- -o /dev/null 'https://officialauth.adcs02.top/'
+```
+期望回显：明文口全部 HTTP/1.1 200 OK 且无 Location（redirect=）；https 响应头无 Strict-Transport-Security。
+判据：无 301/308 跳转 + 无 HSTS ⇒ 浏览器不自动升级，Cookie 无 Secure 仍会随明文请求发送。
+
+### 3) 跨子域 Cookie 读取面验证（证明不直接等价 admin 会话）
+```bash
+curl -sk 'https://officialadmin.adcs02.top/admin-api/system/auth/get-permission-info' \
+  -H 'Cookie: SSO_SESSION_ID=c971b7977b4d46f992311046c74a2471'
+```
+期望回显：`{"code":10,"msg":"login.token.invalid"}`
+
+## 失败常见原因
+1. 目标已加 HTTP→HTTPS 跳转或启用 HSTS → 本条不适用（判据步骤 2 会证伪）。
+2. 无有效账号 → login 返回 code 非 0（如 code 非 0 的 msg）。
+3. 走代理出口 IP 被目标风控 → 换出口或直连源站复测。
+4. recaptchaToken 传空/格式错误导致后端校验拒绝（实测传任意字符串即可，若目标升级为强校验则需真实验证码）。

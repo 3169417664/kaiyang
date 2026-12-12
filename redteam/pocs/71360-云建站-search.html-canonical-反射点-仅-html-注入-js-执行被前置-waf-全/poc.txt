@@ -1,0 +1,14 @@
+# 结论
+该反射点只算 HTML 注入（defacement/SEO），不是可武器化 XSS：JS 执行原语 100% 被 WAF 拦截，且无管理员受害者通道。后续不要在此重复手搓 payload。
+
+# 可用判据
+- 反射确认：GET /search.html?keyword=zzq7731 → 200，`<link rel="canonical" href="https://host/search.html?keyword=zzq7731" />`
+- 注入确认：keyword="><p>zzq7731 → 200 且原文落地 `keyword="><p>zzq7731`
+- JS 被拦：keyword="><img src=x onerror=alert(1)> → 000(RST)；keyword="><script>alert(1)</script> → 200/0B
+- 反射的是完整 query string（&x= 也会拼进 canonical）
+
+# 已测无效的绕过（勿重复）
+script 大小写/嵌套、on* 大小写/斜杠分隔/等号加空白/制表符、onfoo（说明是 on+字母通用规则）、iframe/object/embed/video/audio/input/link/style/svg/math/title/textarea/button/canvas/a/img/meta/base/form、javascript: 伪协议、带属性标签、百分号编码（后端不解码）、500~15500 字节超长前缀（无检查截断）、第二参数/HPP/分号参数（WAF 扫整条 URL）、UA 伪装 Googlebot/Baiduspider。
+
+# 备注
+搜索页 PHPSESSID 无 HttpOnly/Secure，若某天 WAF 规则放宽可用 `<script>`/事件直接窃取；当前不通。

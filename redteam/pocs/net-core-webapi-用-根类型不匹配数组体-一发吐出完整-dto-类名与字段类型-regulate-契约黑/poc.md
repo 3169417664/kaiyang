@@ -1,0 +1,1 @@
+见 usage。关键点：System.Text.Json 的反序列化异常在未开启 ProblemDetails 收敛时会原样进业务回包 message，且异常文案包含 CLR 完整类型名与 JSON Path，等价于一份免费的 DTO schema 泄���。字段存在性判定必须用「类型错配」而不是「缺字段」，因为 ASP.NET Core 默认忽略未知字段。

@@ -1,0 +1,6 @@
+结论（负面情报，别再重复走）：
+1) 根层单文件后台入口这一形态在本站群已判死。22 名全 404：admin/manage/manager/login/console/system/backend/hkadmin/haoke/hk/mb7/adm/admin_haoke/api/ajax/upload/config/s/go/main/home/db（均 .php）。
+2) 判据：本站 404 = 1673B / md5 8efab16c99b0f5e9ca493e638c50c979（nginx 自定义 404），**必须**与随机名逐字节比对；任何 200 都要与当轮 GET / 的兜底 md5（本源站为 19741B / d5e75ee4，注意边缘可能换成 326B/4719de4b）比对，等于兜底=不存在。
+3) 有效阳性对照：GET /index.php = 200 / 19741B / 与 GET / 同字节（落地页渲染器，真实存在）。
+4) 唯一有价值的容器：/config 是 301 真目录、/config/ 403/146（与 /admin/templates/ 403/146 同型）、目录内 .php 被 PHP-FPM 匿名执行（/config/database.php=200/0B）、缺文件走 404/1673 而非兜底壳 → 该目录可用 .php oracle 枚举，但当前只确认 database.php 一个，构建型 12 名与运维型 10 名已全阴，剩备份孪生与 database.php 参数面。
+5) 复现信道（干净、不吃 CF 归一化）：{printf 'GET %s HTTP/1.1\r\nHost: 1113fz653.y3876er0.top\r\nConnection: close\r\n\r\n' /config/database.php; sleep 2;} | openssl s_client -servername 1113fz653.y3876er0.top -connect 192.238.236.120:443 -quiet

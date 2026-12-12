@@ -1,0 +1,40 @@
+# play.staging 第二租户 KYC 门 = 同构封口（负面情报）
+
+## 结论先行
+- play.staging 是**独立 site**：sessionToken.siteId = `1f21998c-6dbb-44c9-818a-1fd28ecc0126`（生产/主租户为 …125），Firebase 项目 `scion-staging2-players`（enabledProviders=["email"]）。
+- 其 KYC 门与 player-portal.staging **同构**，且同样封口：
+  - `GET /player/kyc/{test|purchase|redemption}/check` → 401 `{"code":"challenge","challenge":{"type":"kyc","provider":{"code":"sumsub","token":"_act-sbx-jwt…"}}}`
+  - `POST /player/withdraw`（空 body / 负数 body）、`/player/redemptions/intent`、`/player/redemptions/mock-redemption/request`、`/player/purchase/intent`、`/player/purchase/vivamo/intent`、`/player/purchase/ruby-processing/complete` → 全部 401 同型 challenge
+  - challenge 中间件**先于** body JSON-schema / 金额 / 余额校验：空 body 与 `{"amount":-100}` 返回逐字相同 challenge。
+- **金额操纵与竞态在本租户不可达**，无 finding。
+
+## 逐项阴性（别再走）
+1. 未知/大小写/编码 action（login、withdraw、skip、none、REDEMPTION、redemption%20、redemption;）→ 400 `FST_ERR_VALIDATION`（action enum 仅 test/purchase/redemption，无"未配置即放行"）。
+2. check 端点 query 覆盖 `?skip=true / ?mock=true / ?test=true / ?bypass=true / ?challenge=skip / ?type=skip` → 仍 401。
+3. 头级伪造 `X-Kyc-Status: approved`、`X-KYC-Status: GREEN`、`X-Challenge-Completed: true`、`X-Sumsub-Status: approved`、`X-Kyc-Verified: true`、`Kyc-Status: approved` → 仍 401。
+4. player 路由 `site-id` 头覆盖（…125 / …126 / 随机 UUID / abc）→ 仍 401（player 路由不读 site-id）。
+5. Site-Domain 缺省/大写/尾点 → 400 `{"message":"Malformed request","code":"BAD_REQUEST"}`，必须精确白名单值 `play.staging.rubyscion.tech`。
+6. withdraw 换 `application/x-www-form-urlencoded` / `text/plain` → 仍 401。
+7. `PATCH|PUT|POST /player/account`（mass-assign kycStatus/kycLevel/kycVerified）→ 404；bundle 无 account 写路由；无自助写 KYC 状态面。
+8. sumsub webhook 14 个变体（/player/kyc/sumsub/{webhook,callback,notification}、/webhooks/sumsub、/webhook/sumsub、/player/integration/sumsub/{webhook,callback}、/shared/kyc/sumsub/webhook、/player-ops|/site-ops/kyc/webhook、/public|/v1|/api/webhooks/sumsub、/player/kyc/webhook）→ 全 404（与 player-portal 的 ~70 变体阴性一致）。
+9. `/player/redemptions/paysafe/request` → 400 FEATURE_DISABLED；`/player/purchase/paysafe/complete` → 500 PAYMENT_FAILED（feature 先于金额逻辑，非 KYC 绕过）。
+
+## 租户特性（影响面）
+- `/player/config` 与 `/player/config/authenticated` 均 200/4426B：mode=sweeps；SWEEPS_COINS 三桶 UNLOCKED=WON_EMERALDS / RESERVED=WITHDRAWN_EMERALDS / LOCKED=IN_PLAY_EMERALDS；minReservation=100、withdrawableIncrement=1。
+- `/player/payment/config` → `{"config":[]}`；`/player/disbursement/config` → `{"providerConfigs":[]}` → **无任何支付/出金 provider**。
+- `/player/geolocation/check` → 200（本租户无地理门）；`/player/balance` → 四桶全 0（注册无赠币）；`/player/bonus/claim {}` → 400 BONUS_DISABLED。
+- sessionToken 为 HS256，密钥同为 `"staging"`（离线复算匹配）→ F-12235 会话伪造原语在本租户同样成立（但未找到该租户玩家 UUID 来源）。
+
+## 复现前置
+1. `GET /player/session/authconfig?userType=player` + `Site-Domain: play.staging.rubyscion.tech` → apiKey（scion-staging2-players）
+2. identitytoolkit `accounts:signUp` → idToken
+3. `POST /player/account/register`（Site-Domain 同上）→ 201 accountCreated
+4. `POST /player/session/open` → sessionToken
+5. 携 Bearer + 精确 Site-Domain 打上述端点。
+
+## 证伪条件
+若任一受门控端点在未 KYC 状态下返回非 challenge 的 400/500/200（如 FST_ERR_VALIDATION、INSUFFICIENT_FUNDS），或未知 action 返回 200，或任一 webhook 非 404，或存在 account KYC 写路由 → 本结论错误（实测均未出现）。
+
+## 关联
+- kb 1017（KYC challenge 配置路由 schema 前置；type:skip 需 operator 权限）
+- 事实 #16669（player-portal 租户同型封口）、#16670（play.staging 独立租户发现）、F-12235（staging JWT 密钥 "staging"）

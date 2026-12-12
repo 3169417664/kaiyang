@@ -1,0 +1,126 @@
+# 登录入口人机验证缺失 + 登录限流按出口 IP 记账 → 代理轮换放大在线口令校验面
+
+## 一句话判据
+安全配置接口自称 `required=true`，但 `actions` 只映射 `agent_apply`/`promoter_apply` 两个申请场景；promoter/agent 登录的前端调用链里**完全没有** Turnstile 取 token 的步骤，服务端也从不返回 `TURNSTILE_FAILED`（直接 401 进口令校验）。唯一护栏是「5 次 / 15 分钟 / 出口 IP」的计数桶，换一个出口 IP 立即恢复，且 promoter / agent / admin 三个登录口共用同一个桶。
+
+## 前置条件
+- 目标为「统一 API 域 + 多品牌前端域」的自研代充/虚拟商品平台（前端注入 `X-Site-Host` / `X-Site-Assertion` / `X-Site-Brand`）。
+- 零账号、零 Cookie 即可开测；口令类只做授权范围内的弱凭据验证（≤50 次/入口、≤5 分钟，≥3.2s/发，不跑字典、不并发）。
+- **必须直连**：`curl --noproxy '*'`（或 `urllib ProxyHandler({})` / `requests trust_env=False`）。走平台 mitm 代理会统一出口 IP，直接毁掉「按出口 IP 记账」的判据，是本条第一假阴性来源。
+- 若要证明「可被轮换绕过」，必须有**至少两个可切换的真实出口 IP**（代理池 / 多线）。
+
+## 复现步骤
+
+### 0) 变量与公共头
+```bash
+API=https://api.<平台域>          # 实例：api.ailighthousehub.com
+WEB=https://<前端域>              # 实例：chatgpt360.pro / claude360.pro / gemini360.pro
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+J='Content-Type: application/json'
+```
+
+### 1) 读人机验证安全配置（零凭据）
+```bash
+curl -sS --noproxy '*' -A "$UA" "$API/api/application-security/config" -w '\n[%{http_code} %{size_download}B]\n'
+```
+命中（200，约 153B）：
+```json
+{"success":true,"data":{"actions":{"agent":"agent_apply","promoter":"promoter_apply"},"ready":true,"required":true,"siteKey":"0x4AAAAAAEVdQynp1IPuJlys"}}
+```
+**关键点：`actions` 里只有 apply 两个键，没有任何 `*_login`。** action 查询参数被完全忽略——无参 / `?action=promoter_login` / `?action=agent_login` / `?action=promoter_apply` / `?action=agent_apply` / `?action=login` / `?action=` 七种取值响应逐字节一致。跨品牌前端域与 admin 域取值也一致（同一份配置）。
+
+### 2) 前端 chunk 核验「登录确实没接 Turnstile」
+从 `<前端域>` 拉 promoter/agent 的登录页 chunk（webpack module id **53589** / **18566**），看 API 封装定义：
+```js
+// module 53589（promoter）
+login:e=>n("POST","/api/promoter/login",e)                       // 无 config 调用、无 turnstileToken 字段
+// module 18566（agent）
+login:e=>i("POST","/api/agent/login",e,!1)                       // 第 4 参 false，无 token 注入
+```
+同一个 chunk 里，只有 `apply:e=>(0,o.K)("promoter",e)` / `apply:e=>(0,n.K)("agent",e)` 走 module **32175** 的 K 函数——它才去 `GET /api/application-security/config`、校验 `data.actions[scene]===s[scene]`、取 `siteKey` 调 Turnstile 并把 `turnstileToken` 塞进 body。
+判据：**K 函数只被 apply 引用，login 不引用**。
+
+### 3) 直接打登录接口，观察「进到口令校验层」
+```bash
+curl -sS --noproxy '*' -A "$UA" -H "$J" \
+  -d '{"account":"nonexist_probe_9f3a@example.invalid","password":"WrongPass_9f3a!"}' \
+  "$API/api/promoter/login" -w '\n[%{http_code} %{size_download}B]\n'
+
+curl -sS --noproxy '*' -A "$UA" -H "$J" -H 'X-Site-Brand: agent' \
+  -d '{"account":"nonexist_probe_9f3a@example.invalid","password":"WrongPass_9f3a!"}' \
+  "$API/api/agent/login" -w '\n[%{http_code} %{size_download}B]\n'
+```
+两个入口都返回 **401 / 86B**：
+```json
+{"success":false,"error":{"code":"UNAUTHORIZED","message":"账号或密码错误。"}}
+```
+**判据：返回的是 UNAUTHORIZED（口令校验失败），不是 TURNSTILE_FAILED（人机校验失败）**——说明请求已穿过所谓「required=true」的闸门，直接到达凭据校验逻辑。附带好处：错误码统一，不存在账号存在性 oracle。
+
+### 4) 正控：证明 Turnstile 组件本身是工作的，只是没挂在登录上
+```bash
+# 先匿名拿站点断言（Host 声明型 JWT，约 10 分钟有效，不绑会话/客户端/IP）
+ASSERT=$(curl -sS --noproxy '*' -A "$UA" "$API/api/content/site?host=<前端域>" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["assertion"])')
+
+# 无 token / 假 token 打 apply
+curl -sS --noproxy '*' -A "$UA" -H "$J" -H "X-Site-Host: <前端域>" -H "X-Site-Assertion: $ASSERT" \
+  -d '{"email":"probe@example.invalid"}' "$API/api/promoter/apply" -w '\n[%{http_code} %{size_download}B]\n'
+curl -sS --noproxy '*' -A "$UA" -H "$J" -H "X-Site-Host: <前端域>" -H "X-Site-Assertion: $ASSERT" \
+  -d '{"email":"probe@example.invalid","turnstileToken":"dummy-token"}' "$API/api/promoter/apply"
+```
+两次都 **403 / 102B**：
+```json
+{"success":false,"error":{"code":"TURNSTILE_FAILED","message":"人机验证未通过，请重试。"}}
+```
+对照：**apply 有 TURNSTILE_FAILED、login 只有 UNAUTHORIZED**。这就是「配置项 required=true 但覆盖面只到 apply」的直接证据，排除「Turnstile 整体未部署」这种误判。
+
+### 5) 打满登录桶，判定限流键
+连续发登录（≥3.2s 间隔），第 5 发开始：
+```http
+HTTP/2 429
+retry-after: 867
+{"success":false,"error":{"code":"TOO_MANY_REQUESTS","message":"登录尝试过于频繁，请稍后再试。"}}
+```
+桶容量 5 次 / 15 分钟（retry-after 初始 ~867s，之后 760/756/752/748/744 递减，符合固定窗口）。
+
+在 429 状态下做单变量对照（每发间隔 ≥3.2s）：
+
+| 变量 | 请求 | 响应 |
+|---|---|---|
+| 换账号 | `account=operator` 其它不变 | 429（非账号级） |
+| 伪造 XFF | `X-Forwarded-For: 203.0.113.77` | 429（不采信） |
+| 伪造 X-Real-IP | `X-Real-IP: 198.51.100.23` | 429（不采信） |
+| 换品牌 Host | `X-Site-Host: claude360.pro` | 429（跨品牌共用） |
+| 换登录口 | `POST /api/agent/login` + `X-Site-Brand: agent` | 429（跨入口共用） |
+| 换后台口 | `POST /api/admin/login` | 429（admin 也吃同一桶） |
+
+**判据：限流键 = 真实 TCP 源 IP（边缘 Caddy 的 `RemoteAddr`），与账号、XFF、X-Real-IP、X-Site-Host、入口路径全部无关。**
+
+### 6) 换出口 IP，桶立即清零
+```
+出口 A 打满 → 429 retry-after 867
+切换代理池另一条出口 → 同一 account/password 立即 401 UNAUTHORIZED
+```
+**判据：401 而不是 429，说明计数桶按出口 IP 隔离，轮换出口即可重置。**（这一步必须真的换 IP；建议每次记录 `curl https://ifconfig.me` 或代理池 `status` 的输出作为证据。）
+
+## 结论口径（写报告时照这个措辞）
+- 「登录入口未纳入人机验证覆盖范围」：`required=true` 的配置只覆盖 apply，登录链路前端不取 token、服务端不校验，401 直接落在口令校验分支。
+- 「登录限流的唯一维度是出口 IP，且三个登录口共用一桶」：`5 次 / 15 分钟 / 出口 IP`，XFF/X-Real-IP/Host/账号均不可改变分桶。
+- 「可被代理轮换线性放大」：N 个可达出口 → 每 15 分钟 N×5 次有效口令校验，且无人机验证、无账号级锁定（仅 IP 桶）。单出口仍是 20 次/小时，所以定级 low；风险在于可并行扩出口。
+- 缓解因素（必须一并写，否则定级会虚高）：错误码统一 `UNAUTHORIZED`，无账号存在性 oracle；无验证码不代表可绕过口令本身。
+
+## 常见失败原因（踩坑表）
+| 现象 | 原因 / 处置 |
+|---|---|
+| 401 `SITE_ASSERTION_REQUIRED` | 端点族需要 `X-Site-Host` + `X-Site-Assertion`；先匿名 `GET /api/content/site?host=<前端域>` 取断言（约 10min TTL），否则停在站点断言门，看不到 Turnstile 判据 |
+| 400 `INVALID_INPUT` | 空 body `{}` 不计入限流计数，也会掩盖判据；必须发完整的 `{"account":...,"password":...}` |
+| 第一发就 429 | 同出口已被前序测试打满；先等 retry-after 冷却，或换一个干净出口再做基线 |
+| 全部 000 / TLS EOF / 响应被改写 | 走了平台 mitm 代理；改 `--noproxy '*'` 直连。要证明「换 IP 重置」时更不能用会统一出口的代理 |
+| login 也返回 403 `TURNSTILE_FAILED` | 该实例确实给登录接了人机验证，本条不成立；此时应改测「apply 与 login 的 action 是否绑定同一场景」等方向 |
+| apply 直接 200 | 说明连 Turnstile 都没开，属于更严重的另一条问题，不与本条混写 |
+| 429 但 retry-after 每次都是 900 | 可能是别的中间件（Caddy/WAF）而非应用桶；看 body 是否为 `{"error":{"code":"TOO_MANY_REQUESTS"}}` 以确认是应用层 |
+| 换出口后仍 429 | 出口没真换（代理池粘滞 / 多级代理），或目标侧还看了 TLS 指纹之外的其它粘性标识；逐发记录出口 IP 复核 |
+
+## 修复建议（供报告引用）
+1. 把 `promoter_login` / `agent_login` / `admin_login` 纳入 `actions` 映射，前端登录调用链取 token 并提交 `turnstileToken`，服务端在口令校验**之前**强制 siteverify。
+2. 登录限流增加账号维度与设备维度（账号+IP 双桶），并对 `_login` 系列统一走同一中间件，避免遗漏入口。
+3. `X-Forwarded-For` 只在受信反代链上采信，且需固定 hop 数；边缘应显式覆盖客户端传入的转发头。

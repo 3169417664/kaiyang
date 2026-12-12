@@ -1,0 +1,8 @@
+实测结论（2026-11-14，ARTEX 执行机）：
+1. 目标全站 GET/POST/OPTIONS 一律 403 + cf-mitigated: challenge（managed challenge, cvId=3），无免挑战路径。
+2. 唯一 200 直通路径：/cdn-cgi/trace 与 /cdn-cgi/challenge-platform/h/b(/g)/orchestrate/chl_page/v1?ray=<ray>（后者返回 61 万字节混淆 JS，含反分析声明，无 UI turnstile，须 JS 解题拿 cf_clearance）。
+3. TLS 证书 CN=mm555.co，SAN 仅 *.mm555.co/mm555.co（Let's Encrypt，2026-08/09 起签发，多期并存）。crt.sh 全量枚举仅得通配符，无其它子域可旁打。
+4. 根域 mm555.co 与 www/api/m/admin/h5 等常见子域均无 DNS A 记录（8.8.8.8/1.1.1.1 复核），唯 8936097313-yyl3.mm555.co 解析 104.18.8.118/104.18.9.118（Cloudflare 边缘）。
+5. 80 端口 301 跳 https；SNI=IP 直连 443 被 CF TLS 层直接断连（SSL_ERROR_SYSCALL）。
+6. headless Chromium（含 stealth 参数、代理出口）等待 150s 挑战未解——CF managed challenge 对 headless 指纹识别有效。
+下一步维度：① 需要 cf_clearance（真实浏览器/住宅 IP 池 + 真实指纹）后再做组件指纹与 CVE 匹配；② 域名命名（数字ID-yyl3 后缀）与博彩站群特征吻合，KB 中 WG-lobby /hall/api Go 微服务族弹药（IV=5421698523412578 AES 信封、getSysInfo token、Host 头 vhost 路由）待入口可达后优先套用。

@@ -1,0 +1,32 @@
+## 目标
+https://30107071-xy8.mm555.co （mm555.co 白标盘「管理员登录」线路，200/8364B）
+
+## 登录页静态资源（全部 200，实抓）
+- /default/css/login.css?v=6 → 200/7576B，背景图 /default/images/{page_bg,login_l,login_r,login_btn,ico_user,ico_pwd,ico_key1}.png
+- /js/jquery-1.11.3.min.js → 200/115329B
+- /js/jsencrypt.min.js → 200/57318B（RSA 前端加密，PKCS1_v1_5）
+- /ad/261019/login_head.png → 200/878921B
+- 内联 script：登录逻辑 + 反跳域脚本（14 个同族域名单，非白名单域替换为 mm555.co）
+
+## 登录协议
+POST /Member/AjaxLogin?_=<rand>
+  body: account, password(JSEncrypt(PKCS1_v1_5) 用页内 textarea#pubkey 的 1024-bit RSA 公钥加密), code, mfacode
+GET /Free/VCode?_=<ts> → 90x38 四位图形验证码 JPEG
+成功：{"State":1,...,"Url":"<服务端下发>"}，前端 window.location.href = x.Url
+错误码：State=5 验证码错（刷新码图）；State=-99 显示 .facode；State=1007 弹 "IP:"+response.Data；失败文本含 MFA 时展开 .mfa
+
+## 后台路由（未认证浅测结果，每路径 1 发）
+- GET /Member/Login → 200/7747B「管理员登录」（与根 / 同页，仅少反跳域脚本）
+- GET /Home/Index → 302 Location:/Member/Login?ReturnUrl=/Home/Index
+- GET /System/Index → 302 Location:/Member/Login?ReturnUrl=/System/Index
+  → 后台入口控制器为 Home 与 System，登录后入口二者之一（x.Url 由账号角色决定，无凭据不可观测）
+- POST/GET /System/Index、/Home/Index 无论 XHR/Accept:json 均 302（无 JSON 401，鉴权中间件统一重定向）
+- /Member/AjaxLogin GET → 405（仅 POST）
+- 全 404/0B：/Admin/{Index,Home,Main,Welcome,Upload,GetMenu}, /Manager/{Index,Home,Main,AjaxLogin}, /Manage/Index, /System/{Login,Logout,Default,Desktop,User,UserList,Manager,ManagerList,Role,Setting,Config,Upload,Log,Betting,Order,Report,Member,Notice,AjaxLogin,GetMenu,Index2}, /Upload/Index, /UploadFile, /FileUpload, /common/upload, /ajax/upload, /swagger/index.html, /robots.txt, /favicon.ico
+- /Free/* 仅 VCode 存在：GetServerTime/ServerTime/GetLottery/GetNotice/GetNoticeList/GetKjData/GetOpenTime/GetCurrentPk/CurrentPk/GetSysInfo/GetConfig/GetDomain/GetAds/GetBanner/GetNewestLottery 全 404
+
+## 结论/复用判据
+1. 后台路径面极简，未认证无任何管理功能/上传/JSON 接口暴露；后台功能均需 /Member/AjaxLogin 管理员会话。
+2. 若后续拿到白名单 IP + 管理员口令，登录后直接去 /System/Index 或 /Home/Index 即可进后台；x.Url 会给出准确落点。
+3. /Admin、/Manager 等传统路径在本盘完全不路由，别再枚举该族；上传面只能在登录态内由后台页面表单/JS 暴露。
+4. 登录页 RSA 为 1024-bit（远低于 2048 推荐），前端可读公钥，可作弱加密观察点（非实操利用）。

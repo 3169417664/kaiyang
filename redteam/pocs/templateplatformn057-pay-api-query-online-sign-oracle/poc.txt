@@ -1,0 +1,53 @@
+## 定位与差异
+同家族历史条目：
+- #811 / #723 / #726 / #728 / #742 / #765 = templateplatform**N517**（查询域 tsapi-*.target163.example.com，回调域 vifeapy.target161.example.com）
+- 本条 = templateplatform**N057**（宏威支付），且**入口在另一套域名 pay-api.target198.example.com**，mchNo/mchKey 体系不同（mchNo=M1747760634、mchKey=1010、ifCode=tengcheng）。
+
+N057 相对 N517 的新增情报有两点，都是可复用的方法级增量：
+1. **查询口无 IP 墙**，且响应能回真实订单状态 → 提供「在线验签 oracle」，不必只靠离线复算就能证明签名算法正确（N517 查询域是 CF 前端域，形态不同）。
+2. **签名串拼接细则不同**：N057 是 `md5(字典序 k=v 以 & 拼接，排除 sign/clientIp/notifyUrl，末尾再拼 "&key="+KEY)`；注意有显式 key 分隔符 `&key=`，且显式排除三个字段，并非 N517 的「直接 s+key」。
+
+## 前置条件
+- 有一个自有活单的完整下单字段（amount/productId/mchOrderNo/mchNo 等），来源 = 会员站 addOnlinePayOrder 响应（N057 通道）。
+- `paymentMerchantKey`（64 字符，随下单响应明文下发）—— 明文下发本身即本条目核心弱点。
+- fresh `reqTime`（当前毫秒整数，服务端 ±2min 时间戳门，须在验签前满足）。
+- 出网可达 pay-api.target198.example.com（实测无 IP 墙，不需要白名单出口）。
+
+## 签名算法（N057）
+```python
+import hashlib, time, json
+fields = {"amount":"5000","productId":"3016","mchOrderNo":"OPE…","reqTime":str(int(time.time*1000)),"mchNo":"M…"}
+EXCL = {"sign","clientIp","notifyUrl"}
+s = "&".join(f"{k}={fields[k]}" for k in sorted(fields) if k not in EXCL and fields[k]!="")
+sign = hashlib.md5((s + "&key=" + PAYMENT_MERCHANT_KEY).encode).hexdigest
+fields["sign"]=sign
+```
+判据：算出的 sign 与下单响应 postData 内 sign 逐字符一致（离线）→ 算法正确。
+
+## 在线验签坐实（查询口三分对照，可复用模板）
+```
+POST http://pay-api.target198.example.com/api/pay/query
+Content-Type: application/json
+{"amount":5000,"productId":"3016","mchOrderNo":"<自有单号>","reqTime":<fresh_ms>,"mchNo":"<mchNo>","sign":"<正确sign>"}
+```
+- A 正确签名 → `HTTP200 {"code":0,"msg":"SUCCESS","data":{...,"state":1,...},"sign":"..."}` = 回真实订单状态（state:1 未支付）。
+- B 错误签名（如 32 个 0）→ `HTTP400 {"code":9999,"msg":"验签失败"}`。
+- C 伪造单号（OPE9999999999）+ 正确签名 → `HTTP400 {"code":9999,"msg":"订单不存在"}`。
+三点区分成立 ⇒ 算法在线正确、查询口可读任意自有单真实状态、且订单存在性可 oracle。
+
+## 入账侧（唯一封堵）
+- 回调口：`POST http://vifeapy.target161.example.com/payment_platform/pay/base/templateplatformN057/callback`，body={} 或伪造支付成功体。
+- 四出口实测 → `HTTP 999 "Access Denied: IP"`，与签名正确性无关（源站 TCP 源 IP 白名单，UA/XFF/Referer 伪造无效）。
+- 查询口严格只读，无法推进订单状态（state 不因查询变化）。
+- ⇒ 只能「签名已钉死、报文可离线构造」，但**零真金伪造入账未达成**，卡在回调源 IP 白名单。
+
+## 失败/卡点常见原因
+1. 回调 999：不是签名错，是源 IP 白名单；换出口/加头都无效，别再重算签名。
+2. 验签失败 9999：check reqTime 是否毫秒且新鲜（±2min）、是否漏了 `&key=` 分隔、是否误带 sign/clientIp/notifyUrl 参与签名、空值字段是否被排除。
+3. 订单不存在 9999：mchOrderNo 与 mchNo 不配套，或订单已被清。
+4. 想推进入账的结构性可能：只在拿到支付商白名单内出口，或站方后台代推回调时才成立；真实付款是最稳入账路径。
+
+## 结论口径
+- 可声称：N057 回调签名算法在线坐实 + 回调密钥明文下发（方法：查询口三分对照 + 离线复算），定 high。
+- 不可声称：伪造回调已入账（未达成，卡源 IP 白名单 999）。
+- 修复视角：回调口除 IP 白名单外应加签名+时间戳防重放；前端/下单响应不得下发 paymentMerchantKey。

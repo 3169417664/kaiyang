@@ -1,0 +1,8 @@
+复现：
+CLA=$(cat clearance.txt)
+UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+curl -sS -k --noproxy '*' --resolve <host>:443:104.20.16.148 -A "$UA" -b "cf_clearance=$CLA" -o /dev/null -w '%{http_code} %{size_download}\n' https://<host>/
+
+对照（必须做）：同命令去掉 -b cf_clearance → 403/5335B 含 "Just a moment"。
+结论：522/530 = 挑战已过但 CF 回源失败，不是挑战未过；遇到 522 不要再换后缀/换变体。
+partner 源站 77.92.138.154 只允许 CF 回源（非 CF 出口直连全部超时），所以 partner 的一切测试必须经 CF 边缘 + Host 路由。

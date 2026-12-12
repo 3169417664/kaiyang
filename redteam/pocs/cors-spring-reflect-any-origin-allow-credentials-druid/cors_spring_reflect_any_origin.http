@@ -1,0 +1,94 @@
+## 条目：Spring 全局 CorsFilter 反射任意 Origin + Allow-Credentials
+
+### 一、结论
+目标 Spring Boot API 的 CORS 过滤器对**全部路径**无条件回写请求 Origin，并同时返回
+`Access-Control-Allow-Origin: <请求里的 Origin>`
+`Access-Control-Allow-Credentials: true`
+等于 `allowedOriginPatterns("*")` + `allowCredentials(true)` 的危险组合。
+覆盖面包括 `/druid/**`（Alibaba Druid 监控控制台）、`/v3/api-docs`、`/api/**`。
+
+### 二、前置条件
+- 无需任何凭据即可观测到 CORS 响应头（本条目前半段为纯只读验证）。
+- 要读到需登录态的数据，需受害者浏览器中已存在该站点 Cookie 会话（本例为 Druid 的 JSESSIONID），
+  且浏览器允许该 Cookie 跨站携带。
+- 业务接口若使用签名/Bearer 而非 Cookie，则 CORS 缺陷无法放大（本例 /api/* 即如此）。
+
+### 三、结构化复现（逐条可直接发）
+
+#### 1) 任意 Origin 原样反射 + 允许携带凭据
+```
+GET /v3/api-docs HTTP/2
+Host: <api-host>
+Origin: https://evil.example
+User-Agent: <任意>
+```
+```
+HTTP/2 200
+access-control-allow-credentials: true
+access-control-allow-origin: https://evil.example
+content-type: application/json
+content-length: 50495
+```
+证明：攻击者站点可读取该响应。
+
+#### 2) 非默认端口 Origin 同样反射（排除固定值/端口白名单）
+```
+GET /api/health HTTP/2
+Host: <api-host>
+Origin: https://attacker.test:8443
+```
+```
+HTTP/2 200
+access-control-allow-credentials: true
+access-control-allow-origin: https://attacker.test:8443
+```
+
+#### 3) Origin: null 也被授权（sandboxed iframe / data: 文档）
+```
+GET /v3/api-docs HTTP/2
+Host: <api-host>
+Origin: null
+```
+```
+HTTP/2 200
+access-control-allow-credentials: true
+access-control-allow-origin: null
+```
+
+#### 4) 预检覆盖管理控制台路径（说明不只公开文档放行）
+```
+OPTIONS /druid/websession.json HTTP/2
+Host: <api-host>
+Origin: https://evil.example
+Access-Control-Request-Method: GET
+```
+```
+HTTP/2 200
+access-control-allow-credentials: true
+access-control-allow-methods: GET
+access-control-allow-origin: https://evil.example
+```
+
+### 四、影响面判定
+- 唯一"基于 Cookie 会话"的组件是 Alibaba Druid StatViewServlet 监控控制台：
+  `/druid/websession.json`、`/druid/sql.json`、`/druid/datasource.json`、`/druid/weburi.json` 等
+  一旦受害者（运维/管理员）已登录 `/druid/`，任意第三方页面即可跨域读取会话与 SQL 明细。
+- 业务面 `/api/*` 走签名而非 Cookie，不受此配置放大，**不要夸大**。
+
+### 五、限制（为什么定 medium 而不是 high）
+- 未观测到 Druid 下发 JSESSIONID 时的 SameSite 属性（该 Cookie 仅在 Druid 登录成功后才出现）。
+- 现代浏览器默认 `SameSite=Lax`，跨站 fetch/XHR 不携带该 Cookie，实际利用链会断。
+- 因此真实落地需要 `SameSite=None` 或旧版浏览器环境；在其成立前只能算"配置缺陷 + 潜在跨域读"。
+
+### 六、判据汇总
+| 观测 | 结论 |
+|---|---|
+| ACAO == 所发 Origin 且 allow-credentials: true | 通配反射成立 |
+| 仅 ACAO 匹配固定值/白名单 | 不成立，降级 |
+| allow-credentials 缺失或 false | 不能带 Cookie，价值低 |
+| OPTIONS /druid/** 401/403 或不含目标方法 | 敏感面未放开 |
+| Druid JSESSIONID SameSite=Lax | 跨站携带失败，利用链断 |
+
+### 七、溯源
+2026-11-07 09:14 UTC，本机 macOS（ARTEX worker）用 curl 直连目标、仅发送 Origin 头观察响应头，
+无任何写操作、无凭据。

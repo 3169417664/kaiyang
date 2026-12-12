@@ -1,0 +1,11 @@
+实测方法：账号 balance≈7（付费），每组各建 key（POST /api/v1/keys 带 group_id），GET /v1/models 枚举模型，POST /v1/chat/completions {"messages":[{"role":"user","content":"hi"}],"max_tokens":1} 各一发，记录状态码/时延/响应体/响应头。
+
+分组指纹（2026-11-11 02:2x +08）：
+- 组8 "DeepSeek V4.1 Flash 1017"（model=deepseek-flash-1017）：200，4.3s，响应 model 回显 "deepseek-v4-1-flash-261017"（真实上游模型名），id="02"+62hex、service_tier=default、prompt_tokens_details.cached_tokens、completion_tokens_details.reasoning_tokens → DeepSeek 官方 API 直连签名。渠道健康。
+- 组43 "GLM 5.3flashx"（model=glm-5.3-flashx）：200，2.4s，request_id/id 均为 "202611110224xx+hex" 日期时间格式，双 x-request-id 头（应用+上游透传），content-type charset=UTF-8、Vary: Origin,* → 智谱 bigmodel.cn 官方签名（与其"纯官K"描述吻合）。渠道健康。
+- 组41 "Claude Fable 5.1"（composite，model=claude-fable-5-1）：503 (10-13s) {"error":{"message":"No available accounts: no available accounts","type":"api_error"}} —— "No available accounts" 表明上游是【账号池/号池】形态（多 Claude 账号轮询），非单一 API key；/v1/messages（x-api-key + anthropic-version）与 /v1/chat/completions 行为一致。
+- 组42 "GPT 6 Astra"（gpt-6-astra）、组44 "Kimi K3.1 Pro Highspeed"（kimi-k3.1-pro-highspeed）、组45 "Qwen 3.8 Max"（qwen3.8-max，注意无连字符）：均 503 (11.6-12.6s) "Service temporarily unavailable"，通用错误无指纹；/v1/models 返回空列表。四个故障组 503 时延全部聚在 ~10-12.6s，疑似共享同一 ~12s 上游健康检查/超时后才吐 503 —— 该 503 也就是 /v1/responses/compact 同款报错（#1991 排查的根因=渠道级故障，非 body 格式）。
+- 模型名 404 oracle：不存在模型 {"code":"model_not_found","message":"Model \"x\" is not available for this group"} ~0.7-1.2s，可作为各组模型名枚举判据。
+- 计费：6 发请求共消耗 balance≈0.00032，正常按 token 计费。
+
+路由线索：读渠道 key 的优先级按健康度排：组43(智谱官key)/组8(DeepSeek官key) 是真实第三方官方 key，价值最高；组41 是 Claude 账号池（cookie/oauth token 而非 sk-）；组42/44/45 当前无可用上游。

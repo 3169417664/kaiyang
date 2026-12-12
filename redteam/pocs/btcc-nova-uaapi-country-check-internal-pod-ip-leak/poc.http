@@ -1,0 +1,31 @@
+GET /uaapi/user/user/country/checkCountryIpIsIntercept HTTP/2
+Host: nova.btcc.com
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "Windows"
+sec-fetch-dest: empty
+sec-fetch-mode: cors
+sec-fetch-site: same-origin
+accept: application/json, text/plain, */*
+accept-language: en-US,en;q=0.9
+origin: https://nova.btcc.com
+referer: https://nova.btcc.com/
+user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+
+--- 响应 1（首次）---
+HTTP/2 200
+content-type: application/json
+content-length: 152
+
+{"code":200,"msg":"Success.","msgInfo":{"template":"Success.","args":null,"code":null},"data":{"ip":"10.243.47.88","countryId":246,"isIntercept":false}}
+
+--- 响应 2（约 22 分钟后复测，内网地址变化 = 多 Pod/副本）---
+{"code":200,"msg":"Success.","msgInfo":{"template":"Success.","args":null,"code":null},"data":{"ip":"10.243.49.22","countryId":246,"isIntercept":false}}
+
+--- 响应 3（带 ?ip=8.8.8.8，参数被忽略，非回显）---
+{"code":200,"msg":"Success.","msgInfo":{"template":"Success.","args":null,"code":null},"data":{"ip":"10.243.47.88","countryId":246,"isIntercept":false}}
+
+--- 阴性对照（同网关受保护口）---
+GET /uaapi/user/user/getDesensitizedUserInfo
+HTTP/2 200
+{"code":401,"msg":"Token expire."}

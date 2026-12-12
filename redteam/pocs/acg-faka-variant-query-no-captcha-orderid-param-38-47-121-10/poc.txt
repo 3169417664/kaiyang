@@ -1,0 +1,7 @@
+## 变体差异（与弹药#150 基准对照）
+1. **query 接口无 captcha**：本目标 POST /user/api/index/query 无任何 captcha 参数即 200 返回订单；keywords 走 **LIKE 模糊匹配**（% 与 _ 为通配符，任意单字符如 1/a/8/0 均命中），固定返回最新 10 条（page/limit 全无效）。keywords 空 → {"code":500,"msg":"请输入订单号或邮箱"}。trade_no 形如 E61J0S5SMKHTA37R（16 位大写字母数字，非 18 位纯数字）。
+2. **secret 接口参数名是 orderId（非 tradeNo）**：POST /user/api/index/secret 传 tradeNo 回「订单号不能为空」；传 orderId=<order_sn> 回「订单未完成」（订单号命中、无归属校验、仅被 status!=1 拦）。orderId=<数字> 回「订单不存在」→ 查的是单号不是自增 id。
+3. **commodity/card 只吃 GET**：POST 一律 405（并吐 Laravel debug 全堆栈与 /dujiaoka 绝对路径）；card GET 恒返回空 data[]（本站无支持预选的商品）。
+4. query 的 keywords 无注入（' / 1' AND '1'='1 全程 data:[] 无报错）；@ 与 .com 触发上游 502。
+## CVE-2021-3129 阴性结论
+health-check {"can_execute_commands":true} + execute-solution 422 路由活，但 MakeViewVariableOptionalSolution 对一切 viewFile（含 /etc/passwd、php://filter 链、phar:// 触发）恒 200 空体零差异；5 条 phpggc chain 全部止步 phar 触发步（无 500、写文件验证 404）。日志路径 /dujiaoka/storage/logs/laravel.log 未验证成功，本目标 3129 未打通，换目标先试错误信道差异再投入。

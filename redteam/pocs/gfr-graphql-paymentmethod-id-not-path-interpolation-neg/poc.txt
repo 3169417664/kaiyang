@@ -1,0 +1,16 @@
+# 证否：支付方式 id 不是内网路径/URL 插值载体
+
+## 结论
+`generatePayoutLink(payoutLink:{withdrawMethodId, amount})` 的 `withdrawMethodId`、`generateDepositLink(deposit:{paymentMethodId, amount})` 的 `paymentMethodId` 都走 Validate 层「通道存在性/白名单」校验，任何带路径语义的串在到达下游 URL 拼接前即被拒，**不产生** URL/内网主机回显，也不产生 Empty/Unsafe path segment 或 http_client.client_error 错误族。
+
+## 判定基线（同轮）
+- `generatePayoutLink(withdrawMethodId:"payment_method:zz_<rand>", amount:-1)` → 400/231B sha16=81102406c732f287 `player.deposit.withdraw.payment_method_id.not_exist`（category=Validate, field=[withdraw_method_id].payment_method_id）
+- 阳性对照 `generatePayoutLink("payment_method:s2p", -1)` → 200/238B 签发 pf-west1.vrdcheckout.cc 链接
+
+## 实测矩阵（全部与 not_exist 231B 基线逐字节同形）
+`'..%2f..%2f'`、`'..%2f..%2faccount%2fplayer_info_balance%2fgetBalanceJournalEntries'`、`'payment_method:s2p%00'`、`'payment_method:s2p state'`、`'payment_method:s2p?x=1'`、`'payment_method:s2p/../x'` → 400/231B 同 sha16。
+
+`generateDepositLink` 侧：`'..%2f..%2f'` → 400/234B；`'payment_method:s2p state'` → 400/248B；仅业务消息内回显参数值，无 URL。
+
+## 复用建议
+筛内网路径插值原语时，优先看 `transactionPaymentHistory(transactionId)`、`cancelPayout(transactionID)`、`playerBonusBalanceJournal(limit)` 三个已证面；支付方式 id 不必再测。

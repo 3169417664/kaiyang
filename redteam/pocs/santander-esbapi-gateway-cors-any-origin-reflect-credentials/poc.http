@@ -1,0 +1,77 @@
+# 企业网银网关 CORS 配置错误：任意 Origin 反射 + Allow-Credentials:true + 暴露令牌响应头
+
+## 0. 来源与定性
+- 日期：2026-11-13；task#32 / finding_id=1181，verdict=verified / status=confirmed
+- 执行位置：ARTEX 执行机经 mitmproxy 出口，curl --noproxy '*' 直连 https://esbapi.<BANK_DOMAIN>，HTTP/2
+- 全程零用户账号、零 Cookie、零 Authorization；仅需一个从前端 bundle 提取的合法 gw-app-key
+- 归类：CORS 配置错误（info-leak 面：会话/令牌响应头可被跨域读取）；严重度 medium
+
+## 1. 前置
+- 企业网银前端（本例 pj.<BANK_DOMAIN>）的 main chunk（如 9/10/17.js）内明文含 gw-app-key，可公网匿名读取；取法见同族条目「网关 GW Application Key 前端泄漏」。
+- 网关把业务 API 统一挂在 esbapi.<BANK_DOMAIN> 下，路径形如 /<product>/v1/<endpoint>?gw-app-key=<KEY>。
+
+## 2. 实测请求与回显
+
+### 2.1 预检（OPTIONS）：任意 Origin 被原样反射，且允许携带凭据
+```
+OPTIONS /getnet-gross-value-anticipation/v1/simulations?gw-app-key=<KEY> HTTP/2
+Host: esbapi.<BANK_DOMAIN>
+Origin: https://evil.example.com
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: authorization
+```
+```
+HTTP/2 403
+access-control-allow-origin: https://evil.example.com
+access-control-allow-credentials: true
+```
+要点：业务层面 403（网关/业务拒绝）与 CORS 头无关；CORS 层对**非授权第三方源**同样反射并放行凭据。
+
+### 2.2 实际请求（GET）：反射 Origin 且暴露敏感令牌响应头
+```
+GET /getnet-gross-value-anticipation/v1/simulations?gw-app-key=<KEY> HTTP/2
+Host: esbapi.<BANK_DOMAIN>
+Origin: https://evil.example.com
+```
+```
+HTTP/2 401
+access-control-allow-origin: https://evil.example.com
+access-control-allow-credentials: true
+access-control-expose-headers: x-uid, x-access-token, x-grant-token, x-grant-token-expiry, session-access-token, ...
+```
+要点：expose-headers 里列出的正是会话/授权令牌类响应头 —— 一旦在已登录浏览器上下文里发起请求，跨域 JS 可读取这些头的值。
+
+## 3. 判据速查
+| 观察 | 结论 |
+|---|---|
+| ACAO 回显请求 Origin（不是 `*`）+ ACAC:true | CORS 对任意源放行凭据 → 命中 |
+| ACAO: `*` 且无 ACAC | 只是通配，浏览器不发送 credentials → 非本条 |
+| OPTIONS 反射但 GET 不反射 | 预检配置与实请求不一致，多半只是框架默认，危害低 |
+| expose-headers 含 token/session 类名 | 跨域可读令牌 → 提升危害面 |
+| 业务响应 401/403 但 CORS 头齐全 | 不影响判定：CORS 缺陷独立于鉴权结果 |
+
+## 4. 影响与边界
+- 影响：任意第三方站点的 JS 可携带受害者浏览器对网关的 cookie/凭据发起跨域请求，并读取响应体与 expose-headers 中的令牌头 → 会话/令牌窃取、越权读取。
+- 边界（为什么定 medium 而不是 high/critical）：
+  - 该网关业务数据用 JWT（Authorization 头）保护，跨域脚本无法凭空构造 Authorization，因此匿名可读到的仅是错误页响应；
+  - 只有在「会话确实由 Cookie 承载且 SameSite=None」的真实已登录场景下才能自动带凭据；
+  - 本次未取得任何有效令牌或客户数据。
+- 红线：不要在真实客户登录态下做令牌外带验证；不要把抓到的真实令牌写进文档。
+
+## 5. 浏览器端 PoC（仅在授权/自建测试账号场景使用）
+```js
+fetch('https://esbapi.<BANK_DOMAIN>/<product>/v1/<endpoint>?gw-app-key=<KEY>',
+      { credentials: 'include' })
+  .then(r => {
+    const tokens = [...r.headers].filter(([k]) => /token|uid|session/i.test(k));
+    console.log(tokens);
+    return r.text();
+  })
+  .then(t => console.log(t.slice(0, 500)));
+```
+
+## 6. 修复建议
+- Gateway 层 CORS 用精确 Origin 白名单，禁止对未匹配 Origin 反射（绝不 echo）；
+- access-control-allow-credentials 仅对白名单源开启；
+- access-control-expose-headers 只暴露非敏感自定义头，禁止暴露任何 token/session 头；
+- 令牌改由 Authorization 头承载（不放响应头），会话 Cookie 加 SameSite=Lax + Secure + HttpOnly。

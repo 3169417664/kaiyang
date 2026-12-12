@@ -1,0 +1,62 @@
+# Tecalis pwcs KYC /middleware/status.php：PHP Notice 泄露绝对路径
+
+来源：task#7 / finding_id=1591（已实测，2026-11-14T06:09Z）。
+
+## 前置条件
+
+- https://pwcs.identity.tecalis.com 公网可达（实测 HTTP/2，Google Frontend 前置，后端 Apache/2.4.52 Debian :8080）。
+- 无需任何凭据、Cookie、Token。
+- 普通浏览器 UA；本机挂系统代理时必须 curl --noproxy '*'（否则代理页会造成假 200）。
+
+## 复现
+
+GET /middleware/status.php HTTP/2
+Host: pwcs.identity.tecalis.com
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+
+响应（实测）：
+
+HTTP/2 200
+content-type: text/html; charset=UTF-8
+
+<br />
+<b>Notice</b>:  Undefined index: tkn in <b>/var/www/html/middleware/status.php</b> on line <b>15</b><br />
+
+114 字节。泄露点：
+- 应用部署绝对路径 /var/www/html/
+- 脚本物理文件名与行号 middleware/status.php:15
+- display_errors 处于开启状态
+
+curl 等价命令：
+
+curl -sk --noproxy '*' -i \
+  -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' \
+  https://pwcs.identity.tecalis.com/middleware/status.php
+
+## 存在性二次确认（可选）
+
+POST /middleware/status.php，body: tkn=<有效的 token_front>
+→ HTTP 200，application/json
+{"data":{"customer":false,"status":"Not Started","metadata":false,"images":false,"documents":false}}
+
+这证明 status.php 是真实的 KYC 状态读取入口，不只是残留文件。
+
+## 判据
+
+- 命中：200 + text/html + 正文含 "Undefined index: tkn in <b>/var/www/html/middleware/status.php</b> on line <b>15</b>"。
+- 不命中：空白 200 / 500 错误页 / text/html 但无 Notice —— 说明 display_errors 已关闭或改为自定义错误页。
+
+## 失败常见原因
+
+1. 走了本机代理 / fake-ip，拿到代理错误页或假 200；
+2. 目标已关闭 display_errors；
+3. 路径写错（必须精确 /middleware/status.php）；
+4. 目标对匿名 GET 加了前置网关拦截（本例没有）。
+
+## 影响
+
+纯信息泄露：暴露部署根目录与应用结构，无 PII、无凭据、不直接可利用。可作为路径指纹辅助后续 LFI/路径猜测评估；严重度 low。
+
+## 产物
+
+/opt/artex/data/tasks/7/i_pwcs/b_st_get.bin（原始响应）、h_status_php.hdr（响应头）。

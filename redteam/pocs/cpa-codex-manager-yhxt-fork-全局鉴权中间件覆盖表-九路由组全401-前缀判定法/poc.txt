@@ -1,0 +1,17 @@
+【yhxt.laogou.org 部署版加固 fork 鉴权覆盖表（2026-11-13 实测，34 发无凭据控速探测）】
+
+九路由组逐路由全 401（同形 36B {"detail":"authentication required"}）：
+- GET /api/settings、/api/accounts、/api/accounts/{id}/tokens、/api/registration/active-tasks、/api/email-services、/api/cpa-services、/api/sub2api-services、/api/tm-services、/api/cliproxy/list、/api/cliproxy/patrol/status、/api/ws/task/<uuid>(普通GET)
+- POST /api/settings/webui 与 POST /api/payment/generate-link 用非法 JSON '{' 探测（放行态应回 422 且零副作用）→ 同 401，鉴权先于 body 解析
+
+【结构判定=全局前缀中间件，非逐路由挂载】
+- 关键判据：GET /api/<任意不存在路径> → 同形 401（非 FastAPI 默认 404 {"detail":"Not Found"}）→ 拦截先于路由分发；逐路由漏挂结构性不可能
+- 分支逻辑：path 以 /api/ 开头 → 401 JSON；其余（/、/docs、/openapi.json、/health、/metrics、/status、/ping、/version）→ 302 /login?next=<path>；/static/* 豁免（静态资源无数据）
+- 401 形态：无 WWW-Authenticate、无 CORS 头、x-frame-options: DENY、cache-control: no-store
+
+【静态 diff（部署 vs 公开 HEAD v1.1.1-5-g6f8fb5f，8 文件）】
+- utils.js（API 客户端）字节级相同 → fork 未加任何前端鉴权头/token 机制，契约仍仅 webui_auth cookie
+- X-API-Key / Authorization Bearer 无效值各 1 发同 401 → 无 header 鉴权面
+- accounts.js 部署版 +3.3KB（gpt_card 库存展示列，读 extra_data.gpt_card_inventory_id/inventory_status/bound_sms_phone/cpa_formats）；app.js -1.85KB、settings.js -152B → 部署版为比公开 HEAD 更新的自编 commit，服务端代码不可下载
+
+【可复用判定法】打任何 CPA-Codex-Manager 加固实例：发 1 发 GET /api/<编造路径>，回同形 401 = 全局中间件（九路由组无需逐个测，漏挂不可能）；回 404 {"detail":"Not Found"} = 逐路由挂载，需逐路由覆盖表。

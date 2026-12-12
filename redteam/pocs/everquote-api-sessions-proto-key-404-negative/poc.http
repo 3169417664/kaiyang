@@ -1,0 +1,118 @@
+# EverQuote/Ocelot 系 /api/sessions/{uuid}：__proto__ / constructor.prototype 键 → 404 upsert failed（原型污染证否）
+
+站点：https://car-insurance.money.com 、https://home-insurance.money.com （同源同构、共用 session store）
+入口：PUT /api/sessions/{uuid}
+结论：**negative**。键名敏感导致的实现缺陷级信息泄露 + 拒绝式失败；原型链污染未观测成立。
+
+## 1. 前置条件
+- 目标为 EverQuote / Ocelot 系保险比价前端（响应头 x-opennext / x-cache，或前端 bundle 引 ocelot.services.everquote.com）。
+- 匿名 GET / 即下发 `Set-Cookie: session.uuid=<HS256 JWT>`，payload 仅 `{"uuid":"...","iat":...}`，无 exp、无租户，可无限领取。
+- 全程**只用自建匿名会话**与其 uuid，不触碰真实用户数据。
+- 本机有系统代理时所有请求加 `--noproxy '*'`；串行 ≥2.6s/发（实测 30 发无风控）。
+
+## 2. 取会话与解 uuid
+```bash
+curl -sS --noproxy '*' -D hdr.txt -o /dev/null https://car-insurance.money.com/
+grep -i 'set-cookie' hdr.txt
+# set-cookie: session.uuid=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....
+python3 -c "import base64,json,sys;t=sys.argv[1].split('.')[1];print(json.loads(base64.urlsafe_b64decode(t+'='*(-len(t)%4))))" '<JWT>'
+# {"uuid":"<U>","iat":<ts>}
+```
+
+## 3. 基线（可读、可回滚）
+```http
+GET /api/sessions/<U> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT>
+
+HTTP/2 200 application/json       # 约 37888B
+# 顶层键：[answers, arrival, attributes, damascusConfig, expandos, marketplace]
+```
+
+## 4. 阳性对照：同接口同会话的正常写入 / 类型混淆写入
+```http
+PUT /api/sessions/<U> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT>
+Content-Type: application/json
+
+{"arrival":{"uuid":"<U>"},"answers":["arr1","arr2"]}
+
+HTTP/2 200    # 约 377B
+{"answers":["arr1","arr2"],"arrival":{...},"expandos":{...}}
+```
+answers 依次换成 字符串 / 数字 / null / 数组 → **全部 200 并原样存储**。
+（这一步是必需的对照：证明 404 不是“接口整体不可写”，而是键名敏感。）
+
+## 5. 实验：__proto__ / constructor.prototype（任意层级）
+```http
+PUT /api/sessions/<U> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT>
+Content-Type: application/json
+
+{"arrival":{"uuid":"<U>"},"answers":{"__proto__":{"pp20736":"v1"}}}
+
+HTTP/2 404
+{"message":"Session store upsert failed"}      # 恰 41B
+```
+
+7 个变体（全部同结论，404 / 41B）：
+- `answers.__proto__`
+- `answers.constructor.prototype`（两级嵌套）
+- `arrival.__proto__`
+- `arrival.constructor.prototype`
+- `attributes.__proto__`
+- `attributes.constructor.prototype`
+- `answers` 内再嵌套一层 `__proto__`（形如 `answers.x.__proto__`）
+
+**唯一例外**：把 `__proto__` 放在 **body 顶层**
+```http
+{"__proto__":{"pp20736":"v1"},"arrival":{"uuid":"<U>"},"answers":{"a":"b"}}
+→ HTTP/2 200，但顶层 __proto__ 键被静默丢弃（不落库、不报错）
+```
+→ 说明实现是 `JSON.parse` 之后**重建/赋值的宽松对象路径**：只拷贝自有可枚举键（顶层 `__proto__` 被丢），而一旦该键名进入需要 upsert 的存储层，就抛内部错误并被映射成 404。
+
+## 6. home-insurance 同法（同构复验）
+```http
+PUT /api/sessions/<U_H> HTTP/2
+Host: home-insurance.money.com
+Cookie: session.uuid=<JWT_H>
+Content-Type: application/json
+
+{"arrival":{"uuid":"<U_H>"},"answers":{"constructor":{"prototype":{"pp20736":"h2"}}}}
+
+HTTP/2 404  {"message":"Session store upsert failed"}     # 41B
+```
+对照 `{"arrival":{"uuid":"<U_H>"},"answers":["h3"]}` → 200 / 380B。
+
+## 7. 污染判定（阴性证据）
+- 变体发送后 A 自读 `GET /api/sessions/<A>` → 200 / 35771B，**无 pp20736**；
+- B 跨读 A（写代读，见条目 758）→ 200 / 351B，**无 pp20736**；
+- `GET /api/arrivals` md5 = f324ddd18698347033d90a5af4587ecc，与基线逐字节一致（下游服务未受影响）；
+- 回滚后 `attributes` 恢复 42 键。
+→ 没有任何原型链污染、跨会话共享对象或下游行为改变的迹象。
+
+## 8. 判据速查
+| 请求形态 | 响应 | 判读 |
+|---|---|---|
+| answers = 数组/字符串/数字/null | 200，原样存储 | 接口可写、无类型强校验 |
+| answers/arrival/attributes 任意层出现 `__proto__` | 404 / 41B `Session store upsert failed` | 键名敏感，落到存储层 upsert 报错 |
+| 同路径 + `constructor.prototype` 嵌套 | 404 / 41B（同上） | 同上 |
+| body **顶层** `__proto__` | 200，键被静默丢弃 | JSON.parse + 只拷贝自有可枚举键 |
+| 变体后自读/跨读出现 pp<rand> | （未发生） | 若出现才可升级为原型污染 |
+
+## 9. 影响与边界（勿夸大）
+- 已建立：内部实现细节泄露（暴露“session store upsert”这一存储层操作与错误语义）+ 稳定可触发的拒绝式失败。
+- 未建立：Object.prototype 污染、跨会话对象共享、鉴权绕过、RCE、数据篡改。
+- 定级：low。报告只能写成“实现缺陷 / 信息泄露”，不能写成“原型污染”。
+- 与条目 758 的关系：758 的 404 来自 `arrival.uuid` 传 null 或对象（**值类型**问题）；本条的 404 来自 **键名** `__proto__`/`constructor.prototype`。两者根因不同，不可互相引用为同一漏洞。
+
+## 10. 修复建议
+1. 在 body schema 层用 allowlist 收敛可写键（answers/arrival/attributes 只接受业务字段名），显式拒绝 `__proto__`、`constructor`、`prototype`；
+2. 用 `Object.create(null)` / `Map` 承载用户键值，避免任何原型链可写路径；
+3. 存储层异常不要回显内部操作名，统一返回 400 + 通用错误码；
+4. 对 PUT 加体量/键数上限与速率限制。
+
+## 11. 取证
+finding_id=424（来源任务 task#12，2026-11-12），python3.13 + requests 2.33.1 直连串行，2.6s/发 ×30 发；产物 matrix.json / home_matrix.json / baseline.json / after_variants.json。

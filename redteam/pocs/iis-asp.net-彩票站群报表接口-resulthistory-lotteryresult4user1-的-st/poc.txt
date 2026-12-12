@@ -1,0 +1,28 @@
+# 结论
+同为该接口（匿名可读开奖 JSON），五个客户端参数 **start / rows / sort / order / lotteryType 不构成任何 SQL 注入面**：sort/order/lotteryType/rows 实测完全不参与查询，start/rows 被强类型 int 解析。不要在这条接口上重复投入注入。
+
+# 实测 2026-11-06 01:1x 复测（38 发，直连 177.4.34.52，零 Cookie）
+基线（本轮重钉，与 2026-11-05 一致；fact 40247 提到的 14750B 漂移不可复现）：
+`start=1&rows=20&sort=Installments&order=desc&lotteryType=JND282` → 200 / 29730B / SHA1 57F25B437874513612FDD3DA7F8C651428FFC646 / application/json
+
+与基线逐字节相同的形态：
+- sort：NoSuchColumnXyz9、OpenResult（业务对照）、(select 1)、convert(int,(select @@version))、Installments desc--、Installments;--、[Installments]、(case when (1=1)/(1=2) then Installments else OpenResult end)
+- order：desc,(select 1)、(case when (1=1)/(1=2) then desc else asc end)；历史 asc vs desc 亦同形
+- lotteryType：JND282'、JND282' AND '1'='1、JND282' AND '1'='2、ZZZ999（不存在的彩种仍返回 JND282 全量 209 期）、整体省略
+- rows：rows=1 与 rows=20 同形（被忽略）；rows=20;WAITFOR DELAY '0:0:3'-- 与 1/0 → 302
+- sort 整体省略 → 同形
+
+唯一分叉（非注入）：
+- start=2 / start=100 → 200 / 53B / SHA1 B52B3A8C… = {"total":209,"data":{"TotalAmount":209,"Records":[]}}（start 只切换取数分支，不是分页）
+- start=(select 1)、start=1 AND 1=1、rows 非数字 → 302 / 0B → Location https://aa1.cc5555.co/Member/Index?ReturnUrl=%2FHome%2FError（int.Parse 失败，无 5xx、无堆栈、无 SQL 错误串）
+
+负控/构建：GET /zz9nx-artex-not-exist9.json → 404/len0；GET /Member/Index → 200/7510B/SHA1 71D3A820（title 管理员登录，旧构建）。
+同族入参点：GET /ResultHistory/Index?lotteryType=… 与 /IntimeSheet/Index?lotteryType=… 控制组与 JND282' 均 302→/Member/Index?ReturnUrl=（鉴权前不处理参数）；POST /ReportNew/BetZcView（Id=1 / Id=1'）均 302→/Member/Index?ReturnUrl=%2FReportNew%2FBetzcView（真实挂载）；/ReportNew/BetDuplexDetailView 404/len0。
+
+# 判据（为什么可以下结论）
+最硬的是三重对照：①不存在的列名 sort=NoSuchColumnXyz9（若拼进 ORDER BY，SQL Server 必报 Invalid column name）；②真实列名切换 sort=OpenResult（结果顺序也不变 ⇒ 连业务排序都不生效）；③不存在的彩种 lotteryType=ZZZ999 仍返回原彩种全量（⇒ 不进入 WHERE）。三者与基线逐字节相同 = 参数未进入查询。
+
+# 已知无用路径
+- 该 Host 名在 206.119.87.20 上两个出口均 000/25s 超时，不要在 206 上重试此 vhost。
+- 该接口的匿名数据泄露本身是真实漏洞（另见 finding 37715），但那是访问控制问题，不是注入。
+- 直连 177.4.34.52（--resolve + --noproxy "*"）2026-11-06 实测 38 发零 403、零 GEO，可不用 SOCKS 出口池。

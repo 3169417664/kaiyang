@@ -1,0 +1,1 @@
+GET https://infisical1.giftcash.com/api/docs/json -> 200 1447460 bytes (345 paths, "Infisical API"); GET https://infisical1.giftcash.com/api/v1/admin/config -> 200 {"allowSignUp":false,"instanceId":"0c994efe-0169-4592-b1ee-cc58ac02dfd2","enabledLoginMethods":["email","google"],...}

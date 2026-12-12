@@ -1,0 +1,21 @@
+POST /uaapi/user/msg/doSendCode?codeType=101 HTTP/1.1
+Host: www.bitbase.com
+api-version: 5
+client-code: 11111111-2222-3333-4444-555555555555
+xtuid: 11111111-2222-3333-4444-555555555555
+Content-Type: application/json
+
+{"codeType":"101","receiveAddress":"zzq11846q@chmail.ir","msgType":2,"puzzleValidateString":"aaaa|3"}
+-> HTTP 200 {"code":200,"data":{"receiveAddress":"zz*******@chmail.ir"},"msg":"Success."}
+
+HTTP 200 {"code":104,"msg":"Please enter the correct graphic verification code"}   # 不带证书的阴性对照
+HTTP 200 {"code":500,"msg":"UC_SERVICE_USER_IMPL_086","msgInfo":{"args":{"0":56}}} # 同地址约60s内重发
+
+POST /uaapi/user/v2/reg HTTP/1.1
+{"userName":"zzq11846w@chmail.ir","countryCode":"+1","loginPwd":"<RSA>","passwdId":"<pid>","dynamicCode":"000000","mPuzzleValidateString":"aaaa|3"}
+-> HTTP 200 {"code":1307,"msg":"UC_SERVICE_USER_IMPL_099"}   # 验证码错误，非 EMAIL_NOT_SUPPORT
+{"loginPwd":"garbage"} -> {"code":902,"msg":"Wrong password, please re-enter"}
+
+POST /uaapi/user/reg/pre-check {"userName":"zzq11846q@chmail.ir","xtCountryId":1}
+-> {"allowRegister":false,"resultCode":"UC_SERVICE_EMAIL_NOT_SUPPORT_REGISTER"}
+{"userName":"zzq11846p@zzz-nonexist-domain.tld","xtCountryId":1} -> {"allowRegister":true,"resultCode":"SUCCESS"}

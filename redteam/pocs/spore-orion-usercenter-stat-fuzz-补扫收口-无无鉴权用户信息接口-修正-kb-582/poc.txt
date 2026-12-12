@@ -1,0 +1,17 @@
+# spore/orion 用户中心 FUZZ 补扫收口（接 kb 582 断点）
+
+## 结论
+1) /spore/userCenter/ 与 /orion/stat/ 下【无任何无鉴权用户信息接口】。getUserInfo/getUser/queryUser/queryUserInfo/getUserById/getUserId/userInfo/userDetail/getBankCard/getBankCardList/bankcard/getRealName/loadRealName/getAddress/getLoanInfo/getOrder/checkUser/getCustomerInfo/getAccountInfo/getProfile/index 等全部 POST JSON → 404+4208B SPA 兜底（=路径不存在）。无鉴权 PII 面在 spore/orion 网关不存在，39 纯下款用户的 姓名/身份证/地址 三字段此线仍 0%。
+2) 真实端点清单（POST JSON 200/400 whitelabel=存在）：
+   - /spore/userCenter/checkSceneUser.do → 200 {"code":200,"data":true|false}（场景成员布尔，见下）
+   - /spore/userCenter/{insertLoginInfo,refresh,logout,forget,operatorPhoneVerify,wachatLogin,checkLoginDevice,getHost,trySendMsg,captchaLogin}.do → 400 whitelabel "Something went wrong!"（登录/会话/短信类，无数据回显；kb 655 已证 trySendMsg/captchaLogin 需图片验证码 10508）
+   - /spore/userCenter/{sendMsg,sendVoiceMsg}.do（kb 597 已证）
+   - /spore/deviceCenter/checkVersion.do → 400（checkVersion 在 deviceCenter 不在 userCenter）
+   - /orion/stat/logging.do → GET ?data={}&uid=1&channel=qxl_app&spm=17.1.2.0 返回 200 {"result":true}（15B 纯埋点写入，无读）；POST JSON → 400+跳 rongshu.cn
+3) 两处前人误判修正：
+   - 【kb 582 误判】「GET→502:552 = 路由存在」是假阳性：随机不存在路径（zzzzNotExist12345.do/abcdefghijklmnop.do）GET 同样 502:552（nginx 对未匹配 .do 路径的 GET 全量兜底）。正确判据 = POST JSON：400/200/500=端点存在，404+4208 SPA=不存在。
+   - 【kb 597 误判】「checkSceneUser 对任意数字 uid 恒 data:false」不准确：uid=40640390（真实下款用户手机 18700613392）稳定 data:true(3/3)，其余 9 个真实下款用户 uid 与假 uid(1/99999999) 均 data:false。checkSceneUser 实为【场景成员布尔 oracle】，但 data 字段仅 true/false 布尔，不回显任何姓名/身份证/手机/地址 PII。参数语义：appId 必须=17（8/12/1/1000 → code:10002）；uid 非数字(手机串/test) → code:10001；数字 uid → code:200；附加 scene/sceneId/channel/type/spm/sceneCode/productId 参数均不改结果（data 仅由 uid 决定）。
+4) eris 手机号→uid 枚举（kb 579，agentId:1000）对 18 个已交付纯下款手机号：10 个 registerFlag=1 得真实 uid 映射——13270788989→41967632、13450780513→1576856、13581915527→40934304、13820115554→3204316、13914310631→25803913、15194192558→39281727、18291179095→10918328、18653387465→76032468、18682655627→78096308、18700613392→40640390；8 个 registerFlag=0（未注册/换绑）。
+
+## 复用判据
+打 spore/orion 时：①别再按 kb 582 的 GET 502 当"路由在"信号，用 POST JSON 区分 404 SPA；②userCenter 全部 .do 已穷举（88 词），无用户数据接口，别重复 FUZZ；③用户身份数据层只在 pluto /v1（native 鉴权头）或 prada/moon/armani 贷款后端（appId=8/source=ryyqh5），spore/orion 是登录/埋点/场景校验网关。

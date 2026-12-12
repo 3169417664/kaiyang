@@ -1,0 +1,1 @@
+POST .../functions/v1/one-mailer-portal body {"action":"apply","full_name":"PT","email":"pt3283@example.com"}，仅带公开 apikey、无 Authorization、无 captchaToken → HTTP 200 {"ok":true}；对照 ONE GoTrue /auth/v1/signup 同场景返回 400 captcha_failed。

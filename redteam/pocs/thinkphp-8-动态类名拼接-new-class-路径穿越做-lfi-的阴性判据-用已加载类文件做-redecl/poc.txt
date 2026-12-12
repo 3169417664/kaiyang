@@ -1,0 +1,13 @@
+判据与 canary 设计（关键：目标类名本身不会被 PHP 规范化，include 成功也不会让怪异类名“存在”，因此必须用“重复声明致命错误/输出副作用”做 canary，而不是看类是否找到）：
+
+1) redeclare canary（首选，文件必定已在 bootstrap 加载）：
+   - vendor/composer/autoload_real.php  → 重复 include 触发 Cannot declare class Composer\Autoload\ComposerAutoloaderInit...
+   - vendor/composer/autoload_static.php → 重复 include 触发 Cannot declare class Composer\Autoload\ComposerStaticInit...
+   - vendor/topthink/framework/src/think/App.php → 重复 include 触发 Cannot declare class think\App
+   - app/BaseController.php → 若当前控制器继承它，重复 include 触发 Cannot declare class app\BaseController
+2) 输出副作用 canary：public/index.php（被 include 会二次启动应用/产生输出），runtime/ 下文件
+3) 深度至少覆盖 相对 2/3/4/5 级、正斜杠与反斜杠两种写法、以及绝对路径回填（../../../../../www/wwwroot/<site>/...），排除“深度算错”的假阴性。
+
+本目标实测：以上 19 组全部 HTTP 500 且响应体仅 Class "..." not found，无 Cannot declare / open_basedir / Failed opening / Warning。对照合法类名（Platform/Deposit）正常 200，说明 oracle 真实但无文件包含。
+
+附带结论：该接口的 user_id/merchant_id/uid/id/token 及 method/action/func/callback 参数均被忽略（响应逐字节相同），不存在跨商户读或动作派发；source 传数组只触发 ThinkPHP 类型错误页（app_debug=false，无 trace/源码/路径）。

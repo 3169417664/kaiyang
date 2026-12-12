@@ -1,0 +1,10 @@
+场景：目标是 Kong 3.11 EE 前面挂着零信任 SDP 网关，根路径回 200 "hello world" + Pinpoint-TraceID（回吐上游实例内网 IP）+ 很宽的 CORS 白名单（里面常列内部鉴权头），但所有业务路径 (/v1.0/*) 请求全部零字节挂起。
+
+实测要点（可复用）：
+1) 先做旁路自检：本机若配了 egress 代理（env http_proxy/https_proxy），curl 会出现 REMOTE=127.0.0.1 且回 502/0B —— 那是代理的错误页，不是目标故障。必须 `curl --noproxy '*'` 直连。
+2) 挂起不一定是死路由：把 CORS 白名单里列出的内部头逐组注入做五态对照（无头 / 仅 A / 仅 B / 全组 switch=1 / 全组 switch=0），单请求 --max-time 15、间隔 3s、逐态记录 HTTP 码+字节数+Pinpoint-TraceID+X-Kong-Upstream-Latency。
+3) 本目标的决定性头是 `Nd-CompanyId`（不是 sdp-app-id / sdp-user-id / auth-header-switch）。带 Nd-CompanyId: 1/2/3 → 立即 404 JSON {"code":"API/COMPANY_NOT_EXIST","message":"公司信息不存在","detail":"SourceAppName:erp-api-service","host_id":...,"request_id":...}；不带或取 100/abc → 继续挂起。Orgname 仅辅助。
+4) 任意不存在路径 /v1.0/zzq... 带该头也回同一 COMPANY_NOT_EXIST → 公司上下文解析先于路由匹配，没有路由存在性 oracle；别把这类响应当「路径存在」。
+5) 结论口径：这证明「客户端自带的租户头被网关直接采信（零签名）」并影响转发决策，但公司校验挡住了业务数据 —— 只能记事实（trust boundary），不能直接报数据面 finding。往前推进要拿到一个真实 Nd-CompanyId（从前端登录流/引导配置看实际发送值），不要盲刷公司 ID。
+
+CORS 里还常出现 vorg、sdp-migrated、X-Sdp-Fp 等语义未知头，可作为下一轮组合测试候选。

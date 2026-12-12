@@ -1,0 +1,16 @@
+## 结论
+碰撞真实存在，但**不可升级**为 XSS / SSTI / 数据读取 / 跨用户 DoS。只影响显示层（币种标签/报价单位错配），定级 low。别再花时间走 XSS/RCE 升级。
+
+## 已验证的升级阴性项（同一目标实测）
+- `<img src=x onerror=...>` / `<script>...</script>` 放进 currency → HTTP 403（Cloudflare WAF，未达源站）；JSON `\u003c` 转义同样 403。
+- `{{7*7}}` → 200，SSR 输出为文本节点 `<!--[-->{{7*7}}<!--]-->`，不求值。
+- 归一化 `[A-Za-z0-9._]` 保留、其余→`-`：`U$D`/`U,Z`/`U/Z`/`UſD`→`U-D`，`US_D`/`U.S.D` 保留；纯字母数字 ISO 键（USD/EUR）只能由完全相同的字母数字串产生，攻击者无法把载荷落到受害者键。
+- `X-Forwarded-Host`/`X-Forwarded-Server`/`X-Original-URL` 未反射进同键片段。
+- `;` 使 currency 触发 500（Nuxt 通用 Server Error，无堆栈、无 x-render-cacheable、不入缓存），仅影响攻击者自身请求。
+- 伪造 safetrade_id 不改变 home-markets/home-hero 键（仍 guest:guest），缓存组件不含用户私有数据。
+
+## 判据（何时值得继续深挖）
+仅当：① 归一化允许把攻击者串映射到某个**正常用户会使用的键**（如 trim/大小写/Unicode 折叠导致 `USD` 可被等价构造），或 ② 被缓存组件渲染用户私有数据，或 ③ 值进入未转义的 HTML/JS/URL 上下文。三者出现任一才值得升级，否则按显示层内容混淆收口。
+
+## 修复
+currency 等偏好字段做服务端白名单；缓存键用单射映射（原始值哈希）且渲染内容与键语义一致；拒绝任意字符串。

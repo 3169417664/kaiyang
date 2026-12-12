@@ -1,0 +1,12 @@
+## 命中凭据
+daliang@devadcs01.top / Test123456（登录用变体 DAliANG@devadcs01.top 规避锁定计数；recaptchaToken 硬编码 "123456"）
+
+## 利用要点
+1. 字典用运营语义+常见弱口令（~262 发），每 2 发换一个 local part 大小写变体，规避 3 次锁定/5 分钟窗口（127 个变体 → 单轮 ≥381 发额度）。
+2. 命中判定：code:0 且 data.token 出现（JWT HS512 287B）。
+3. 会话头为 `token: <JWT>`（非 Authorization）。
+4. 权限验证：GET /api/admin-api/system/menu/getPermissionInfo → code:0 返回广告主门户权限（system:money/pay:list/adSupermarket 等）。
+5. 数据面：/api/proxy/t1/**（cpd/rtb materials upload、rtb/reports/export、delivery/campaigns/page 等）。
+
+## 判据
+code:26 不存在 / 27 存在密码错 / 28,29 锁定 / 20 冻结 / 0 登录成功。

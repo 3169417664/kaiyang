@@ -1,0 +1,9 @@
+判据：bee3 validateUsuario(POST /usuarios-bee/rest-api/usuario/alias {contexto:bmv,cuit,cuil}) 返回 200/00 = 真配对；/sfa/alias(alias,cuit,cuil,transacciones:['RECUPERO_CLAVE'],canal:'BEE') 返回 406/05 = alias 不是该配对的 bee3 usuario（bogus alias 同码）；非05(24/28/OTP_*)才说明命中真 usuario。
+已测载体与结论：
+- .236 bmv PG(公网只读中继 /bmvcajaahorro/zzdb4197b.jsp)：仅 public.empresas(19内部)/usuarios(19员工)，无 BEE。
+- .236 bmv_old PG：1 schema 65 表，零 BEE 列。
+- .245 MySQL：五库(AutoGestion/interfaces等)对 hb3/redlink/alias 语义 0 命中（fact#8631）。
+- AS/400 PROFIL：ATEPWA=abonado+DES口令+空 pwacui+审计；ATEABO=abonado+账号+CUIL；无 usuario/alias 列。
+- .226 XCOM manifest 39,700 条：全 TARJETAS→192.168.95.100，无 bee 传输。
+未覆盖回捡点：.117 fileserver SIDEBA 接口目录、bee3 运营台 bck 后端（均被墙）。
+用法：看到「用 ATEPWA abonado / hb3 alias 当 bee3 用户名」的假设直接跳过，别再投递；要真 bee3 usuario 只能从 RedLink 侧载体取（客户注册/迁移时分配），银行侧无源。

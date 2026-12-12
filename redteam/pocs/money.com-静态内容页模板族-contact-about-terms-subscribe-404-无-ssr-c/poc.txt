@@ -1,0 +1,57 @@
+# 静态内容页模板族的 sink 判定（阴性） + money_user.js 客户端 dataLayer 消费边界
+
+## 1. 页型矩阵（curl 直连 CloudFront 13.33.67.115，各一次）
+
+| 页面 | code | x-content-type | 体积 | dataLayer.push | user_id |
+|---|---|---|---|---|---|
+| /contact/ | 200 | 无 | 128364 | 0 | 0 |
+| /about/ | 200 | 无 | 124359 | 0 | 0 |
+| /terms/ | 200 | 无 | 168622 | 0 | 0 |
+| /subscribe/（/newsletter/ 301→） | 200 | 无 | 127405 | 1（订阅成功回调客户端字面量） | 1（同上） |
+| /advertise/ /careers/ /privacy-policy/ | 404 | 无 | 162374（同一 404 模板） | 0 | 0 |
+
+要点：这些页 x-powered-by 仍为 Element、x-element-page-cache HIT/MISS，但**没有 x-content-type**；
+dataLayer 命中只有 GTM-MX9WDX3 引导代码，没有 article 模板的
+`dataLayer.push({ user_id: '<SSR 拼接>' })`。唯一 0x0 iframe 是 GTM noscript：
+`<iframe src="https://metrics.money.com/ns.html?id=GTM-MX9WDX3" width=0 height=0 style="display:none">`（id 空、非 shenma.my）。
+/contact/ 是 Element ajax-form 页：`<form action="./" method="post" class="ajax-form">` + `_grct` 字段。
+
+## 2. 载荷 cookie 复取（负结果）
+
+```
+Cookie: __mub={"uid":"x</script><svg/onload=alert(document.domain)>"}; encoded_id=x</script><svg/onload=alert(9)>
+```
+/contact/ /about/ /terms/ 响应体 sha256 与基线**逐字节相同**；alert(、svg/onload、user_id、encoded_id 命中全 0。
+/subscribe/ 仅 SVG filter 随机 UUID 变化（体积相同），非 cookie 驱动。
+⇒ 服务端完全不回显 __mub / encoded_id。
+
+## 3. Chromium DOM 三档对照
+
+`--host-resolver-rules=MAP money.com 13.33.67.115 --no-sandbox --no-proxy-server --dns-over-https-mode=off`
+（不加 --no-proxy-server 会因平台记录代理返回 407 → ERR_INVALID_AUTH_CREDENTIALS，务必带上）
+
+配置：无 cookie / 载荷 cookie / 随机串 zzq7f3k9；页面：/contact/ /about/ /terms/ /subscribe/ /privacy-policy/
+结果：15 次导航 `own_control_frames`（id 含 __control 或 src 含 shenma.my）全部为空；injected_elements=0。
+
+## 4. 新发现：money_user.js 客户端 __mub 消费（不是 sink）
+
+`/dist/js/money_user.js?v=<date>`（全站每页加载）：
+```js
+var e = document.cookie.split(";").map(t=>t.trim())
+  .reduce((e,t)=>{var n=t.split("="); return e[n[0]]=n[1],e},{}).__mub,
+    t = JSON.parse(decodeURIComponent(e)).uid;
+t && window.dataLayer.push({user_id:t});
+```
+- `__mub={"uid":"zzq7f3k9"}` → dataLayer 出现 `{user_id:"zzq7f3k9"}`（全站，含 404 模板）
+- `__mub={"uid":"<script>alert(9)</script>"}` → `{user_id:"<script>alert(9)</script>"}` 原样字符串，
+  但 **HTML 中命中 0、注入元素 0、script 元素含 alert=0** → 只进 JS 对象属性，不构成 XSS
+- 值含 `=`（典型 `<svg/onload=alert(1)>`）→ `split("=")[1]` 在第一个 `=` 处截断 → JSON.parse 抛错 → 静默 catch，不 push。
+  这就是"载荷 cookie 在此客户端路径不生效"的直接原因。
+- `encoded_id` 单独不触发此 push；/subscribe/ 另有订阅成功回调读 encoded_id 推 user_id（同样只是对象属性）。
+
+## 5. 结论与升级条件
+
+- 静态内容页模板族（无 xct 静态页 + 404 模板）**不扩展** article 型 SSR dataLayer 注入链，也不提供新的 cookie 驱动 DOM sink。
+- money_user.js 的 __mub→dataLayer.user_id 属"第二类 cookie 驱动消费"，但无 HTML 上下文。
+  升级条件（证伪条件）：若任一 GTM 标签/第三方脚本把 `dataLayer.user_id` 写入 innerHTML/document.write/属性，
+  且能带入不含 `=` 的标记变体（如 `<x onload alert(9)>` 需绕开 = 限制），才可能是真 XSS。目前未观察到。

@@ -1,0 +1,13 @@
+判定流程（只读、可复用）：
+
+1) GET https://api.minepi.com/api/apps/fetch_by_slug?app_slug=<SLUG>（需 full_access Bearer）
+   - frontend_url 为空/null 或 checklist.deploy_app=false ⇒ 该 App 在平台侧是「配置残缺」状态，consent 很可能不可写，A2U 链不可兑现，直接换目标。
+2) 用自建 full_access Bearer POST /api/apps/consent_sharing {"app_slug":"<SLUG>","scopes":["wallet_address"]}
+   - 200 + oauth.access_token ⇒ consent 记录可写（再用 check_previous_scopes 复核 consent_required 是否由 true 变 false，这是唯一硬判据）
+   - 400 {"error":"app_misconfigured"} ⇒ 应用侧配置缺失，换 app；不要去改 scopes/context/source/app_id（实测 11+ 变体无效，且 server 只按 slug 查，带 app_id 会 404 app_not_found）
+   - 404 {"error":"app_not_found"} ⇒ slug 不存在（校验顺序：先 app 查找）
+3) 拿到 app-scoped token 后用 GET https://api.minepi.com/v2/me 取 app-specific uid；注意 uid 按 App 隔离，A 应用 uid 在 B 应用下必 404 user_not_found，不能复用。
+4) 用 Server Key（Authorization: Key <key>）POST /v2/payments {} 观察契约（missing_params），再用假 uid 探测：404 user_not_found = A2U 开关已开；400 feature_not_available = 该 App 未开 A2U。两者都是「不触真实用户即可判定」的无害探针。
+5) 只有 1)、2) 都过，才可能用自建 app-scoped uid 建 A2U 单；否则不要向真实用户 uid 发起（越界且不可复现）。
+
+本靶标实测：dcert（ecosystem id 65dd3982e52987f6f3e5e598，developer vanthanh16061972）frontend_url=null、deploy_app=false ⇒ consent_sharing 恒 400 app_misconfigured；dcert Key 有效（incomplete_server_payments 200），A2U 开关已开（假 uid → user_not_found），但因拿不到自建 uid/同意记录，建单不可达，出款队列/链上 tx/complete/余额回读全部未触达，零资金移动。对照 platform-demo-app/devportal consent 200。

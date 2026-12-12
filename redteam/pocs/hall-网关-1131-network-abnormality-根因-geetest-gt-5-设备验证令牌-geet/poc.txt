@@ -1,0 +1,7 @@
+复现/利用要点：
+1) 匿名 GET /hall/api/gohal/getSysInfo?os_type=4&now=<ms>，读 loginDeviceVerify、geetestDeviceAppId/Android/IOS、geetest_captcha_id。
+2) 前端 chunk（如 /assets/theme-0/0_EntryLoginRegisterChunk.*.js）中确认：loginDeviceVerify=OPEN 时，go("login").withRequestConfig 调 og.getToken()；og 加载 /libs/rc/gt@5/gt.js（全局 initGeeGuard），返回 {token}。
+3) 登录请求注入：data.geeToken=token；header x-timestamplen=1、x-timestamp=[sdkDuration,tokenDuration,totalDuration]（逗号分隔字符串）。
+4) 只做验证码 validate/v4 code=1 而不带 geeToken → login 恒回 1131。
+5) 绕过做法：headless 浏览器注入 gt.js，以 geetestDeviceAppId 调 window.GeeGuard.load({appId,...}) 取 token，再重放 login。
+注意：gt@5 SDK 会访问 riskct.geetest.com/g2/api/v1/pre_load 拉动态 geeGuard.js，需要外网可达。

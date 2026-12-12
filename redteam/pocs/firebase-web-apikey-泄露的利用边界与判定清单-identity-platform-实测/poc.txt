@@ -1,0 +1,20 @@
+## 结论
+Firebase Web apiKey 是公开客户端凭据。可升级面只有：开放注册、开放数据面（Firestore/RTDB/Storage 规则）、管理 API 误配。其余为信息泄露/测绘。
+
+## 实测基线（scion-firebase-prod-operators, 2026-11-07）
+- accounts:signUp（email/匿名）→ 400 ADMIN_ONLY_OPERATION
+- accounts:createAuthUri（存在/不存在）→ 均 200 仅 sessionId（Email Enumeration Protection 开启）
+- accounts:sendOobCode PASSWORD_RESET → 均 200 回显入参 email，无 oracle
+- accounts:signInWithPassword（错密码/不存在）→ 均 400 INVALID_LOGIN_CREDENTIALS
+- GET /v1/projects?key= → 200 {projectId:"12881396006", authorizedDomains:[...]}
+- POST /v1/projects/{p}:queryAccounts?key= → 401 "API keys are not supported by this API"
+- POST /v1/projects/{p}/accounts?key= → 400 INSUFFICIENT_PERMISSION "Only authenticated requests can specify target_project_id"
+- Firestore 12 集合 → 403 "Cloud Firestore API has not been used in project"
+- RTDB .firebaseio.com/-default-rtdb → 404；Storage 桶 → 404 not exist
+- Remote Config fetch → 200 {"state":"NO_TEMPLATE"}
+- 业务 /session/open：Firebase 验签后仍查业务记录（"This Operator record was not found"），且门户用 GoogleAuthProvider，即账号为 Google 联邦身份
+
+## 坑
+- 不要用 DC 出口打 AWS ALB（会 403 awselb），需住宅/ISP 出口。
+- Email Enumeration Protection 下 signUp 也可能报 ADMIN_ONLY_OPERATION，别把它当成"注册接口不存在"。
+- 校验证书/SNI 必须用真实域名 + --resolve 固定 IP。

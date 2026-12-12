@@ -1,0 +1,23 @@
+## 适用判据
+- 目标响应头 X-New-Api-Version 为 v1.0.0-rc.41 或更早（含定制构建），且 `/api/usage/token/` 用 Bearer sk- 令牌可达。
+- 源码（rc.41）middleware/auth.go 的 TokenAuthReadOnly 只查 token 存在/Disabled 与用户 Enabled，无 allowIps 判断；main 分支同函数已有 GetIpLimits + IsIpInCIDRList + MsgAuthTokenIPNotAllowed。
+
+## 实测命令（2026-11-09，api.ntapi.org）
+```
+# 令牌 allow_ips=192.0.2.0/24，测试机不在其中
+curl -H "Authorization: Bearer sk-<key>" https://api.ntapi.org/api/usage/token/
+# -> 200 {"code":true,"data":{"name":"...","total_available":500000,...}}
+curl -H "Authorization: Bearer sk-<key>" https://api.ntapi.org/v1/models
+# -> 403 {"error":{"code":"access_denied","message":"您的 IP 不在令牌允许访问的列表中..."}}
+curl -H "Authorization: Bearer sk-<key>" "https://api.ntapi.org/api/log/token?token_id=181&user_id=1"
+# -> 200 {"data":[],"message":"","success":true}   query 被忽略
+```
+
+## 为什么不能继续提权（边界）
+- TokenAuthReadOnly 全源码仅 2 个挂载：router/api-router.go 的 /api/usage/token/、/api/log/token，均为只读 GET。
+- GetTokenUsage 只返回本令牌字段；GetLogByKey 使用 c.GetInt("token_id")（中间件由 Authorization 查出的令牌），不读 query。
+- GetTokenByKey 为 `WHERE key = ?` 精确匹配；common.keyChars 仅 [0-9a-zA-Z]，不含 '-'，因此 strings.Split(key,"-")[0] 不会把 key 截断成他人 key。
+- 日志字段含 username/ip/request_id/model，但只限本令牌，属低危信息泄露。
+
+## 修复
+回补 commit 7de10f2c60：在 TokenAuthReadOnly 中取真实客户端 IP 并执行 token.GetIpLimits()/IsIpInCIDRList，不通过则 403 MsgAuthTokenIPNotAllowed；同时统一 TokenAuth 与 TokenAuthReadOnly 的 key 解析。

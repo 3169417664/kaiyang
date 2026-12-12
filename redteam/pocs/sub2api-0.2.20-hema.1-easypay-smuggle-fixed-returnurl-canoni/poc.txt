@@ -1,0 +1,7 @@
+判定记录（2026-11-10，task#17）：
+1. 前置：GET /api/v1/payment/webhook/easypay 无签名 → 400 "verify failed"（路由在，easypay 启用）。
+2. 带 JWT 下单 POST /api/v1/payment/orders（amount=50 alipay order_type=balance hosted_redirect，return_url 注入 ?trade_status=TRADE_SUCCESS）→ 200 popup 模式，pay_url 完整回显 sign（sign=1ac8a166... MD5，pid=2805）。
+3. 关键差异：服务端把 return_url 规范化重写为 ?order_id=...&out_trade_no=...&resume_token=...&status=success，攻击者注入的 trade_status 被剥离（修复点）。
+4. 两种走私形态回调（trade_status 顶层 / 藏 return_url 尾部）均 400 verify failed。
+
+辅助情报：/api/v1/redeem 是兑换码 oracle（REDEEM_CODE_NOT_FOUND 404 可枚举）；send-verify-code 409 EMAIL_EXISTS 可枚举账号（admin@hema.beer 存在）；admin@hema.beer 17 条域派生弱口令全 401。

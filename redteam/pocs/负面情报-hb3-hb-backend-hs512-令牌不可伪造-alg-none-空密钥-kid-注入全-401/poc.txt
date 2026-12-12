@@ -1,0 +1,14 @@
+实测矩阵（hb3.redlink.com.ar，2026-11-08）:
+  [no-auth]                        401 0B
+  [valid-token]                    400 {"code":"USR_VAL004_ERROR_SIN_USUARIO_PARA_ID"}
+  [tampered-payload-origsig]       401 0B
+  [alg-none]                       401 0B
+  [alg-none-empty]                 401 0B
+  [hs512-emptykey]                 401 0B
+  [hs256-emptykey]                 401 0B
+  [kid-devnull]                    401 0B
+  [kid-traversal]                  401 0B
+  [truncated-sig]                  401 0B
+  [valid-token-otherpath]          503 {"code":"CTA_SEC000_ERROR_PROHIBIDO"}
+
+结论: 伪造/空密钥/算法降级/kid 注入全部无效；HS512 密钥不在 10k 常见词表与 bundle 词表内。不要再投入。

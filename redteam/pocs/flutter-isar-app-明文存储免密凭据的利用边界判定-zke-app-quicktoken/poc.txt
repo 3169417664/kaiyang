@@ -1,0 +1,15 @@
+## 适用
+Flutter + Isar/GetStorage 的 Android App，发现长期 bearer 凭据（quicktoken/refresh token 等）明文落盘，需判定是否可实际利用。
+
+## 判定流程
+1. 静态确认落盘：blutter 反编译 asm 找 putObject("quick_token") → ExIsarStorage → Isar.open(schemas,path)（无 encryptionKey）；对照 EncryptedSharedPreferences 副本是否被明文副本抵消。
+2. 远程读取面（关键，决定能否"从网络侧提取"）：
+   - androguard AXMLPrinter 解 AndroidManifest：allowBackup、debuggable、exported=true 组件、provider 列表；
+   - 全部 provider exported=false + allowBackup=false + 非 debuggable ⇒ adb backup/run-as/外部 Intent 均不可读私有目录。
+3. 传输面：解 network_security_config；若 trust-anchors 含 user 且无 pin-set，则用户装自签 CA 后可 MITM；再测 API 主机 80 端口是否 301→https（有跳转则无纯 on-path 明文凭证）。
+4. 凭据链实测（用自控账号）：confirm_login 取 quicktoken → quick_login 换 token → /fe-co-api/get_user_info 读私有字段；再验证登出/改密后 quicktoken 仍可换新会话。
+5. 结论口径：提取半步依赖设备侧（root/取证/用户 CA）时按 medium 收；凭据→账户接管半步必须给出实际换取会话与读到数据的回显。
+
+## 坑
+- 同一账号被并发口令爆破触发账号级锁定（code 100170）后，quick_login 也会被阻断；无效 quicktoken 的历史回显是 104008（可据此区分锁定 vs 凭据失效），不要反复重放以免延长锁定。
+- /fe-co-api 与 /fe-ex-api 的会话吊销策略可能不一致：token 在 /fe-ex-api 返回 10002 时仍可能在 /fe-co-api 有效，测试需分别打。

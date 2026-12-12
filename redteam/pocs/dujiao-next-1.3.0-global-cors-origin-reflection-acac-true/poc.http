@@ -1,0 +1,45 @@
+## 源码定位（Dujiao-Next v1.3.0）
+- `internal/router/middleware.go:75-96`：全局 CORS 中间件
+  - 以请求 Origin 为准回填 `Access-Control-Allow-Origin`
+  - 恒设置 `Access-Control-Allow-Credentials: true`
+  - OPTIONS 直接 `AbortWithStatus(204)`，位于鉴权中间件之前
+- `config.go`：`CORSAllowedOrigins` 默认值 `["*"]`（未在部署时覆盖）
+
+## 实测（https://www.upgptplus.com）
+```
+GET /api/v1/config
+Origin: https://evil.example
+→ 200
+  access-control-allow-origin: https://evil.example
+  access-control-allow-credentials: true
+
+GET /api/v1/admin/orders
+Origin: null
+→ 200 头同样反射 null + ACAC: true
+
+OPTIONS /api/v1/admin/orders
+Origin: https://evil.example
+Access-Control-Request-Method: DELETE
+Access-Control-Request-Headers: authorization
+→ 204
+  access-control-allow-methods: GET,POST,PUT,DELETE,PATCH,OPTIONS
+  access-control-allow-headers: Content-Type,Authorization,...
+```
+
+## 可利用性边界（决定定级）
+- 该 API 的会话载体是 `Authorization: Bearer`，**不认 Cookie**：
+  带 `Cookie: session=...` 仍 401「缺少 Authorization header」
+- ⇒ 浏览器侧无法自动携带凭据，不构成"凭据型跨源读取"
+- 但：任意站点可跨源直连管理端路由做探测/枚举（预检已放行 Authorization 头），
+  且一旦该产品改成 Cookie 会话或有人把 token 存 Cookie，立刻升级为高危
+- 结论：medium（配置缺陷），不要按 high 报
+
+## 判据
+1. 任意 Origin（含 `null`）被逐字反射到 ACAO；
+2. 同时带 `Access-Control-Allow-Credentials: true`；
+3. OPTIONS 预检 204 且 Allow-Methods 含写方法、Allow-Headers 含 Authorization。
+
+## 常见坑
+- 不带 Origin 头看不到 ACAO → 误判"没有 CORS 问题"；
+- 被 CDN 改写时用 `--resolve <host>:443:<源站IP>` 复核；
+- 只测一个业务路径可能命中局部反代规则，本中间件为全局注册，多路径交叉验证。

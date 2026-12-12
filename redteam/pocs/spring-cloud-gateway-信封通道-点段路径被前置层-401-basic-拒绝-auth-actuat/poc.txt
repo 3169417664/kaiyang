@@ -1,0 +1,9 @@
+实测矩阵（vnolth0w 信封通道，2026-11-19）：
+- /auth/policy/getVersion → 200/1024（匿名基线）
+- /auth/actuator/env → 401/344B JSON，解密体 {"status":401,...,"path":"/actuator/env"} + WWW-Authenticate: Basic realm="Realm"
+- /auth/actuator/{index,health,info,configprops,mappings,beans,loggers,gateway/routes,threaddump,heapdump,prometheus} → 均 401/344B JSON（同一 Basic 链）
+- /auth/actuator/env 带 Basic(admin:admin) → 401/0，WWW-Authenticate 出现两次
+- /auth/policy/../policy/getVersion、/auth/policy/../zzz-canary、/auth/policy/./getVersion、/%2e/getVersion、/%252e/getVersion、/..;/ → 401/0 + Basic realm=Realm（前置层统一拒绝，归一化也无用）
+- 明文 ytlaiqqb：/auth/policy/../policy/getVersion 与 /auth/actuator/env → 405 阿里云 WAF 页(3771B)；/auth/actuator/health 等非黑名单关键字 → 401 JSON 到达 app
+- /auth/internal/、/auth/sms、/auth/token/issue、/auth/actuator → 401/344B JSON（业务链，非匿名）
+- 18 组默认/泄露 Basic 凭据（actuator:actuator、admin:admin、admin:123456/888888/P@ssw0rd、spring:spring、management:management、user:user、root:root、sa:sa、ruoyi:admin123、febs:febs123、hdapp:wF4eTrcPM2Ga、agent:r0115ub9、member:n8h61th3、admin:admin123、user:password、test:test）→ 全 401，未获 /actuator/env。

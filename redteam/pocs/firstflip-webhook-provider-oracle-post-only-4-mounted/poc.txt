@@ -1,0 +1,45 @@
+## 判别 oracle（一次 POST 空体即可判 provider 是否真实挂载）
+
+全部请求必须 `curl --noproxy '*'`（平台录制代理会把 api.firstflip.ng / 46.224.229.94 污染成 502 假阴性），直连 46.224.229.94 或经 Cloudflare 均可。
+
+```
+B=https://api.firstflip.ng
+curl -sS --noproxy '*' -m 20 -o /tmp/b -w '%{http_code}|%{size_download}\n' \
+  -X POST "$B/api/webhook/<NAME>" -H 'Content-Type: application/json' --data '{}'
+```
+
+四档判定：
+
+| 响应 | 含义 |
+|---|---|
+| 401 / 47B `{"success":false,"message":"Token is required"}` | **未挂载**，落 /api/* 全局 Token 兜底 |
+| 401 / 26B `{"message":"Unauthorized"}` | 真挂载 + 强制验签（paystack、flutterwave） |
+| 200 / 20B `{"status":"success"}` 或 `{"status":"received"}` | bitnob，恒等 no-op ack（不验签、不落库、不驱动状态） |
+| 200 / 81B `{"message":"Store deposit acknowledged for review","reason":"unverified_deposit"}` | quidax，fail-open 受理进待审队列 |
+| 500 / 92B | quidax 空体 {}/无 event 分支（缺字段或未捕获异常） |
+
+## 二维白名单：只有 POST 挂载
+
+同四个名字换 GET/PUT 一律 401/47B。与 /health（仅 GET）、/api/currency/rates（仅 GET/HEAD/OPTIONS）同属「路径+方法」二维豁免。
+
+## 已穷尽的 provider 名（120+，全部 47B，别重复）
+
+trcontrol / TRControl / Trcontrol / trcontrolchannel0 / trcontrol-channel0 / trcontrol_channel0 / trcontrol0 / channel0 / chan0 / tron / trongrid / tronlink / tronpay / tronscan / tronex / tronweb / tronenergy / trc / trc20 / trc20-usdt / usdt / usdttrc20 / usdt-trc20 / tether / crypto / cryptopay / crypto-pay / crypto-deposit / cryptocom / deposit / deposits / deposit-webhook / crypto-webhook / order-webhook / store-webhook / nowpayments / nowpayments-ipn / cryptomus / coingate / coinpayments / btcpay / blockbee / bitpay / opennode / sunpay / onchain / blockchain / wallet / payment / payments / merchant / webhooks / plisio / apirone / coinremitter / confirmo / fixedfloat / payeer / trocador / chainstack / helius / quicknode / moralis / getblock / etherscan / chain / chainalysis / blockchair / bitquery / covalent / thegraph / glassnode / dune / nansen / arkham / chainlink / coinbase* / binance* / bybit / okx / kucoin / gateio / mexc / bitget / kraken / circle / fireblocks / cobo / bitgo / chipper / paga / yellowcard / transak / moonpay / tatum / alchemy / infura / stripe / paystack2 / flutterwave2 / flipx / flipx-events / flipxpay / busha / paxful / noones / blockfinex / patricia / bitmama / breet / luno / valr / payment-network / paymentnetwork / provider / providers / pay-crypto
+路由形态变体同样 47B：`/api/webhooks/{p}`、`/api/webhook//{p}`、`/api/payments|payment|crypto|deposits|deposit|store|v1/webhook/*`、`/api/store/webhook/*`、`/api/store/orders/{ref}/{pay,paid,confirm,verify,txid,deposit,mark-paid…}`（30+ 子路由）。仅 `/api/webhook/bitnob/`（尾斜杠）与 `?x=1` 仍 200。
+
+## 为什么 crypto 订单的入账不可能被 webhook 伪造（机理结论）
+
+前端 FAQ 逐字自证：「We pay after 1 blockchain confirmation, usually within 10 minutes of you sending」「credited … usually 1–3 confirmations」。即该站自己当收款方，靠服务端**出站轮询**链上数据入账，不存在 provider 回调。故伪造入账的切入点不在 webhook 命名，而在轮询器的链上数据源/写库字段信任边界/`/pay/<token>/info` 状态面。
+
+## quidax 事件白名单（实测分叉）
+
+- 200 `{"status":"success","message":"Webhook already processed","webhookId":"quidax:<event>:<data.id>"}`：deposit.confirmed / deposit.completed / withdrawal.successful
+- 400 37B `{"message":"Missing required fields"}`：deposit.successful / deposit.failed（字段不足时）
+- 400 32B `{"message":"Unknown event type"}`：payment.successful / charge.completed / order.paid / invoice.paid / transaction.confirmed / settlement.completed
+- 404 28B `{"message":"User not found"}`：deposit.failed（带 data.user_id 时按用户查库）
+- 验签分层：带 `quidax-signature: garbage` → 401 MALFORMED_SIGNATURE；`t=…,v1=<64hex 错值>` → 401 INVALID_SIGNATURE；**不带头即跳过验签**（fail-open 成立）
+
+## 订单状态驱动判据：阴性（可证伪）
+
+以真实单 STORE-2026-YMDA6W8Y 为目标，用 quidax 超集事件（reference/order_id/orderId/payment_id 全填该单号 + 收款地址 + 金额）投递 → 200 unverified_deposit，之后 GET /api/store/orders/{ref} 恒为 `"status":"pending_payment"`、`"paidAt":null`。bitnob 全事件同样 200 且订单不变。
+**证伪条件**：若将来出现任一 provider 使该单 status→paid 或写 paidAt，则本阴性结论需修正。

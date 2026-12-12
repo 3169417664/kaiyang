@@ -1,0 +1,13 @@
+# libxloader.so 打法修正（#2255 实测，修正 kb 625/628 前提）
+
+1. **DT_INIT 才是解密加载链入口**：DT_INIT=0x46850（dlopen 期执行，先于 JNI_OnLoad@0x46338）。前轮所有模拟只跑 JNI_OnLoad pass1，INIT 从未进入——这才是 dlsym soinfo 句柄 [0xcd0388]=0 的结构性根因（模拟入口缺失，非"纯 unicorn 不可行"）。续跑应：先 unicorn 跑 DT_INIT，等它把内层 so 解密映射、写 [0xcd0388]，再走 dlsym→内层 JNI_OnLoad→RegisterNatives→getEncryptKey→NewStringUTF。
+2. **熵画像证伪**：「0xb57c0 起 ~2.26MB 高熵加密 blob」（kb 625/628/611）为误判——全文件 8KB 窗口熵 ≤7.2，512B 精扫仅两处 KB 级高熵岛（0xb5800 ~0x400B、0xf9c00-0xfb800 ~0x1c00B）。0xb57c0 是 AopHeader 明文头：0xb57a8 起 u32 0xed/0xf8/0xa3 + 8B 0x963007772c610eee；「2.26MB」是文件总长 3006464B−0xb57c0 的剩余长度误算。
+3. **解密/校验代码簇（capstone xref 实测）**：0x47374（引用 "malloc AopHeader %s"@0xb5743）、0x47b3c（读 AopHeader u32@0xb57b0）、0x488cc（引用 "Bad AOP magic"@0xb5757）、0x4af40——kb 611 的 0x4b000-0x53000 模糊区段据此收紧。
+4. **UNDEF 清单（INIT/链路所需 stub）**：memcpy/memmove/memset/strlen/strcmp/memcmp、malloc/calloc/realloc/free、mmap/munmap/mprotect、zlib inflate/inflateInit2_/inflateEnd/crc32、dlsym、JNI_GetCreatedJavaVMs、fopen/fread/feof/fclose/fstat/stat/lstat、__errno/__system_property_get/ptrace/syscall/getenv/time/getpid/sysconf/strerror/__stack_chk_fail/__cxa_atexit、abort/exit。堆分配=bump allocator；inflate 需语义级 stub（z_stream LP64 布局逐字段回写 next_in/avail_in/next_out/avail_out/total_*）。
+5. **首跑结果**：DT_INIT 34.2M 指令正常返回（err=None），但 dlsym/natives/NewStringUTF 零调用、[0xcd0388] 仍空、全内存无 \x7fELF——INIT early-bail（怀疑假 fopen(/proc/self/maps)/__system_property_get/ptrace 语义导致环境自检失败），需精化 stub 或对 0x47b3c/0x488cc 挂断点单步喂参。
+
+## 复现
+cd /opt/artex/data/tasks/18/i2255 && python3 emu_init.py（INIT 入口版）/ python3 xref4.py（xref 扫描）
+
+## 下一步（接手者）
+①精化 INIT stub（/proc/self/maps 真实形态、__system_property_get 返回真实值、ptrace=0、feof 语义），在 0x47b3c/0x488cc/0x47374 挂 hook 观察 AopHeader 消费与解密循环，dump 解密后的内层 so；②内层 so 到手后静态或模拟跑其 JNI_OnLoad 捕获 NativeCommon.getEncryptKey 的 native 地址，hook NewStringUTF 拿 Part1，Part2=assets/key 分片（Common=ARA26C/PlutoNet=FGDEBC/PlutoSign=FFHGQK/Slog=Fwnw7p/Victoria=7w2hOameCkR}）先验拼接；③密钥到手即按 kb 610 tourist 协议（timestamp+appId=17+AES-ECB(ts,key)+sign=md5(data+blurString)，blurString=dfgd5rd6g2dfgdf3r8df74vxdgse3gr7s5fsd2）经源站 103.41.0.227 直连 pluto.shurongdai.cn /v1/tourist/index/uniteProduct 做 oracle 验签。

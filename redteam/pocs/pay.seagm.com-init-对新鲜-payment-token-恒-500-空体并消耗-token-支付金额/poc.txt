@@ -1,0 +1,25 @@
+# /init 的 token 状态机（实测）
+
+前置：新鲜 token 由 mini create-order 获取（公开 RSA 公钥 mint 会话 + /api/store/create-order 的 data.redirect）。
+
+- 首次 GET https://pay.seagm.com/init?payment-token=<valid-unused>
+  → HTTP 500，content-length 0，`ver: 8.3.36`；两条 Set-Cookie：
+    `<token>=1; expires=+30min; Max-Age=1800`（**无 HttpOnly**，host-only pay.seagm.com）
+    `seagm_store_id=<uuid>; path=/; domain=.seagm.com; HttpOnly`
+  → token 被消耗。
+- 二次 GET 同 token → 200 / ~16920B，正文两处 “This payment link has already been used, please recreate the payment”。
+- 随机/过期 32hex token → 200 / ~16892B “already been expired”。
+- 带 Referer/www + 移动 UA + lang=en&mch_code=seagm、或预置 seagm_store_id cookie → 仍 500/0。
+
+# 支付落地与绑定
+- GET /mini/redirect?payment-token=<fresh>（无 cookie）→ 302 `Location: /smart2pay/go?remittance_id=<n>`，并下发 `<token>=1` 与 `seagm_store_id`。
+- 跟随 → 200 表单 MerchantID=1038、MerchantTransactionID=S-<自身trade>-<remit>、Amount=131、Currency=USD、Description 含自身 trade、hash=64hex。
+- 追加 trade_id=另一单&amount=0.01&currency=EUR&total_fee_amount=1&pay_method_id=1397&user_id=1&remittance_id=1&order_id=... → 表单仍为 token 自身 trade、Amount=131、USD，**零分叉**。
+
+# dev_type 注入（#292）边界
+- 有效 token 页 500 无正文 → 无注入面；used/expired 页仍原样反射 `var app_display='...';`（裸单引号）。
+- 真实支付页 /select（含 tradePayAmount/item_name）仅把 dev_type URL 编码进语言切换链接，无 JS 反射；/smart2pay/go 不反射。
+→ 不能把 #292 升级为改写真实支付页金额/收款信息。
+
+# 线索
+`<token>=1` 无 HttpOnly + 同源 dev_type XSS → 同源 JS 可读 document.cookie 窃取受害者活跃 payment-token，再经 /mini/redirect 复用其支付会话（推断，未浏览器实测）。

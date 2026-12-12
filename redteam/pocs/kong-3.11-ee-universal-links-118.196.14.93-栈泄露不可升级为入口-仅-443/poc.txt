@@ -1,0 +1,18 @@
+## 结论
+
+118.196.14.93（Kong 3.11.0.2-EE，Host betas.cn.ndhy.com / y.cn.ndhy.com → universal-links-10.136.25.152）的 Java 栈泄露**不可升级**：无第二服务、无 Kong Admin、无 actuator/调试面、无 action 接口、无第二条 Host 路由、方法覆盖头无效；泄露内容仅为内部类名/过滤器与内网 IP，属纯情报级。
+
+## 实测证据（2026-11-11，VPS 134.122.169.32）
+
+- `nmap -Pn -sT -p- --min-rate 1500 118.196.14.93` → `443/tcp open`，其余 65534 filtered（95 秒完成）。
+- 8000/8001/8002/8080/8443/8444/8100 → 全部 closed。
+- `GET /.well-known/apple-app-site-association`（Host betas）→ 404/10727B，`pinpoint-traceid: universal-links-10.136.25.152^...`，栈含 `com.nd.gaea.WafException`、`AppleAppSiteAssociationService.java:46`、`LoggingFilter.java:90`、`TokenAuthenticationProcessFilter.java:55`、`UcSdkHeaderFilter.java:27`、`WafHttpMethodOverrideFilter.java:76`。
+- `GET /zz-nonexistent` → 404/9.3KB `WAF/URI_NOT_FOUND` + NoHandlerFoundException 全栈（Spring 4.3 / Tomcat 8.5 / Java 8）。
+- `/status`、`/admin`、`/kong-admin`、`/metrics` → 均应用级 WAF 404（9.3KB，SourceAppName:universal-links），非 Kong Admin。
+- `Host: localhost / 10.136.25.152 / universal-links / 127.0.0.1 / www.eudemons.com` → 均 404/103B `{"message":"no Route matched with those values"}`。
+- `X-HTTP-Method-Override: POST` / `?_method=POST` 打 `/zz-nonexistent` 与 AASA → 与无覆盖头逐字节同构，`No handler found for GET`。
+- `GET /api/` → 404/431B Tomcat 原生页（与 Spring WAF 基线不同，为空上下文）。
+
+## 仍存在的理论选项（未验证）
+
+CVE-2026-6338（Kong EE 3.11 HTTP/1.1 请求走私）、CVE-2026-92441（regex Route 的 X-Forwarded-Prefix CRLF）。但走私后仅到 universal-links 应用层（自带 com.nd.gaea WAF 且无数据端点），且会影响共享网关其它租户流量，本轮未打；若后续要打，需维护窗口 + CL.TE/TE.CL 双探针 + 仅观察自身请求回显。

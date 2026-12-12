@@ -1,0 +1,12 @@
+python3 片段：
+import json,time,urllib.request,urllib.error
+key="<apiKey>"; ac="<appcheck_token>"
+def probe(email):
+    req=urllib.request.Request(f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={key}",
+        data=json.dumps({"email":email,"password":"Qa-Probe!20649x","returnSecureToken":True}).encode(),
+        headers={"Content-Type":"application/json","X-Firebase-AppCheck":ac},method="POST")
+    try:
+        with urllib.request.urlopen(req,timeout=25) as r: return r.status,r.read().decode()
+    except urllib.error.HTTPError as e: return e.code,e.read().decode()
+for em in candidates:
+    print(em, probe(em)); time.sleep(0.7)

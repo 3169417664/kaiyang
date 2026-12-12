@@ -1,0 +1,39 @@
+# 前置
+# merchantid = 商户用户表 user_id（非商户号）；merchantwalletaddress 属于该商户
+# sign_create = md5(apiKey.lower())   ← 与金额/币种/单号无关
+# sign_query  = md5((apiKey+"null").lower())
+
+# 基线（最小金额）
+POST /merchant/api/recharge/create-order  Content-Type: application/json
+{"amount":"0.01","currency":"CNY","merchantid":"<MID>","merchantorderid":"<UNIQ-1>",
+ "merchantwalletaddress":"<MADDR>","notifyurl":"http://127.0.0.1:1/notify",
+ "sign":"<SIGN_CREATE>","userId":"<SELF_USER_ID>"}
+→ 200 {"code":200,"data":{"orderid":"CZ...","amount":"0.01"}}
+
+# 金额差分（每单换 merchantorderid，间隔≥2s）
+amount = "0"      → 200，DB transaction_amount=0.00，余额无变化
+amount = "0.001"  → 200，DB 0.00（向下舍）
+amount = "0.004"  → 200，DB 0.00
+amount = "0.005"  → 200，DB 0.01（HALF_UP）
+amount = "0.009"  → 200，DB 0.01
+amount = "1e-2"   → 200，DB 0.01（科学计数法被解析）
+amount = "-1e-2"  → 200，DB -0.01，wallet_balance +0.01（凭空加钱）
+amount = "-0.005" → 200，DB -0.01，wallet_balance +0.01（负值+精度双重绕过）
+amount = "-0.004" → 200，DB 0.00（未进位，无收益）
+
+# 币种差分（amount=0 即可，避免动余额）
+currency = "" / "cny" / "XYZ" / "A"*40 → 全部 200 code=200；DB 无 currency 列
+
+# 只读回查（同一常量 sign 即可，证明落库值=四舍五入后值）
+GET /merchant/api/query-order?merchantid=<MID>&currency=CNY&merchantorderid=<UNIQ>&orderid=<OID>&sign=<SIGN_QUERY>
+→ 200 {"code":200,"data":{"amount":"0.01",...}}   # 提交 0.005 时回读 0.01
+
+# 阴性对照（证明校验分支在跑）
+sign = "deadbeef..." → 200 {"code":6028,"msg":"当前订单签名错误"}
+无 sign 字段          → 200 {"code":2002,"msg":"签名不能为空"}
+
+# 判据
+# 1) 同一常量 sign 下改 amount/currency 仍 200 ⇒ 签名不绑定业务字段（完整性缺失）
+# 2) 负值亚分 -0.005 被 HALF_UP 成 -0.01 并加到 wallet_balance ⇒ 精度+符号双重缺陷可每单造 0.01
+# 3) 0/任意精度/科学计数法/任意 currency 均建单成功 ⇒ 金额与币种校验缺失
+# 回滚：自控钱包 UPDATE 回基线（或等额反向业务单），未提现、未改他人数据

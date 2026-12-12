@@ -1,0 +1,20 @@
+阴性结论（2026-11-11 实测）：
+
+目标：https://js.pk177.win/dragon/phoenix/2860 （siteCode=2860，paycenter-payment）
+签名：ORDER17 16 键 + key=fc361cdb770aebc2126cc0dac989c896 的 MD5（16 键：username,amount,paytype,payplatformid,time,platformId,gameId,currencyCode,mobilePhone,email,cardNumber,cardPassword,networkMerch,bankCode,bankName,merchCode；空值跳过）
+
+结果矩阵（每发建单后立即用 POST /hall/api/finance/pay/orderInfo {order_no} 回读）：
+- 对照 B1：status=1 "Wait to pay" / payedtime=0 / notifyTime=0 / pay_kind=1 / order_type=1 "Deposit" / amount=realAmount=channelAmount="100" / createtime→payOrderTimeOut=600s
+- D1 追加 status=2 + payedtime=now + pay_kind=2 + order_type=2 → 建单成功，回读全部不变（diff 空）
+- E1 追加 realAmount=1 + paidAmount=100 + successTime + notifyTime（顶层 amount 仍 100）→ 回读 realAmount 仍 100、notifyTime 仍 0、status 仍 1
+- F1 只追单键 status=2 → 回读 status 仍 1（排除"多键整包被丢"的解释）
+- G1 查询串重复 &amount=1（签名仍按 100）→ 200/521B data.code=314014 "Parameter signature verification failed"；其 data.orderNo=1794441028DN8uZ10yUv5NDE8o 回读 orderInfo → 76B {"errorCode":41050,"code":0,"msg":"Order does not exist"}
+
+推论：建单 handler 用显式字段列表构造实体（白名单），不做 JSON/query 到实体的自动绑定；amount 属签名覆盖键（重复即 314014），参数污染无法分裂金额。
+
+证伪/重开条件：
+(a) 任一注入键使 orderInfo 回读 status≠1 / payedtime≠0 / pay_kind=2 / order_type 语义变化 / 金额分裂；
+(b) 发现建单叶另有写入通道（POST body 形参、header 透传、formDataStr 嵌套 JSON）能带入同名键并落库；
+(c) 314014 分支下发的 /pay/form/2860/<token> 若能被 /pay/form 叶懒创建为订单，则「验签失败仍给跳转凭据」是另一条独立通道。
+
+余额校验（未触发，因为无跃迁）：POST /hall/api/finance/claim/userInfo、/hall/api/finance/certify/withdrawInfoV3、/hall/api/member/v2/user/info 三面。

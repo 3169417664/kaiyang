@@ -1,0 +1,9 @@
+证据摘要（/opt/artex/data/tasks/1/i24064/evidence.md）：
+- ENV|8.0.36|Linux|/u01/mysql/lib/plugin/|0（@@secure_file_priv=NULL 被 concat_ws 跳过）
+- FUNC_CNT|4：encdb_process_message / encdb_rule_export / encdb_rule_op / encdb_userauth_export（encdb_udf.so）
+- MYSQLPLUG_CNT 空（0 行）；ISPLUG_CNT|82（全内置 + RDS 插件）
+- ROUT_CNT|49|22|27（47×sys.* + mysql.set_lock_params：body 仅 set global read_only/lock_instance_mode）
+- TRIG_CNT 空、EVT_CNT 空
+- sys_eval → `FUNCTION advert.sys_eval does not exist`；sys_eval_int 同；sys_exec → 黑名单 'exec' 词元拦截
+附带：报错栈泄露应用绝对路径 /usr/local/advert/jeecg-system-start-3.9.3.jar
+证伪条件：若 mysql.func 出现 lib_mysqludf_sys/sys_eval 或直调返回命令输出，则本结论错。

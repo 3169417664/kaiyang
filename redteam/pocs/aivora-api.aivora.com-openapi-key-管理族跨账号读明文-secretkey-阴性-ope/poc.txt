@@ -1,0 +1,22 @@
+## 请求形态
+POST https://api.aivora.com/spot/api/openapi/open_api_one      （等价：/customer/api/openapi/open_api_one）
+Header: Exchange-Token: <自控账号 64hex 会话票>
+Header: X-Web-Version / Exchange-Client: pc / Exchange-Language: en_US / Origin: https://www.aivora.com
+Body: {"token":"<32hex APIKEY>"}
+
+## 三态判据（同一调用者，只改 token 值）
+- 自有 key 的 token           → 200, 约 6.4KB, code0, data.secretKey 32hex + data.qrCode
+- 他人 key 的 token（32hex）  → 200, 80B, {"code":"10020","msg":"Parameter error"}
+- 随机 32hex（负控）          → 200, 80B, 与上一行 sha256 前 16 位完全一致
+
+## 关键读法
+1) 10020 = 查表/参数层拒绝（key 不在调用者可见集合内），与随机不存在 token 同形 ⇒ 归属门在位。
+2) 10010 = 调用者账号绑了 Google 才要二次验证码，不是接口级门槛；googleStatus=0 的自控账号直接回明文 secretKey。
+3) 106102 属角色/超管分配层，不是 key 归属门（同一调用者同一 token 会先 106102 后 code0），不能用它判归属。
+4) my_api_list 必须同时复核（C 票只列自己 id=150），否则可能把「同 key 重复读」误判成跨账号读。
+
+## 未闭合点
+10020 无法区分「token 存在但非调用者所有」与「token 根本不存在」；要分离需在 openapi.aivora.com 用 X-CH 门对该 APIKEY 做存在性判定（已知门层顺序 APIKEY→账户状态→SIGN 存在→SIGN 内容→业务：-1002 缺 KEY / -1024 缺 SIGN / -1022 假 SIGN / -2016 冻结）。
+
+## 回检条件
+新构建 / 新 DTO / 调用者账号 googleStatus 变化 / 他人账号重新取得活票 / 出现 10020 与 106102 分离的新错误码 / /customer/api/v5/openapi/* 出现真实 handler 名（当前 v5 my_api_list 匿名回 118B code10001 通用兜底，无可判别业务面）。

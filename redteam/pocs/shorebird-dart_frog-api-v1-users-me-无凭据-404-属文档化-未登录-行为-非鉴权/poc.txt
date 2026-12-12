@@ -1,0 +1,12 @@
+适用：Shorebird 官方/白标 dart_frog account API（响应头 x-powered-by: Dart with package:dart_frog，根页 "Shorebird API"）。
+
+判据（全部满足即不可利用）：
+- 无 token GET/PATCH/DELETE /api/v1/users/me → 404 {"code":"user_get_user_not_found"}
+- Authorization: Bearer <任意值> → 401 {"code":"user_get_unauthorized"} + WWW-Authenticate: Bearer error="invalid_token"
+- X-User-Id / X-Auth-User / X-Forwarded-User / X-Shorebird-User-Id / ?userId= / Cookie 注入 → 仍 404
+- 自造 JWT（alg=none，或 HS256 猜 secret）→ 401
+- /openapi.json 中 /users/me 的 404 描述 = "No user is currently signed in (user_get_user_not_found)"，route 继承全局 security；全 spec 仅极少数 op 显式 security:[]（本实例为 POST /patches/check、GET /diagnostics/gcp_upload、GET /diagnostics/gcp_download）
+
+结论：这是文档化的“未登录”语义而非鉴权中间件缺失；匿名不能读 PrivateUser、不能 PATCH 资料/overage、不能删号。仅剩错误码/路由存在性差异，按设计行为或误报处理，不要再投入。
+
+真正值得打的是 spec 里 security:[] 的 op，以及 /patches/check、/patches/events 这类匿名写面。

@@ -1,0 +1,5 @@
+意图 i2447 直连探测记录：
+1) curl --noproxy '*' -m 10 http://39.107.141.153:{8080,21,80,443}/ → 全部 http_code:000, time:10.0x, exit 28（SYN 静默）
+2) python socket.connect 10s → 8080/21/80/443 全部 TimeoutError
+3) 对照组 http://example.com/ 直连 200（本机出口与 DNS 正常，排除本地网络因素）
+结论：39.107.141.153 整机对当前出口网络级不可达，与 47.94.236.251（finding 2438）、120.133.61.170（finding 2435）同模式的出口级封禁/被墙。default/2024/ 目录核查、抽样 OCR、pureloan_2024 交付全部未执行。

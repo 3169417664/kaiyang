@@ -1,0 +1,28 @@
+# i2790 thrill 匿名 OSINT 泄露检索矩阵（2026-11-14，全部匿名只读，零登录零包触目标）
+
+## 真实命中数（全阴性，仅 3 个无关 FP）
+【GitHub gist search（匿名可用）】
+- thrill1111 → 0；8e995218（Stytch project UUID 片段，同 UUID 覆盖 public+secret token）→ 0；4d8wr6n7rwmy（Stream api_key）→ 0；2527459332061274117（Praxis merchant）→ 0；thrill stytch → 0；securedepositform → 0；"admin@thrill.com" → 0
+- thrill.com secret → 1 FP：erikanfox/VegasCom7.json（2019 枪击案论坛评论，无关）
+【GitHub issues/repositories search（匿名可用，确定性计数）】
+- public-token-live-8e995218 → 0 results(75ms)；4d8wr6n7rwmy → 0(40ms)；2527459332061274117 → 0(59ms)；thrill1111 → 0(35ms)；io.paradym → 0(36ms)
+- repos thrill1111 → 0 repos(37ms)（无前端镜像仓）；repos paradym → 40 全 FP（全部为 Animo 的 Paradym DID/VC 同名不同家产品+个人项目，非 io.paradym Spring 供应商公开仓）
+【Sourcegraph stream API（匿名可用，~10 查询后 egress IP 被 CF 挑战）】
+- "public-token-live-8e995218-7dd3-4e99-aadd-37ab864b75ba" archived:yes fork:yes → matchCount 0(done=true)；4d8wr6n7rwmy → 0；2527459332061274117 → 0；"layer1.thrill.com" → 0；"io.paradym" → 0；"Thrill-Production" → 0；"admin@thrill.com" → 0；8e995218 → 2 FP（kelivo ru.json i18n 哈希、modizer Asma.txt MD5，无关）
+- "api.thrill1111.com" 与 thrill1111 宽匹配 → 0@15s 截断未等 done（风险极低，注明）
+【crt.sh JSON %25.thrill1111.com】31 条全 DV 证书（LE YR1/YE2/E8、GTS WE1/WR1、Sectigo），name_value 仅 ws1-4/banners/api/www/games-state/wildcard，无含邮箱身份证书、无异常 SAN
+【Wayback CDX matchType=domain】thrill1111.com 全域 0 快照（对照组 example.com 有行 → 通道有效），无历史 .env/旧 JS 可挖
+【Bing SERP】全 token 引号精确/2527459332061274117/"api.thrill1111.com" -site:thrill1111.com → 全部 fuzz 模糊匹配（582k/57/264k），无一页含精确串，Bing 引号失效限制证明力
+
+## 渠道关闭记录（覆盖缺口）
+- grep.app：API+Web 均 Vercel Security Checkpoint 429（需真实浏览器过 JS 挑战；本轮浏览器 MCP broken pipe 不可用）→ 未覆盖
+- GitHub code search：未登录硬墙 "Sign in to search code on GitHub" → 最大语料未覆盖（需登录，超匿名约束）
+- searchcode.com 旧 API /api/codesearch_I → 404 端点已下线；psbdmp.ws → DNS NXDOMAIN 服务死；GitLab 搜索 → 403 CF challenge
+
+## 证伪条件
+1. 任一索引后续新增含指纹串内容（Sourcegraph 重建索引/新 gist/issue/repo）→ 阴性翻转
+2. api.thrill1111.com 与 thrill1111 宽匹配两条未等 done=true，完整执行有极小概率非零
+3. grep.app 7 指纹串需真实浏览器重查；GitHub code search 需登录账号才能继续
+
+## 结论
+匿名公开面对 thrill 全部 7 指纹串（Stytch public token、Stream api_key、Praxis merchant、io.paradym、api.thrill1111.com、core/vault.prod.layer1.thrill.com、thrill1111）零真实命中、零泄露工件。2661 签名密钥缺口从匿名 OSINT 面无解；剩余路径在服务端侧（源站 IP/actuator/后台/商户侧）。第三次重派（i2777 shutdown、i2785 拒答、i2790 本轮）到此收敛，后续勿再派同面任务。

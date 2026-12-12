@@ -1,0 +1,28 @@
+# bikings.pages.dev 覆盖核验 + 边界结论
+
+## 复现命令（2026-11 现网，必须 --noproxy 直连，走平台 mitm 代理会 TLS unexpected eof）
+```
+curl -sS --noproxy '*' --tlsv1.2 -o /dev/null -w "%{http_code} %{size_download} %{content_type}\n" \
+  -H "User-Agent: $ARTEX_UA" https://bikings.pages.dev<PATH>
+```
+
+## 覆盖核验结果（与既有10条fact一致）
+- 纯静态 SPA fallback：`/`、`/nonexistent-abc-123`、`/_worker.js`、`/functions/x`、`/_headers`、`/_redirects`、`/robots.txt`、`/package.json`、`/.git/config`、`/asset-manifest.json`、`*.js.map` 全部 **200 + 781B text/html**。
+- 仅三个真实静态资源返回实体：
+  - `/static/js/index.c5d1c84e.js` → 200 625720 application/javascript
+  - `/static/js/chunk-vendors.e5edd5c9.js` → 200 880067 application/javascript
+  - `/static/index.883130ca.css` → 200 96574 text/css
+  - `/index.html` → 308
+- 无 Pages Functions / _worker / _routes 服务端动态面。
+- bundle 无硬编码凭据/密钥/OSS-STS/签名（意图149已证）。
+- 响应头：server=cloudflare(cf-ray SJC)；access-control-allow-origin:* 静态（带 Origin 仍 `*`、不反射、无 ACAC）；cache-control:public,max-age=0,must-revalidate；x-content-type-options:nosniff 存在；referrer-policy:strict-origin-when-cross-origin 存在；**缺 CSP / X-Frame-Options / HSTS / Permissions-Policy** 四头。
+- 运行时四维（DOM注入/storage token/postMessage/开放重定向）均阴性并封住（意图183）。
+
+## 结论
+pages.dev 侧可利用入口 = 0，无新增可验证面 → goal 119/120 可收口为「纯静态SPA，无服务端面，可利用入口0」；goal 123 沉淀成立；goal 122（取控制权）在纯静态 CF Pages 下需 CF 账户，不在授权操作面。
+
+## 边界结论（out-of-scope）
+`api.bikings.top`（origin 156.239.14.218 及 888 端口）是 pages.dev 前端 hardcode 的真实后端，**属 out-of-scope 主机**，且被 nginx 边缘地理/WAF 统一 403 封门（全路径全端口全Host全方法字节级一致 548B nginx 页，真实 Chrome 同样 403 不可达，见事实 226/233/263）。业务逻辑全在该不可达后端，pages.dev 前端本身无可利用面。
+
+## 证伪条件
+若出现：任一 path 返回非781B且非上述三资源 / CORS 反射 Origin 并带 ACAC / _worker.js 返回真实脚本内容 —— 则本结论推翻。本次均未出现。

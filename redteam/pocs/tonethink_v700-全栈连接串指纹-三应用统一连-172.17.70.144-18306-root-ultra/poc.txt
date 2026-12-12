@@ -1,0 +1,16 @@
+# ToneThink_v700 全栈连接串（FTP uftp/ultratel 只读 RETR 实测，2026-11-11 i2281 复验 verified）
+
+## 宿主判定（复验坐实）
+- 47.94.236.251 内网身份 = 172.17.70.143（ultracloud01，/etc/hostname+/etc/hosts 实测）
+- 两库 v700_CALLTHINK_CRM_102 / v700_TALENTEL_LOG 宿主 = 172.17.70.144:18306（据 kb633 为 ultracloud02=39.107.141.153 内网身份，未本轮实测）
+- 251 本机 /var/lib/mysql 为空壳（LIST 仅 mysql 子目录，无 ibdata1/无 v700_*），mysqld.cnf datadir=/var/lib/mysql、bind-address 注释
+
+## 连接串（application.properties + param.ini 交叉一致）
+- cfgConn_crm/crm_custom=jdbc:mysql://172.17.70.144:18306/v700_CALLTHINK_CRM_102;root;UltraTel@5266
+- cfgConn_Talentel_log=jdbc:mysql://172.17.70.144:18306/v700_TALENTEL_LOG;root;UltraTel@5266
+- cfgConn_callthink/cdr/rpt/ai/sqc → 同 172.17.70.144:18306（v700_CALLTHINK[_CDR/_RPT/_AI/_SQC]）
+- Mongo 172.17.49.208:18307 sa/UltraTel@5266；Redis 172.17.70.142:6379 无认证
+- Backstage param.ini DATA_PWD 密文 BpMyeCK27S0t8NG52WVNEA==（ctstools 形态，明文 UltraTel@5266）
+
+## 结论
+.ibd 离线解析路线在本机 251 无承载（数据目录空壳）；九字段数据（含银行卡/银行卡名字缺口）在 172.17.70.144:18306 内网 MySQL，公网无映射，需隧道/内网通道才能直连。

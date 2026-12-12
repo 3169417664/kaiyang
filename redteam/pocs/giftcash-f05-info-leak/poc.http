@@ -1,0 +1,1 @@
+GET https://api.stripe.com/v1/account -u sk_live_...:  → 200 {"id":"acct_1SOMjVFSGfEZv8rV","business_profile":{"name":"0ne Inc",...}}; GET /v1/customers?limit=1 → {"email":"carlo.schinner.23@gmail.com",...,"metadata":{"platform":"0ne","supabase_user_id":"4cf5ed3b-..."}}; POST /v1/customers → 200 cus_VbcEl2zwrHaOoe livemode=true（已 DELETE）

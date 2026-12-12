@@ -1,0 +1,44 @@
+## 一句话判据
+
+paypage/ajax.php 的通道限额可绕过（写库成立），但 submit2.php 有第二道同源限额校验，**超限单无法走到上游支付**。报此漏洞时影响必须止于「pre_order 写入超额待支付单」。
+
+## 两道闸的位置
+
+第一道（可绕过）——`paypage/ajax.php:25-32`：
+```php
+if(!empty($paytype) && isset($_SESSION['paypage_typeid']) && isset($_SESSION['paypage_paymax']) && isset($_SESSION['paypage_paymin'])){
+    ... paymin / paymax ...
+}
+```
+请求体不带 `paytype` → `!empty($paytype)=false` → 整段跳过 → `:61` 直接 INSERT。
+
+第二道（实测有效）——`submit2.php:64-70`：
+```php
+if(!empty($submitData['paymax']) && $submitData['paymax']>0 && $order['money']>$submitData['paymax']){
+    sysmsg('<center>当前支付方式单笔最大限额为'.$submitData['paymax'].'元，请选择其他支付方式！</center>', '跳转提示');
+}
+```
+`$submitData` 来自 `Channel::submit2()` / `Channel::info()`，都带 `paymin/paymax`，所以这一道不依赖请求参数，绕不过。
+
+## 实际验证回显（pay.bei-bei.com，通道 paymax=500）
+
+| 动作 | 回显 |
+|---|---|
+| 带 `paytype=alipay&money=5000` | `{"code":-1,"msg":"当前支付通道最小支付金额是500元"}`（文案错位，实为 paymax 生效） |
+| 不带 paytype `money=99999.99` | `{"code":-1,"msg":"最大支付金额是10000元"}`（用户级 pay_maxmoney 仍生效） |
+| 不带 paytype `money=5000` | `{"code":0,"msg":"succ","trade_no":"2026111310422163723"}` ✅ 绕过成立 |
+| `api.php?act=order` 签名读回 | `money="5000.00" / status=0 / pid=1000 / type=false / payurl=null` |
+| `cashier.php?trade_no=...` | 200，`<strong>5000.00</strong>`，支付方式 value=1 |
+| `submit2.php?typeid=1&trade_no=...` | 「当前支付方式单笔最大限额为500元」❌ 被拦 |
+| `submit2.php?...&retry=1` | 「当前支付方式单笔最大限额为1500元」❌ 被拦（重选通道） |
+| typeid=2/3 | 「当前支付方式无法使用」 |
+| typeid=4/5/6 | 「支付方式(type)不存在」 |
+
+## 文案错位指纹（判档用）
+
+ajax.php `:27` paymin 分支输出"最大支付金额是<min>元"、`:30` paymax 分支输出"最小支付金额是<max>元"。看到"最小支付金额是N元"就是命中 paymax，反之亦然。
+
+## 继续深挖的方向（尚未验证）
+
+- `paypage/ajax.php:71-134` 的 `direct=1` + 有 paytype 分支会**跳过 submit2**，直接 `Plugin::loadClass($channel['plugin'],'mapi',$trade_no)` 向上游下单。若能在该分支里保持"无 paytype"（使第一道闸跳过）又让 `:71` 的条件成立，理论上可越过第二道闸——两者条件互斥（`:25` 与 `:71` 同用 `!empty($paytype)`），故当前版本结构上不可兼得。
+- 逐 type 枚举是否有 paymax 为 NULL/0 的通道（NULL 时第一道与第二道都不生效）。本轮 typeid 2/3/4/5/6 全部不可用，未穷尽。

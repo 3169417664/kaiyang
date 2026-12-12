@@ -1,0 +1,20 @@
+## 结论
+站群 /hall/api 的 Go 微服务**不消费**任何客户端转发/内部信任头，也不响应网关路径重写头。三类身份门（41050 试玩账号无权限 / 41060 操作失败 / 41040 试玩账号不能领取）是逐 action 挂载的**业务层身份门**，与请求来源 IP 无关。
+
+## 实测档位表（41 发，2026-11-08，siteCode 1565，零凭据密文）
+| action | 头变体数 | 结果 |
+|---|---|---|
+| /hall/api/finance/certify/bindcard | 12 | 全部 70B `{"errorCode":41050,"code":0,"msg":"试玩账号无权限，请联系客服！"}` |
+| /hall/api/finance/certify/cashV3 | 6 | 全部 70B 41050 同文案 |
+| /hall/api/agent/credit/childLoan/quota/adjust | 9 | 全部 86B `{"errorCode":41060,"msg":"操作失败(error : <16hex>)"}` |
+| /hall/api/active/receiveOne | 6 | 全部 64B `{"errorCode":41040,"msg":"试玩账号不能领取"}` |
+
+头变体覆盖：无附加头（基线）/ `X-Forwarded-For: 127.0.0.1` / `XFF: 10.0.0.1` / `XFF: <源站真实IP>` / `XFF: "127.0.0.1, 10.0.0.1"`（多值链）/ `X-Real-IP` / `X-Client-IP` / `X-Originating-IP` / `Forwarded: for=127.0.0.1;proto=https`（RFC7239）/ `X-Forwarded-Prefix` / `X-Original-URL` / `X-Rewrite-URL`。
+
+## 两条可复用的机理副产品
+1. **41060 与 41050 都是 pre-body（解密前）身份门**：坏密文 `"!!!not-base64-xyz!!!"` 与合法密文落**同一档、同一长度、同一文案**，仅 error hex 不同；同头连打 3 发 hex 各异（1bc173c8…/1fedbb62…/96e91641…）。
+   → 对被 41060/41050 兜底的 action 做「字段级 required field 逐轮补 DTO」是死路，DTO 校验层在门之后永远到不了。**这是省掉一整个意图族的判据**。
+2. **两层 404 可用来做路由 oracle**：随机 action 返 404/9B `Not Found`（Go-mux）；带 X-Original-URL 打到不存在路径返 404/36B `{"error_msg":"404 Route Not Found"}`（网关）。两者互不串，说明服务器不吃 `X-Original-URL`/`X-Rewrite-URL` 做路径重写。
+
+## 别被误导
+`sign=abc` 仍返 200 正常业务（finding#21283）只证明**签名校验缺失**，不等于信任头伪造可用——本站头处理确实粗（不校验 sign），但鉴权链根本不读转发头，两者是不同层。

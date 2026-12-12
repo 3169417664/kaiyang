@@ -1,0 +1,9 @@
+# i2269 终局轮增量（接 finding 276/kb 629）
+
+1. **AopHeader 定性再修正（capstone 静态实测）**：0xb57a8 明文头 = 3 个 u32 常量（0xed/0xf8/0xa3）+ CRC-32 标准查找表（+0x0c 起 table[0]=0x00000000、table[1]=0x77073096、table[2]=0xEE0E612C、table[3]=0x990951BA、table[4]=0x076DC419，逐字节吻合 zlib 标准 crc_table）。「0xb57c0 高熵 blob」最终定性=纯查表常量数据，其中无密文。
+2. **消费簇真实语义**：0x47b3c=把 AopHeader 三常量（u64 头 + u32 0xa3）自构填充进堆对象（str x9/+8），非解密循环；0x4af40=zlib crc32 查表内联实现（w8=-1 初值、and #0xff→ldr [x13,x8 lsl #2]→eor，x13 指向同表）；0x488cc 引用 "Bad AOP magic"@0xb5757 为 AOP 头校验失败日志分支。⇒ finding 276 所列四点中至少两点是「AOP 头自构+CRC 校验」基建代码，真正内层 so 解密主循环仍待 INIT 真实命中数据定位；DT_INIT@0x46850 静态确认为控制流平坦化状态机（w8 承载 state，cmp/b 派发），逐态静态反推代价高。
+3. **emu_init3.py（i2269/）精化版 stub 根因候选清单（均实测对照首跑 emu_init2 缺陷）**：①fread 长度错用 x0（buf 指针当长度）且返回值用字节数非对象数——fread(size*count) 校验分支可因此直接 early-bail（最高嫌疑）；②feof 恒 0（EOF 死循环/不终止）；③__memcpy_chk/__memset_chk/__strlen_chk 族未映射走 zero stub=内存拷贝失效；④fseek/ftell/fgets/getline/fgetc 缺失（maps 解析失败）；⑤__system_property_get 返回空（现喂真实属性表 ro.build.version.sdk=31 等）；⑥/proc/self/maps 喂真实多段映射（含 libxloader.so 三段+libc/linker/stack）。后台运行中（nice 19），是否走出 early-bail 见 i2269/init3_run.log 与 init3_result.json。
+4. **v2.16.0 APK 复核（i2269/v216 解包）**：assets/key 五 Part2 分片与 kb 610 逐字节一致（Common=ARA26C/PlutoNet=FGDEBC/PlutoSign=FFHGQK/Slog=Fwnw7p/Victoria=7w2hOameCkR}）；RN bundle 中 aesEncrypt 是 native bridge（o.aesEncrypt），AES 模式在 native 不在 JS，getEncryptKey(1) 参数为明文常量；流量台账实证 pluto.shurongdai.cn 可达（POST /v1/common/user/info → 200 {"code":10201,"message":"miss Authentication param"}，Server: BrWeb），103.41.0.227 http:80 → 301。oracle_verify.py（i2269/）已备好：AES/ECB/PKCS7(ts)+md5(u+blurString) 源站直连骨架，Part1 到手即验。
+
+## 阴性收口状态
+本条件未触发：init3 尚在跑（预算耗尽被中断），两法时间盒未跑满，终局阴性 fact 未落；oracle 0 次调用。

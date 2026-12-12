@@ -1,0 +1,2 @@
+路线：离线生成授权码 strtoupper(substr(md5('admin'+siteurl(2,2)),0,16))（qeeeu.cn→68F50E52B0B27D7E）或带 ?submit=check_update 跳过 ajax_theme/ajax_apply/ajax_link 的授权门，期望进后台拿 DB/源码。
+结论：两路均在前被 $islogin 硬门拦截。submit=check_update 豁免授权门后直接返回 200/52B 的 window.location.href='./login.php'；license.php set=save 写授权码也在 islogin 之后。member.php 校验 sid=md5(admin_user+admin_pwd)（DB 存储值）需真实凭据，凭据线已用修正公式 69097 组跑满 0 命中、MySQL 外网 host ACL 拒绝。授权插件逆向到此收益封顶。

@@ -1,0 +1,30 @@
+# test/frf2 线判型：管理应用（无会员前台）+ 会员凭据跨线穿白名单但口令不通用
+
+## 前置条件
+- CliProxy region-tw 出口 `http://hcsu1286798-region-tw-sid-<sid>-t-15:ddf168@us2.cliproxy.io:3010`，每发独立 sid（403/10992B geo 页=换 sid 重发）
+- ddddocr 识别 /Free/VCode 四字符验证码
+- 登录页 textarea#pubkey 的 RSA 公钥做 PKCS1_v1_5 加密口令后 base64 提交
+- requests trust_env=False 或 curl --noproxy '*' 防代理污染
+
+## 步骤与判据
+1. **页面判型（源站或 CF 正门等价）**：
+   `GET /Member/Login` → 200/7747B `<title>管理员登录</title>` 含 textarea#pubkey 与 BEGIN PUBLIC KEY = 该 vhost 只有管理应用。对照：会员前台是 7024B `<title>用户登录</title>` 无 pubkey。
+   源站直连：test 源站 194.29.187.171 与 43.154.41.169、frf2 源站 43.129.180.233（原 216.250.96.42 上 vhost 已撤——7 发全 200/0B 空体即撤站信号，用 Host 碰撞重定位）。
+2. **验证码链路**：`GET /Free/VCode?_=0.123456`（Referer 同站 /Member/Login，同 sid 会话）→ 200 image/jpeg，ddddocr 识别。
+3. **会员凭据跨线探针（1 发）**：
+   ```
+   POST /Member/AjaxLogin?_=0.654321
+   Content-Type: application/x-www-form-urlencoded; charset=UTF-8
+   X-Requested-With: XMLHttpRequest
+   Referer: https://<vhost>/Member/Login
+
+   account=<会员账号>&password=<base64(RSA_PKCS1_v1_5(会员口令))>&code=<OCR码>&mfacode=<TOTP>
+   ```
+   → 200/49B `{"State":-1,"Msg":"用户名或密码不正确!"}` = 该会员账号**穿过 admin 级账号 IP 白名单、直达口令校验层**，且不回 Key04（此线不锁号）。
+4. **对照 admin（1 发）**：同流程 account=admin → 200/39B `{"State":-1,"Msg":"登入的IP无效!"}` = 白名单仍对 admin 生效，证明 49B 确是越过白名单的结果，非 RSA/OCR 流程失效。
+
+## 失败常见原因
+- 39B「登入的IP无效!」出现在会员账号上：该线把会员账号也绑了白名单（与 test/frf2 不同）
+- 403/10992B：geo 出口抖动，换 sid 重发
+- 200/0B 空体：vhost 已从该源站撤下，转 Host 碰撞重定位（对历史源站 IP 池逐一 CONNECT+TLS+GET，4096B 读满且 nginx/1.18.0 即命中）
+- 想在这两线找会员前台：不存在，/Member/Login 7747B 即终判，别再耗

@@ -1,0 +1,44 @@
+# paycenter siteCode=30086 资金语义面（渠道/金额/状态机/写叶）负面情报
+
+## 判据固化（回态分层）
+- 未挂载 action：GET /pay/zz<rand> → 404 / ~106-109B Spring JSON（x-env-paycenter-main:0）。
+- paycenter 无 query 基线：GET /pay/paysubmit/30086 → 200 / 22037B 错误模板（312032）。
+- 建单（自签通过）：GET /pay/paysubmit/30086?<ORDER17 字段+sign> → 200 / 478-565B，data.code 空或 500/312016，带 orderNo。
+- 外部通道成功档：data.url=第三方 landing、payAddress=链上地址、internalJump:false、balance 空。
+- 失败/限额档：data.code=312016（非法/不支持金额）、500（非法金额），internalJump:true，仍回 orderNo（落库早于金额校验）。
+
+## 渠道矩阵（零凭据 /hall/pay/NOPayList?type=0&siteCode=30086 可读）
+| channelId | merchCode | 名称 | min/max | 实测 paysubmit |
+|---|---|---|---|---|
+| 30564 | usdtnowalletpay | TRC20 | 10 / 1e6 | 200 code:0，外部 landing + payAddress(TTfKx…) |
+| 30562 | usdtnowalletpay | ERC20 | 20 / 1e8 | 200 code:0，外部 landing + 0x 上链地址 |
+| 60562 | btcnowalletpay | BTC充值 | 4e-05 / 1e4 | 200 data.code=500「非法金额」，但仍落 orderNo |
+无任何「不回外部 URL + 内部划转/到账」通道。NOPayList 的 url 字段指向第二宿主 https://axaimx.xmiax.top/pay/paysubmit/30086（未按 paysubmit 链判过，值得续探）。
+
+## 转账存款（KB#13485 链）在本租户不成立
+- 明文 POST /hall/api/finance/pay/payplatformlistV3 {"paykind":200,"payCurrency":"USDT"} → 200 {"code":1,"data":{"paymentid":2004,"payment_name":"虚拟币","list":null,"channelIds":[]}}；加 payplatformid=210083 同。
+- 密文 offlineOrderV3 {"paymentid":2004,"receive_id":90044,"money":"5","payCurrency":"USDT",...} → {"errorCode":41050,"code":0,"msg":"支付方式错误"}；receive_id=30564 或省略同档。
+⇒ 类别存在但无 receive 账户，无法建 transfer 单；transferConfirm/V2 因此也无对象。
+
+## 金额边界
+- 正确签名下 amount=0 / -1 → data.code=312016（仍各回新 orderNo ⇒ 落库早于金额校验，同 KB#11815）。
+- amount=10.000000001 → 受理；orderInfoV2 回读 amount="10"/realAmount="10"/channelAmount="10" ⇒ 服务端向下截断，非可利用精度。
+- 每单 orderEffectiveTime=1800s、payOrderTimeOut=+1800s。
+
+## 订单状态机
+- orderInfoV2 自建单 → status=1「等待支付」、payedtime=0、notifyTime=0、transferCertificateSwitch=0。
+- transferConfirmV2（{orderNo,utr,transferCertificate:"",name:"",status:2,payedTime:now}）与 transferConfirm（{order_no,utrCode,...}）→ 200/71B {"errorCode":41050,"code":0,"msg":"订单不存在"}（confirm 限定 uid+orderNo 且仅 payKind=200 转账单）。
+- refreshStatus {"orderNo":...} → {"code":1,"data":{"amount":"20","payStatus":1,"status":false,"successTime":0}}，无客户端可推进字段。
+
+## 新增写叶
+- depositPay / sellConfirm：chipher →「last block incomplete in decryption」；plain JSON / x-data-mode:json_cipher → 41050「解析包异常(error : <16hex>)」。三信道全败，未建单、无位移。
+
+## 入账判据
+- /hall/api/finance/user/accountTotal → 576B，16 项（balance/total_charge_amount/…/totalValidAmount）全程 "0"。
+- 结论：goal 6（余额真实增加）不由此面推进；即便 transfer 链在别的宿主成立，也按 KB#13485 只到 status=8「确认中」需后台人工审核，会员侧不产生余额。
+
+## 复现要点
+- 必须直连：urllib ProxyHandler({}) / curl --noproxy '*'。
+- 自签 canonical（ORDER17）：username=<数字uid>&amount=<..>&paytype=600188&payplatformid=<30564|30562|60562>&time=<now>&currencyCode=USDT&merchCode=<对应>&key=<32位signKey> → md5。
+- chipher：key=md5(session_key+uid)[:16] ASCII、IV=5421698523412578、AES-128-CBC/ZeroPadding/Base64；body Content-Type:text/plain + x-data-mode:chipher。
+- payplatformlistV3 走明文（该路由 crypto:enable=false），送密文回 41050 Packet analysis error。

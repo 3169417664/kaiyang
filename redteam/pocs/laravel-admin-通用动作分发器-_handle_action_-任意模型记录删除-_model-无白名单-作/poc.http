@@ -1,0 +1,17 @@
+## 原理
+HandleController::handleAction(Request $request):
+  $actionClass = str_replace('_', '\\', $request->_action);
+  class_exists + app($actionClass) 且 method_exists($actionClass,'handle')
+  if ($action instanceof GridAction) $model = $action->retrieveModel($request); // RowAction: ModelClass::findOrFail($request->_key)
+  if (!$action->passesAuthorization($model)) return failedAuthorization();      // Delete 未定义 authorize → 恒 true
+  $action->validate($request)->handle(...)  // Delete: DB::transaction(fn() => $model->delete())
+
+## 判据
+- 404(ModelNotFound 页，非 500) = 模型类存在且 findOrFail 执行过；500 = 类不存在或无 handle()。
+- 200 + {"status":true,"swal":{"title":"删除成功 !"}} = 删除已执行。
+- Edit/Show 类存在但无 handle() → 500，不存在渲染编辑表单/改密路径。
+
+## 注意
+- 该路由为 POST-only（GET → 405 allow: POST），无 _token → 419。
+- 只对授权测试数据执行 Delete；对生产超管/他人记录删除属破坏性操作。
+- 同族分发器（需另行验证）：/_handle_form_ (POST)、/_handle_selectable_、/_handle_renderable_ —— 按请求参数实例化任意类并 validate/handle/render。

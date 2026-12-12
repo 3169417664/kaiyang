@@ -1,0 +1,24 @@
+## 漏洞定性
+信息泄露（前端构建产物免鉴权可读）。kiro.laogou.org 管理控制台的全局鉴权中间件仅对 /assets/ 前缀放行，而该目录除了登录页资源外，还残留了登录后才使用的管理台前端 bundle /assets/admin.js（70,643B，未压缩）与 /assets/admin.css（24,822B），匿名即可完整下载。数据面 /api/* 仍受鉴权保护（匿名 401），故仅为构建产物信息泄露，非数据访问。
+
+## 泄露内容（admin.js 还原）
+- 完整管理 API 契约：status / accounts / keys / proxies / models / usage / metrics / error-exports / refresh 等 20+ 路由及其 HTTP 方法。
+- CSRF 机制：GET /api/status 返回 csrf_token，写请求带 X-CSRF-Token 头（request() 非 GET 分支 headers['X-CSRF-Token']=state.csrf）。
+- 号池账号字段结构：email / refreshToken / provider=Github|BuilderId / clientId / clientSecret / concurrency / proxy_id / plan_type / 额度状态枚举。
+- 部署线索：validationLabels 含 file:'部署时的 account-models.json'，指向部署期账号模型配置文件。
+- 未含：管理密钥、sk- 前缀 Key、长 hex、Bearer、默认管理密钥字面量（全文 grep 均为阴性）。
+
+## 复现命令
+curl -sS -k -o /dev/null -w '%{http_code}|%{size_download}|%{content_type}' https://kiro.laogou.org/assets/admin.js
+# → 200|70643|text/javascript; charset=utf-8（无 Cookie）
+curl -sS -k -o /dev/null -w '%{http_code}|%{size_download}|%{content_type}' https://kiro.laogou.org/assets/admin.css
+# → 200|24822|text/css
+# 阴性对照
+curl -sS -k -i https://kiro.laogou.org/api/status -H 'Accept: application/json'
+# → HTTP/2 401 {"error":"请先登录管理控制台"}(39B)
+
+## 判据
+admin.js/admin.css 200 且 content-type 正确 + /api/status 401，三件齐备即命中；/assets/admin.js.map 404、/static/x.js 401 佐证豁免仅限 /assets/。
+
+## 价值
+为后续会话获取后直读号池额度、构造写请求（带 X-CSRF-Token）提供精确契约；本身不直接泄露密钥或数据。

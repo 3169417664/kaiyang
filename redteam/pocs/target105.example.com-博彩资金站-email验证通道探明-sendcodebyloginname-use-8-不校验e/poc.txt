@@ -1,0 +1,20 @@
+## 结论(负面)
+email 通道不是 validateId 的绕过路径——与 phone 口同样卡"真实可收件通道"。
+
+## 实测矩阵(出口45.189.57.114:3129，试玩号登录态，全签名头+header loginName)
+- /phone/sendCodeByLoginName use=8 + RSA(13800138000) → GW_899998 / 历史 GW_800301「手机号不能为空」(账号无绑号)
+- /email/sendCodeByLoginName:
+ - use=8 email=空 → 0000 (不校验 email 必填)
+ - use=8 email=RSA(...)/明文/notanemail → 均 0000，解密体 {messageId:<md5>, expire:300, serialNum:3xx}
+ - use=3/5/6/7 → GW_800210「验证用途不存在」；use=4 → GW_899991「验证令牌不能为空」(use=4 是校验非发码)
+- /email/verifySmsCode:
+ - messageId="" → GW_800205 请点击获取校验码
+ - messageId="abc" → GW_800204 短信编号不存在
+ - 用刚下发的真实 messageId → 仍 GW_800204 (假址投递失败→服务端回滚丢弃消息)
+
+## JS 依据
+i790/js: emailVerifyCode(e).then(e=>{"0000"==e.head.errCode?(t.validateId=e.body.validateId)}) → email/verifySmsCode 成功即签发 validateId(与 phone 同源)，必须真实收码。
+
+## 复用提示
+- 写面(绑卡/提现 validateId)不可靠 email 绕过，需真实实名+真实可收码手机号/邮箱。
+- email 发码口 use=8 不校验 email 字段本身是一个访问控制/风控缺陷(可被滥用为消息轰炸/时序 oracle)，但不服务资金闭环。

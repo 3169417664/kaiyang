@@ -1,0 +1,9 @@
+【DTO 补齐链】member/login 请求前提：x-data-mode:json_cipher + token 头=站点静态游客 token（getSysInfo data.token，staticOnly）+ body 必含 os_type:4（缺→41002006「os_type为必填字段」/「参数异常」）。json_cipher 体 = {"encryptString": b64(AES-128-CBC-PKCS7(json))}，key=md5(ST+md5(ST))[2:18]，IV=5421698523412578。完整有效 body 模板：
+{"loginType":1,"username":"<账号>","userpass":"<口令>","geeToken":"disabled","os_type":4,"deviceOsType":2,"deviceModel":"Chrome","platformType":"1001","clientType":5,"domain":"<origin>","loginId":"<uuid>","deviceHash":"","operationId":0,"pkgId":1,"fromClub":2,"networkType":"WIFI","version":9,"jpush_id":""}
+→ 响应 {"errorCode":41001124,"code":1124,"msg":"<geetest_captcha_id.login 32hex>"} = 滑动拼图极验前置门（SWIPER_PUZZLE_GEETEST=1124，Um 枚举）。
+【语义判定三档对照】同账号正确口令 / 同账号错误口令 / 不存在账号+口令：三档 200/94B 逐字节同形（仅 time 变）→ 极验前置成立、口令校验层在极验之后不可达；账号存在性 oracle 亦不成立（不存在账号与真实账号同形）。
+【零梯度变体（24 变体实测）】geeToken: 'disabled'/空串/随机32hex/伪造极验4 JSON{lot_number,captcha_output,pass_token,gen_time}/字段名换 captcha；信道 chipher 档同形；token 头删除或 plain 信道→退 41002006 参数异常；sign 头（md5(token+ts+body) 与乱值）不被消费；agent/login（41031124）同挂同一极验门。
+【loginType 门档全景】1/0/缺省/4→1124 极验门；2→1128「短信验证码不能为空」**跳过极验门**（唯一未封死路径，短信码字段名 smsCode/code/verifyCode 等 15 候选全未命中，卡字段名而非校验层）；3/5/6/7/9→1128「不支持当前登录类型」；缺 username→1128 用户名不能为空；缺 phone→1128 手机号不能为空；account/platformId 字段不被消费。
+【本站特有差异】/hall/api/member/getFingerprint 与 /noauth/getFingerprint（body={geetoken:'disabled'}）返回 code:1+data:{}（空），不签发 fingerprint/geetoken 实体——KB528 在 siteCode 1565 的「getFingerprint 签发」行为在本站关闭。
+【KB557 证伪】agent/promote/createAccountV2 零凭据开户的账号打 member/login 能到极验门（无 USER_RESTRICT/账号异常档）→「开户账号不能登录」的机理是极验前置而非账号类型封禁。
+【kb559 12 变体零梯度在本站复现+扩展至 24 变体】geeToken 变体、validatePassed、gee_token 系字段名、极验4 字段组、x-timestamplen 头族全部恒 1124。

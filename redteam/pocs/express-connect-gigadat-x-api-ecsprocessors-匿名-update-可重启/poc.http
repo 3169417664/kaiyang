@@ -1,0 +1,21 @@
+## 判据
+
+1. `POST https://interac.express-connect.com/x-api/ecsProcessors`
+   Headers: `Content-Type: application/json`，`X-Requested-With: XMLHttpRequest`（本地有代理时务必 `--noproxy '*'`）
+2. 匿名 read 返回 `HTTP 200 {"data":{...}}`，含 7 个队列：
+   waitingToBeProcessedAutodepositEti / waitingToBeProcessedManualManual / waitingToBeProcessedRfmRfm / pendingAutodeposit / pendingManualCsr / pendingBankQueueCsrManual / rfmWebhookPeoplesApi
+3. 匿名 update `{"body":{"processorName":"<队列名>"},"context":{},"operation":"update","params":{},"resource":"ecsProcessors"}` → `200 {"data":null,...}`
+4. 1 秒后 read，目标队列 `startedAt` = `"Restarting now..."`；约 90 秒后变为新的时间戳。不存在队列名（如 ZZ_NOT_A_PROCESSOR）返回 200 data:null 但状态不变（负控）。
+
+## 边界
+
+- 仅 `read` / `update` 存在；create/delete/start/stop/restart/pause/resume/startAll/restartAll/status 均 `HttpError: Unsupported operation`。
+- processorName 无命令注入（`; $( ) \` \` |` 均无延迟）、无 SQLi 阳性、mass assignment（startedAt）不生效。
+- 其它写资源（ConfigurationService / cpiService / transfer 的 update/create/delete）统一 `500 {"output":{"message":"Unauthorized User"}}`——逐 handler 漏配，不是整站无鉴权。
+- 目标为 Node/Express + fetchr SPA，本 handler 无文件写面，不能落 webshell/隧道。
+
+## 关联面
+
+- 同后台 `/x-api/login` 有失败锁定绕过（用户名尾部 `\u0000`），仅存在账号 JSchwartz。
+- 匿名可读 `/x-api/ConfigurationService`、`/x-api/processPage`、`/x-api/cpiService`。
+- 前端 `/build/js/main.min.js` 含 `restartProcessor` 与 processorNameMap。

@@ -1,0 +1,45 @@
+# 判定：Play 财务权限 ≠ 有资金数据/可出金
+
+## 适用
+手中有一个可用的 Google Play 开发者账号 SA token（私钥自签 RS256 → oauth2.googleapis.com/token），
+且账号级权限含 CAN_VIEW_FINANCIAL_DATA_GLOBAL / CAN_MANAGE_ORDERS_GLOBAL。
+目标是判断"能不能从 Play 侧拿到资金数据或发起下发"。
+
+## 三组判据（全部只读）
+
+### A. 商品/订阅是否为 0（决定有没有 IAP 收入）
+```
+GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/<PKG>/oneTimeProducts   # 路径无 monetization 前缀
+GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/<PKG>/subscriptions
+```
+- 204 = 空列表（无商品/订阅）。
+- v3 inappproducts.list 会 403 "Please migrate to the new publishing API"，不要把它当"没权限"。
+
+### B. 订单是否为 0
+```
+GET .../applications/<PKG>/purchases/voidedpurchases?startTime=<近30天ms>&endTime=<now_ms>&maxResults=1000&type=1
+GET .../applications/<PKG>/orders:batchGet?orderIds=GPA.0000-0000-0000-00000
+```
+- voidedpurchases → 200 {} = 无作废购买。
+- orders:batchGet 对不存在的 orderId → 404 "The following order(s) were not found"（说明端点可达、库中无单）。
+- 注意：Orders 没有"list all"接口，无法凭空枚举订单；订单号只能来自财务报表或外部数据。
+
+### C. 财务报表桶是否存在
+官方：财务报告在 `pubsite_prod_rev_<bucket_id>`（需 View financial data=Global）。
+```
+GET https://storage.googleapis.com/storage/v1/b/pubsite_prod_rev_<devId>
+GET https://storage.googleapis.com/storage/v1/b/pubsite_prod_<devId>/o   # 运营桶（reviews/stats）
+```
+- 运营桶存在但 404 财务桶 = 账号没有结算流水/财务桶未创建。
+- 也可对运营桶全量对象名做 `sales|earning|financial|invoice|play_balance|payout|order` 过滤，命中 0 即无财务文件。
+- devId 取 `developers/<devId>/users` 路径里的数字；项目号、运营桶 metadata 的 projectNumber 都不是 bucket_id。
+
+## 结论口径
+- 三项均为空/404 → **Play 侧无资金面**：不能读结算报表、不能构造代付/提现，也不存在"到账"证据。
+- Play 官方 API 的资金动作只有：orders.get/batchGet/refund/reviewrefund、externalTransactions.create/get/refund（站外交易），
+  没有任何"把钱打给某账户"的接口；发版/邀请用户等写权限是供应链风险，不是出金。
+- 写报告时写"第三方平台控制面只读数据 + 发版供应链风险"，不要写"资金通道/已出金"。
+
+## 本次实测（tiltrips / com.tiltrips.app）
+oneTimeProducts/subscriptions 204、voidedpurchases 200 {}、orders:batchGet 404 not found、
+pubsite_prod_6878616903051597939 的 86 对象财务类命中 0、pubsite_prod_rev_{6878616903051597939,933557010839,286264146170} 全 404。

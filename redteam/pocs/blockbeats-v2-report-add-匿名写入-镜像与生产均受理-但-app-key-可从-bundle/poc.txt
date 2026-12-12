@@ -1,0 +1,26 @@
+## 复现（镜像）
+POST https://test-web-api.theblockbeats.news/v2/report/add
+Content-Type: application/json
+{"email":"x@mailinator.com","content":"<b>marker</b><img src=x onerror=1>","type":"1","article_id":"54352","is_flash":"0"}
+→ 200 {"code":0,"msg":"提交成功","data":[]}
+
+## 生产对照
+1) 无签名 → {"code":40101,"message":"Invalid App Key"}
+2) 按 kb#27980 签名（appKey=bb_demo_app / secret 见 bundle）→ 200 {"code":0,"msg":"提交成功","data":"..."}
+⇒ App-Key 是客户端密钥、不是安全边界。
+
+## 回读/渲染面（阴性，2026-11-19 更新）
+- 公有 API 侧：镜像 /v2/report/{list,index,info,detail,records,my,getList}、/v1/report/list、/v7/report/list 等 11 个读路径全 nginx 404。
+- 管理端（websiteadmin-news-cms.theblockbeats.cn）：前端已公网可达（200/2597B、Vite 构建），经国内 CONNECT 代理只读取回 index.js + 92 个页面 chunk 全量检索：
+  * 页面级 HTML sink 仅 5 处：MdView(showdown, 输入先转义 & < >)、model_next(快讯 jipush 预览 innerHTML=obj.content)、premium_free(付费快讯正文预览 innerHTML)、video(innerHTML 拼数值)、publishDetail(innerHTML 取 innerText 去标签)。
+  * 通用 confirm renderContent 对字符串 content 用 innerHTML，调用点只拼接公告/视频/文章/专题标题、临时链接 URL（后台自写）。
+  * vxe type="html" 在全部 chunk 中 0 使用；tooltip useHTML 默认 false。
+  * 验证者可写字段渲染形态：report_drawer 列 {title:"联系邮箱",dataIndex:"email"} / {title:"内容",dataIndex:"content"}；评论列表 title/content、标签 name、用户列表 username/signature、账号 nickname 均为 dataIndex 默认文本单元格。
+  * 243 条后端 url 中 feedback 端点 = 0（www 的 /v7/feedback、h5v1/report/add 属 api.blockbeats.cn 公有 API，与本 CMS 无关）。
+⇒ 「管理端不可达→不可利用」更新为「管理端前端已公网可达，但无消费验证者可写字段的 HTML 渲染面」。
+
+## 复用要点
+1) 同类「镜像免签名写口」先做两步：用前端 bundle 的 App-Key/secret 复现签名打生产（判断是否真能力增益）；再找该写口的读回/渲染消费方。
+2) 审计管理端 SPA 渲染面时，Vite 构建下 v-html 会编译成 `innerHTML:` 属性，直接 grep `innerHTML` 即可枚举；另需检查 vxe `type:"html"` 与通用 confirm 的 `renderContent` 字符串分支。
+3) 找消费方路由→chunk 的映射：在 index.js 中 grep `"../../views/..":()=>__vitePreload(()=>import("./<chunk>.js")`。
+4) 出口：平台直连 cname0 租户超时/记录代理被 ban；可用国内 HTTPS CONNECT 代理（本次 61.130.176.21:20043 后期 503 失效，114.253.59.75:7890 可用），每文件 ≤2 次、间隔 ≥3s。

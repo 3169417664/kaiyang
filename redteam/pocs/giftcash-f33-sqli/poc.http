@@ -1,0 +1,1 @@
+GET /admin/gc-sql/search?statement=SELECT 1 as ok → 200 "Array ( [0] => stdClass Object ( [ok] => 1 ) )"；SELECT COUNT(*),SUM(card_number LIKE 'eyJpdiI%'),SUM(card_number NOT LIKE 'eyJpdiI%' AND card_number IS NOT NULL) FROM offers → total=1370781 c_enc=868990 c_other=0；SELECT status,count(*) FROM offers GROUP BY status → usable=1015；CREATE TABLE 成功、UPDATE/INSERT/DROP 被 302 拒绝

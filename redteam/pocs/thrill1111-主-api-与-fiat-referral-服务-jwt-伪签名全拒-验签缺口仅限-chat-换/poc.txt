@@ -1,0 +1,11 @@
+三形态伪造 token（payload 与真实 JWT 逐字段一致，仅改签名）：
+T1 = {"alg":"none","typ":"JWT"} + 真实payload b64u + 空签名段
+T2 = {"alg":"HS256","kid":"jwk-live-daffe300-1b93-4aa0-99bc-40c057eaa1a8","typ":"JWT"} + 真实payload + HMAC-SHA256(key=base64urldecode(JWKS.n), signing_input)
+T3 = {"alg":"none","kid":<真实kid>,"typ":"JWT"} + 真实payload + 空签名段
+JWKS: GET https://api.stytch.com/v1/sessions/jwks/project-live-e676a2a0-666c-45a2-9da8-70cb3e583af9
+被拒端点（全部 403 {"errorCode":"invalid_user_error"}）：
+GET /v1/kyc/levels、GET /v1/wallets?fiatCurrency=USD、POST /api/v1/withdrawals、POST /fiat/v1/players/self/withdrawals、GET /referral/v1/players/self
+clean-session 复验：真签名验证后 3 秒内同 payload alg=none 重放仍 403（排除验证结果缓存放行）。
+payload 一致性校验同强：改 user_agent、publicId(换他人 publicId) 即 403；跨用户构造需受害者完整 payload（sub/session_id 高熵）。
+/chat/v1/chat/token 例外：T1/T2 均被接受（finding 363），且过期 payload+alg=none 也被接受签出 Stream token。
+/kyc、/player-game-activity、/backoffice 前缀候选路径全 404 Spring whitelabel（鉴权 matcher 未触达，验签强度未判）。

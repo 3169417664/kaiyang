@@ -1,0 +1,98 @@
+# appcfg 版本配置：强制更新下载地址指向已过期第三方域（APK 分发劫持面）
+
+## 0. 一句话判据
+移动端**登录前**调用的公开版本配置接口 `GET /api/app/version/queryVersion?...&app_id=<N>` 零凭据可读；
+其中 `isForceUpdate=1` 的渠道把 Android APK 与 iOS `itms-services` plist **都指向同一个第三方域**，
+而该域 WHOIS 处于 `redemptionPeriod`（过期未续）、DNS 为 NXDOMAIN ⇒ 一旦被任意方抢注，即可向存量强制更新客户端投递任意安装包。
+
+> 注：投喂材料中该字段名/路径被平台脱敏替换过（原文出现「isFo…=1」「sou…/material/…」），此处按响应 JSON 语境还原为 `isForceUpdate` / `source/material`；以实测响应为准。
+
+## 1. 前置条件
+- 网络可达 `appcfg.<主域>`；**无需**账号 / Cookie / token / 签名（该接口是 App 登录前调用的公开接口）。
+- 判据工具：`dig`、`whois`（或 python-whois 直连 TCP/43 whois.verisign-grs.com）。
+- 取证只读：**不要注册/占用目标域名**（超授权、且会污染客户资产）。
+
+## 2. 枚举与取证请求
+
+### 2.1 Android 渠道（强制更新）
+```http
+GET /api/app/version/queryVersion?plat_type_key=android&company_id=1&app_id=19 HTTP/2
+Host: appcfg.btuserlog.com
+User-Agent: <UA>
+```
+```json
+HTTP/2 200
+content-type: application/json
+{"code":"success","data":{"isForceUpdate":"1","version":"5.2.1","app_id":"19","slug":"jpgwfx",
+ "url":"https://downloads.yntuozhan.com/source/material/btcc_v4.apk"}}
+```
+
+### 2.2 iOS 同渠道（描述文件分发面）
+```http
+GET /api/app/version/queryVersion?plat_type_key=ios&company_id=1&app_id=19 HTTP/2
+Host: appcfg.btuserlog.com
+```
+```json
+{"isForceUpdate":"2","url":"itms-services://?action=download-manifest&url=https://downloads.yntuozhan.com/source/material/download_btcc_v4.plist"}
+```
+
+### 2.3 阴性对照（排除 catch-all 伪造）
+```http
+GET /api/app/version/queryVersion?plat_type_key=android&company_id=1&app_id=22 HTTP/2
+```
+```json
+{"code":"fail","msg":"","error":"record not found.","data":null}
+```
+→ 接口按 app_id 精确返回真实配置，不是固定返回体。
+
+### 2.4 域名状态判定
+```bash
+dig +short downloads.yntuozhan.com            # 空（NXDOMAIN；8.8.8.8 / 1.1.1.1 / 9.9.9.9 一致）
+whois yntuozhan.com    # TCP 43 whois.verisign-grs.com
+```
+```
+Creation Date: 2025-10-30T18:06:28Z
+Registry Expiry Date: 2026-10-30T18:06:28Z
+Domain Status: clientTransferProhibited https://icann.org/epp#clientTransferProhibited
+Domain Status: redemptionPeriod https://icann.org/epp#redemptionPeriod
+Name Server: PARK.I-NOW.CN
+Name Server: PARK.I-NOW.COM
+```
+- 时间线：过期日 + 30 天赎回期 + 5 天 pendingDelete ≈ **2026-12-04** 后才真正释放可注册。
+- 停放 NS（PARK.I-NOW）说明注册商已切停放页，不是「客户端解析误删」导致的假 NXDOMAIN。
+
+### 2.5 阳性对照（证明 API 数据真实、指向的是真实可用主机）
+```bash
+curl -D- -o /dev/null https://downloads.btcc.com/btcc.apk
+# HTTP/2 200 / content-length: 139098031 / last-modified: Wed, 21 Oct 2026 10:46:31 GMT
+```
+
+## 3. 同批其它已失效的强制更新地址（可用于判「配置腐化」范围）
+- `img.cf139.com` → NXDOMAIN；父域 `cf139.com` WHOIS 未过期（2027-11-19），但记录 CNAME 到**不存在**的 `*.awsglobalaccelerator.com`。
+- `https://img.gtsuat.com/source/material/*.apk`、`https://h5.gtsuat.com/download` → HTTP/2 403 `server: awselb/2.0`。
+- `drive.google.com/file/d/1Uds…/view` → 404（Google Drive 文件已删）。
+
+## 4. 判据汇总
+| 观测 | 结论 |
+|---|---|
+| 匿名 queryVersion 返回 url 主机不是自有 CDN | 配置指向第三方分发域 |
+| `dig` 空 + `whois` redemptionPeriod / pendingDelete | 域名已过期且可被抢注 |
+| 同接口其它 app_id → record not found | 非 catch-all，数据真实 |
+| 自有 CDN 同路径 200 + 大体积 APK | 接口数据可信，问题在特定渠道配置 |
+| 至少一条渠道的更新主机仍可用 | 排除「接口整体伪造」 |
+
+## 5. 失败时的常见原因
+- **record not found**：app_id / company_id 不对，或该渠道已下线（换 app_id 枚举）。
+- **dig 空但 whois 未过期**：先看是否只有子域记录被删（父域仍持有）——此时不可抢注，别误报。
+- **NXDOMAIN ≠ 可注册**：必须复查 WHOIS 状态；`clientHold`/`clientTransferProhibited` 单独存在不代表过期。
+- **403/挑战页**：前面有 CDN/WAF 时用 `--noproxy '*'` 并核对 `Host`/SNI；本类接口历史上是直连可通。
+- **whois 超时**：用 `-h whois.verisign-grs.com` 或 python socket 直连 43 端口，别依赖本地 whois 客户端解析。
+
+## 6. 影响与边界
+- 影响对象：装了该渠道包的 **Android + iOS 存量客户端**；强制更新会在启动时拉取该配置，抢注者重建同名主机后即可投递恶意 APK / plist。
+- 本次仅固化证据与抢注判据，**未注册域名、未投递任何文件**。
+- 定级 medium：需要「域名在释放窗口被抢注」这一外部条件，不是即时可利用。
+
+## 7. 溯源
+- task#13 / finding_id=158（verdict=verified，status=confirmed）。
+- 2026-11-18 01:46–02:05 UTC，ARTEX work agent 在任务机经平台记录代理执行 curl / dig / python-whois；原始响应落盘 `/opt/artex/data/tasks/13/i1985/raw/`（android_19.json、ios_19.json 等）。

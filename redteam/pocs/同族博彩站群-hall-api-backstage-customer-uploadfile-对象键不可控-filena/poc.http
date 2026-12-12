@@ -1,0 +1,41 @@
+# 证否：/hall/api/backstage/customer/uploadFile 对象键不可控（siteCode=2530 实测）
+
+## 已被证实可用的部分（勿否定）
+零凭据 multipart（字段名 uploadfile、Image-Validation-Mode: loose、token 头整字段删除）确实受理并写出对象：
+`200/173B {"code":1,...,"data":{"fileLink":"https://6a1jho-2530-ppp.oss-accelerate.aliyuncs.com/feedback/upload/849259788_<ts>.png"}}`
+对象公有匿名可读，ETag == md5(正文)，服务端确定性重编码（输入 1621B → 对象 1642B）。
+
+## 本条证否的三件事
+
+### 1. filename 的目录部分被完全丢弃
+| filename | 结果 |
+|---|---|
+| `probe.png` | 200/173B → `feedback/upload/849259788_20261113095805.172.png` |
+| `../../cocos/artex_probe_6b1fe643.png` | 200/173B → `feedback/upload/849259788_20261113095823.196.png` |
+| `../artex_probe_6b1fe643.png` | 200/173B → `…095823.698.png` |
+| `feedback/upload/../../cocos/artex_probe_6b1fe643.png` | 200/173B → `…095824.233.png` |
+| `/artex_probe_6b1fe643.png` | 200/173B → `…095824.757.png` |
+
+四发全部落回同一扁平键形态，**连 basename 都不参与命名** ⇒ 对象键由服务端规则 `<服务端uid>_<YYYYMMDDHHMMSS.mmm>.png` 唯一决定。
+
+### 2. 穿越目标键在双桶均不存在
+- `GET https://6a1jho-2530-ppp.oss-accelerate.aliyuncs.com/cocos/artex_probe_6b1fe643.png` → **404 / 310B** text/html，ETag `"EFC88B8CF48643A977DEE8EBEE5AAE3E"`（桶级 404 固定 ETag）
+- `GET https://b60rf8-2530-ppp.s3.ap-east-1.amazonaws.com/cocos/artex_probe_6b1fe643.png` → **403 AccessDenied**
+
+### 3. 扩展名白名单独立于内容嗅探，无法托管 HTML/SVG
+| filename | 内容 | 结果 |
+|---|---|---|
+| `x.html` | 合法 PNG | **200/106B 4112416 code:416** |
+| `x.svg` | `<svg onload=alert(1)>` | **403 / 13B "403 forbidden"**，无 x-env（Azure Front Door 边缘规则） |
+| `x.json` / `x.txt` | 合法 PNG | 200/106B 416 |
+| 0 字节文件体 | — | 200/106B 416（阴性对照，排除统一 200 伪造） |
+
+⇒ `.html` 不因内容是 PNG 而放行；`.svg` 字面量直接被边缘拦。不存在让对象以 `text/html` / `image/svg+xml` 托管在站点自有域的路径。
+
+## ⚠ 关键方法学（最容易踩的坑）
+**测目录穿越时必须保留图片扩展名（.png）**。第一轮用 `.json/.txt` 做 5 发穿越全部落 `416 您上传的文件格式或者文件大小不符合` —— 那是扩展名门在路径处理之前触发，会把「路径被丢弃」和「扩展名被拒」混为一谈，造成**假阴性判读**（容易误以为穿越「被过滤」而实际上根本没走到路径逻辑）。
+
+## 复用价值
+- 该方向已穷尽（4 种目录变体 + 4 种扩展名档 + 双桶存在性 + 阴性对照，共 16 发），**不必重派**。
+- `.svg → 403/13B 无 x-env` 可作「该 host 是 AFD 边缘而非源站」的零成本判型 oracle。
+- 键前缀恒为 `849259788`（站点默认游客主体），与 finding#119760 的 userIdx、`claim/upload/849259788_…` 同源，可作跨叶关联锚点。

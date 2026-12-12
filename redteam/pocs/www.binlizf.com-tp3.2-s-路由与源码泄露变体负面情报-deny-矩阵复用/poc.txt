@@ -1,0 +1,4 @@
+对 ThinkPHP 3.2 站点做路由与源码泄露面时先看本矩阵：
+- s= 变量（/index.php?s=/Module/Controller/action）在本站族被忽略：无论指 Admin/Home/Pay 任何模块，一律 200 10530B「平台安全」静态页（Home 默认动作），不产生模块分派、无 302 登录门、无 2302「非法操作」。判读时注意 PHPSESSID 导致的 md5 抖动，以 title+长度归一。
+- m= 形态行为：m=Admin&c=Login&a=index → 200 登录页 9409B；小写 m=admin&c=index → 302 admin_Login_index.html；m/c/a 全空 → 200 27865B 首页；m= 与 s= 并存 → 404 138B。
+- 源码泄露 deny 基线：非 .php 后缀 403 548B（/Application 层）、未知 .php 404 138B、真实 Conf/*.php 200 0B（FPM 吃掉无回显）、?x=1 不改变行为、/.git、/.env、*.bak、/ThinkPHP/ThinkPHP.php 全 404 138B。此矩阵下源码侧漏面可收口阴性，别再重复扫。

@@ -1,0 +1,6 @@
+# redeem 兑换码穷举不可行（2026-11-11 实测）
+
+1. 码格式：HEXA+12位大写十六进制（同 fork 促销码 16 位 hex），空间 ~16^12，盲爆无意义。
+2. 限速：每账号连续 30 次 404 REDEEM_CODE_NOT_FOUND → 429 REDEEM_RATE_LIMITED，锁定窗口 >5 分钟（45s/60s/300s 复测均 429）。计数按 user_id 而非 IP：A 账号被锁时 B 账号正常；register 不限速可无限造新号，但换号也只能 30 次/账号。
+3. 结论：redeem 面只有"拿到泄露的真实码"一条路，穷举/枚举路线可直接跳过。
+4. 同轮证否：订单 refund-request 仅 COMPLETED 可用；PUT/PATCH 改订单状态 404；伪造 trade_no 回调 verify failed；keys 的 group_id 有存在性校验（GROUP_NOT_FOUND）。

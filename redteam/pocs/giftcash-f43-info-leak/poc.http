@@ -1,0 +1,1 @@
+POST https://api.sendgrid.com/v3/mail/send Authorization: Bearer SG.JWUq0MoMRSeLrF_uhNAKaw... → HTTP 202；收件箱 mail.tm 实收 from {"address":"no-reply@giftcash.com","name":"GiftCash"} subject canary-check-3560 msgid <TP2DXOb3QTylB06ESP6ChQ@geopod-ismtpd-80>；/v3/messages → 403 {"errors":[{"message":"Missing Scope"}]}

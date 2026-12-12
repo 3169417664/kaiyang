@@ -1,0 +1,5 @@
+阴性判据与证据链：
+1) chunk 复原（i408/chunks/js 等）：sessionStorage.etherfiInternal=1 -> {'X-Etherfi-Internal':'true'}，只加 /authv2/oauth/initiate|verify-otp|resend-otp|link|unlink|identities 与 OAUTH 注册；全站自定义头仅 X-Active-User/X-Stamp/X-Impersonator/X-Sardine-Session/X-Etherfi-Internal/X-Etherfi-Cash-Account-Type/X-Account-Id/X-Request-URL/X-XSRF-TOKEN/X-Client-Platform(+Turnkey SDK 头)，无未登记信任头。
+2) 头矩阵：真会话(cookie+X-Active-User+X-Account-Id) 打 15 条 admin/特权路由，单头与 12 头组合全部 403 89B 同一 sha；错误文案不做头相关变化；users/me 加该头仅 perksPreview.updatedAt 变化。
+3) guard 文案分型：/admin/* 403 89B "admin portal access"；/api/v2/users/search 403 96B "does not have permission to search users"；/api/due/admin/{acc}/reshare-kyc 401 107B "HasAdminPortalRoleGuard: User authentication required"（唯一不复用 cookie 会话判定，需另找它的 Bearer/JWT 方案）；/api/v1/issuing/* 401 73B "Invalid credentials"。
+4) 不要在这些路由上重复做头喷洒；要打开管理面只有三条路：真实 canAccessAdminPortal/adminPortalRole、reshare-kyc 独立 guard 的凭据、per-consumer issuing 凭据。

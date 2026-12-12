@@ -1,0 +1,20 @@
+## 场景
+Express SPA + Drizzle ORM（Replit 模板系，4Cards 礼品卡交易站这类），/api/signup 经 zod 逐字段校验后透传进 users 表插入。
+
+## 利用面测绘方法（照做即可快速定性）
+1. 注册 body 塞探测字段组：{isAdmin:true, role:"admin", balance, credits, walletBalance, emailVerified:true, passwordResetToken:"自选标记", id:"00000000-..."}
+   - 响应回显哪些 = 可写面；指定 id 仍返回服务端 uuid = id 被 strip；带未知列仍 200 = 非裸 insert(body)、走字段挑选，且表中无该列
+2. 用 isAdmin 会话打三面：/api/admin/*（admin/users、admin/transactions、admin/chats、admin/telegram-groups）、用户面（/api/auth/user、/api/stats、/api/transactions/recent）、uploads 面（GET /uploads/<uid>/<file> 自己/他人/isAdmin×3 对照）
+3. passwordResetToken 注入链：注册注入已知 token 后 POST /api/reset-password {token, password} —— 若服务端校验配套 expiry 且 expiry 为 z.date()（JSON 不可传未来时间）则链死
+4. admin 独立凭据验证：admin/signin 发 {"password":{}} —— 对象直接 500（无类型校验、直送原生比较如 bcrypt.compare）而 email:{} 被 400 手写校验拦 → 凭据源疑似 env/独立表，users.isAdmin 无关
+5. 拖库可达性收口：全部业务表读接口（admin/transactions 等）在独立 admin 会话之后 + DB 端口不可直连 + 静态面无备份 → 判定不可达，停止扩爆破（≤10 口令，3s/次）
+
+## 本环境实测结论（负面情报）
+- isAdmin=true 注入成功且持久化，但 admin 面/用户面/uploads 三面全部 401/403，无任何授权红利；用户面中间件反而整体拒绝 isAdmin 用户
+- passwordResetToken 可写但 expiry 注入死路 → reset 链无效
+- uploads 面判权：无 cookie 401、跨用户 403、本人 200；filename 的 ../ 与 ..%2f 均被 basename 清洗，无穿越
+- admin/signin 对 admin@4cardsexchange.com ×10 口令、/api/signin ×8 口令全 401，无 429
+
+## 坑
+- 计时侧信道区分 bcrypt 在代理网络下噪声 2-3.5s，不可用，别浪费轮次
+- z.date() 字段在纯 JSON API 里永远无法从客户端注入合法 Date 实例，凡依赖此类字段的安全链先验证类型可达性

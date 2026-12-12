@@ -1,0 +1,10 @@
+适用：WordPress + AIOSEO <=5.0.3，搜索页 title 模板含 #search_term，s 值二次解析 smart tags。
+可读：_edit_lock（编辑器 user id+时间戳）、_edit_last、_thumbnail_id、_wp_page_template（页面为 "default"）。
+不可读/不可达：
+- 无 #author_meta-*/#user_meta-*/#usermeta-* / #user_custom_field-* / #post_custom_field-* 标签（会原样留在 title）。
+- post_status=any|draft|private|future|pending|inherit 全被忽略，WP 搜索仅返回已发布内容。
+- post_type=attachment、post__in=<id>、p=<id> 不能改变上下文（p 会 301 回搜索页；附件标题搜索结果为空）。
+- 注入仅发生在搜索结果模板；category/author/date/404 的 title 不二次解析 s。
+- 空 key（-#custom_field-）不被消费，无法全量转储 meta。
+- 精确键匹配的 get_post_meta，无 SQL 注入/反序列化输出。
+结论：不要把此洞当入口；攻击者最多获得内部编辑者 user id、缩略图 id、模板名，且 /wp-json/wp/v2/users 通常已匿名暴露用户名。

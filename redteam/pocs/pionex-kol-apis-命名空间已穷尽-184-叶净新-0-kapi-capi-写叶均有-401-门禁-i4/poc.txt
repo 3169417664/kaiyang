@@ -1,0 +1,14 @@
+## 差集
+- 全库 273 条 /kol-apis 字符串 → 184 条完整形态叶；净新候选 0（36 条无覆盖者全为压缩拼接/字符串表伪影：29 条 ...z/...N 结尾 + 7 条半截前缀）。
+- 拼接型（messageCenter/kolApiHost/kolFHost 下 "/tapi|fapi/v1/..."）仅 11 条，全部已测；/apis/fapi/v2/order/ask_trade_permission 属 /apis/ 命名空间。
+
+## 已判型（2026-11-12，br 边缘 + Host: www.pionex.com，匿名）
+- 401 门禁：POST kapi/v1/content_like、POST capi/v1/comment_like、POST capi/v1/comment（均 88B empty token，sha16 f516fb6791c750eb）、GET kapi/v1/content、GET tapi/v1/notification_list、GET tapi/v1/aip_notification、POST tapi/v1/notification_read、POST tapi/v1/notification_all_read
+- 400 进入 handler（无 401）：GET capi/v1/comment_list（obj type error）、GET kapi/v1/select_copy_trade_list、GET tapi/v1/action_history、GET fapi/v1/order_feed_list（无参）
+- 200 公开数据：GET tapi/v1/announcement_list(13784)、GET tapi/v1/notification_unread_count(358)、GET tapi/v1/trading_bot_recommend_list、GET tapi/v1/eb_lock_fund/list、POST fapi/v1/order_feed_recommend_list/discover_list/discover_flow(7600~11498)、POST tapi/v1/preset_create_params(72, data null)
+- 18B Go404 未注册：capi/v1/{like,reply,count,detail,info}、kapi/v1/{user,relation,rank,kol,list,apply,info,detail}、fapi/v1/notification_unread_count、fapi/v1/comment_list、fapi/v1/order_notification_list 等；基线 sha16=99eb12f2ab3c4866
+
+## 负面情报（重要）
+- i4870/out_*.jsonl 整批存在代理 CONNECT 串台：status 字段写作 "HTTP/1.1 200 Connection Established"，body 为前序请求残留（如把 POST kapi/v1/content_like 记为 110B 40400006）。禁止再用该文件作判型依据。
+- 不要再用 GET/POST 方法错配去打 declared-GET 的叶（会得到 18B Go404 伪影）。
+- papi 前缀全库无叶；GET /kol-apis/papi → 200 SPA HTML，/kol-apis/papi/v1 → 403。

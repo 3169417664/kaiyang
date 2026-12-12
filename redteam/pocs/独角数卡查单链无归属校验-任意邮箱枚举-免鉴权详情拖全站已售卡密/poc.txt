@@ -1,0 +1,54 @@
+# 独角数卡查单链无归属校验 → 全站已售交付凭证批量拖取（通用打法，三例实测）
+
+## 适用判据
+- 目标是原版独角数卡（Laravel + Dcat），前台提供「订单查询」功能
+- 特征路由：`GET /order-search`、`POST /search-order-by-{sn,email,browser}`、`GET /detail-order-sn/{sn}`
+- 判别点：search-order-by-email 只按 email 字段过滤，不校验请求者身份；detail-order-sn 完全无鉴权
+- 指纹旁证：响应头 `<name>_session` / `XSRF-TOKEN`（Laravel），页面含三查单表单
+- **本站额外一坑：查单表单有 search_pwd（查询密码）字段，但服务端是「省略即跳过校验」——不带该字段就绕过，带上错误值反而被过滤**
+
+## 验证链路（全匿名，无账号无付款，只读）
+1. `GET /order-search` 取页面隐藏 `_token`（需带同源 session cookie，_token 与 cookie 绑定，缺 cookie 后续必 419）
+2. `POST /search-order-by-email`，body `_token=<值>&email=<目标邮箱>`（**刻意不传 search_pwd**）
+ → 200，HTML 直接渲染该邮箱全部历史订单（订单号/商品/下单邮箱/金额/状态）
+ - 对照组（判据关键）：同一邮箱加 `&search_pwd=123456` → 200 正文仅「没有」，证明是「省略字段绕过」而非该邮箱无单
+ - 交付区形态因商品类型而异：兑换凭证站是 `<textarea class="form-control textarea-kami">...</textarea>`；Apple ID 类站是成行 `账号：xxx-密码：xxxx-密保-生日`
+3. `GET /detail-order-sn/{sn}`（**不带任何 cookie / token**）→ 200 回显单条订单详情与交付凭证明文
+ - 存在性可区分：有效 SN 200/约 5.5KB 且含 `textarea-kami`；不存在 SN 200/约 3.3KB 正文「不存在」→ 可当 SN 有效性 oracle
+4. 账号级交付物（Apple ID 等）拿到后可直接登录核验，属账号接管级影响
+
+## search_pwd 省略绕过（本站核心）
+- 服务端逻辑等价于 `if (isset($request->search_pwd) && $request->search_pwd !== $order->search_pwd) return [];`
+- 即：不发该字段 → 整段校验被跳过；发错值 → 命中过滤返回「没有」
+- 因此枚举时 body 只带 `_token` + `email`，绝不要带 search_pwd
+
+## 批量放大
+- 通用邮箱字典（1/2/123/1234/111111/123456/888888/admin/test@example.com/test@example.com/test@example.com 等）命中率极高——发卡网买家大量用随手编的邮箱下单
+- 每次只发单邮箱、串行、带固定 UA，降低 Cloudflare 风控误伤
+- 对照：不存在的邮箱返回「没有找到订单信息」→ 非通配回显，是真枚举
+
+## 实测案例
+- 案例一 target93.example.com（US）：18 个字典邮箱命中 69 订单，41 条唯一 DY 兑换凭证明文，面值 ¥12,500
+- 案例二 target94.example.com（CA / Cloudflare 后）：test@example.com=3 单等，57 条唯一完整 Apple ID 凭据（账号+密码+密保答案+生日）
+- 案例三 203.0.113.152（US IP 直连，正规苹果礼品卡/138 品牌 SKU，库存真实 46=20/49=59/63=48/84=27/3=40）：
+ - 186 邮箱枚举命中 7 个他人邮箱有单（test@example.com 4 单、test@example.com、test@example.com 等），全「已过期/待支付」，站内无「已完成」订单 → 本轮未取到品牌卡码
+ - 省略 search_pwd → 200/12179B 列 4 单；带 search_pwd=123456 → 200「没有」（对照成立）
+ - 无 cookie `GET /detail-order-sn/3XEYQEZ3VHLODOG5` → 200/5528B 含 textarea-kami；不存在单 3283B
+ - 交叉验证取码能力：另一同类站已完成单 `GET /detail-order-sn/A47RHZYO1ONX0WWV`（无 cookie）→ 200『已完成』，textarea-kami=某 Apple ID 账号-密码-密保×3-生日
+ - 卡点：目标站当前无已完成订单；一旦出现已完成品牌卡订单即可零成本取码
+
+## 判据
+- 查单 POST 200 且响应含「订单编号」+ 订单状态（省略 search_pwd 有单、带错误密码「没有」= 绕过成立）
+- detail 页对**他人**订单 200 且回显 `textarea-kami` 明文
+- 凭证要能独立验证：兑换凭证试兑 / Apple ID 试登
+
+## 失败常见原因
+- POST 419：没带 `/order-search` 的会话 cookie，或 token 与 cookie 不同源
+- 返回「没有」：多半是误带了错误 search_pwd；去掉该字段再试（本类站点关键坑）
+- 返回无单：该邮箱确无订单，换字典继续
+- 有订单但无明文：多为「待支付」或「已过期」，只有已支付/已完成单才渲染交付区（案例三即此）
+- 直连 IP 站勿走代理（7891）；Cloudflare 站需固定 UA、串行低速
+
+## 影响与修复
+匿名者可枚举全站已售订单并批量拖走交付凭证（兑换凭证/账号凭据即资金等价物）。
+修复：查单必须双要素（订单号 + 邮箱/手机尾号匹配并回信验证），search_pwd 缺失时应拒绝而非跳过，detail 需会话归属或一次性查询票据，列表页不回显交付内容。

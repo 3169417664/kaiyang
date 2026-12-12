@@ -1,0 +1,13 @@
+【形态判据】目标 SPA 的 config_data.json / 混淆 JS 里有 logReportUrl，形如 https://logging-ap2.<随机域>/，路径还原为 POST /v1/write/logging；GET 该路径回 1434B「DataWay Endpoint / Version: 1.18.0」横幅，即为观测云/DataFlux/TrueWatch 系 DataWay 网关（回源 nginx，前置 CloudFront 或 Cloudflare）。
+
+【可用原语】仅 POST /v1/write/logging：任意体（line-protocol / JSON / 空体 / 300KB / 非法 gzip / 非法二进制）一律 HTTP 200 + 空体，无 error 回显（无 oracle）。OPTIONS 反射任意 Origin（含 null）并 ACA-Credentials:true、允许 X-Token/Authorization/X-Datakit-Uuid。效果 = 零凭据日志/遥测投毒 + 第三方网页跨站写入。
+
+【为何不可升级（实测）】
+1) nginx 只做 `location = /v1/write/logging` 精确匹配并注入上游租户 token；GET 同一路径会落到 DataWay 自身 404 页，说明代理的是 DataWay 根路由。
+2) 其它路径全部 nginx 404：/v1/query、/v1/query/<cat>、/v1/workspace、/v1/object、/v1/check、/v1/health、/metrics、/debug/pprof/、/v1/write/metric。
+3) 路径穿越无效（nginx 规范化后不命中精确路由）：/v1/write/logging/../metric、/v1/write/logging%2f..%2fmetric、/v1/write/logging/../../v1/query。
+4) 加路径参数即掉出白名单：POST /v1/write/logging;x=1 → 400 {"error_code":"dataway.emptyToken"}（说明无 token 的 /v1/write/ 位置存在且不可用）。
+5) 尾斜杠 307 只回 Location: /v1/write/logging，不泄露 token。
+6) 响应 Set-Cookie 的 Domain=truewatch.com 暴露上游为商业观测 SaaS（TrueWatch，站点含 DataKit），即数据进第三方 SaaS 日志管线，不落到业务服务器。
+
+【复用建议】遇到同类目标，只判断“是否仍可匿名写”（一条 POST 足够），不要投入时间找查询/穿褝/RCE；把重点转回业务面（会话/资金接口）。若需验证写入生效，只能依赖平台侧日志检索（通常无权限），不要靠发送量刷响应判断。

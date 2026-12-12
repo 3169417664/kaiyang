@@ -1,0 +1,39 @@
+## 复现
+
+匿名（无 Cookie），≥3.3s/条：
+
+```bash
+B=https://bands.com
+curl -sS "$B/wp-json/wp/v2/block-renderer/core/post-content?context=edit&post_id=1" -w '\n%{http_code}\n'
+curl -sS "$B/wp-json/wp/v2/block-renderer/core/post-content?post_id=1" -w '\n%{http_code}\n'
+curl -sS -X POST -H 'Content-Type: application/json' -d '{"context":"edit","post_id":1,"attributes":{}}' \
+  "$B/wp-json/wp/v2/block-renderer/core/post-content" -w '\n%{http_code}\n'
+curl -sS "$B/wp-json/cron-control/v1" -w '\n%{http_code}\n'
+curl -sS "$B/wp-json/vip/v1" -w '\n%{http_code}\n'
+curl -sS "$B/wp-json/vip/v1/sites" -w '\n%{http_code}\n'
+```
+
+## 观测
+
+| 请求 | status | body |
+|---|---|---|
+| block-renderer + context=edit + post_id=1(公开) | 401 | {"code":"block_cannot_read","message":"Sorry, you are not allowed to read blocks of this post."} |
+| block-renderer + context=edit + post_id=999999999(不存在) | 401 | 与上逐字节相同 |
+| block-renderer 无 context | 400 | rest_invalid_param "context is not edit." |
+| POST block-renderer {context:edit,post_id:1} | 401 | block_cannot_read |
+| GET /cron-control/v1 | 200 | 402B，仅 namespace/routes/args 自描述，无 cron 事件 |
+| GET /vip/v1 | 200 | 908B，仅 namespace 自描述（列出 sites/plugins/jetpack） |
+| GET /vip/v1/{sites,plugins,jetpack} | 401 | rest_forbidden |
+| GET /bands/v1/search?q=the | 200 | 30 条公开 type=video（id/title/url/thumbnail），无状态/正文；无 q → 400 rest_missing_callback_param |
+
+## 为什么不是漏洞
+
+- block-renderer：context enum 仅 edit（default view 与 enum 冲突 → 无参 400），context=edit 时判权绑定 post 编辑能力，匿名/无 edit_posts 一律 401；判权先于对象存在性，无 id 侧信道。
+- cron-control/v1、vip/v1 根路由的 200 是 WP REST 索引的 namespace 描述，不是数据端点；数据子端点 401。
+- bands/v1/search 是公开搜索，仅回吐公开视频元数据。
+
+## 残留（若要继续）
+
+- 订阅者（subscriber）身份未实测（历史 cookie 全部 401），但无 edit_posts，按同一 permission_callback 推断同样被拒。
+- wp/v2 剩余约 300 组合多为标准集合端点/写方法/带 ID 占位符，逻辑面无新增。
+- 目标边缘间歇 TLS unexpected eof，需 --http1.1 + 15s 退避重试。

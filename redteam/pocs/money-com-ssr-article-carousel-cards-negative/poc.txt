@@ -1,0 +1,36 @@
+# 结论
+category-page 的 SSR article-carousel 卡片**不是**注入面：字段全部来自 CMS 静态数据，实体转义完整，且不消费任何请求输入。
+
+# 实测矩阵（2026-11-12，边缘 13.33.67.115）
+| URL | 状态 | 体积 | card 数 | 卡片块 md5 基线 | 注入后 md5 |
+|---|---|---|---|---|---|
+| /media/ | 200 ct=category-page | 161190 | 4 | 81fb1b38372b5db533c355c8e5af8413 | 同 |
+| /home/ | 200 | 192829 | 24 | 473ccef7eca177077023e505acb9d25f | 同 |
+| /editorial/ | 200 | 174084 | 8 | — | 未投（结构同） |
+| /marketing/ | 200 | 164429 | 6 | — | 未投 |
+| /email/ | 200 | 162045 | 5 | — | 未投 |
+| /security/ | 200 | 155800 | 1 | — | 未投 |
+| /languages/ | 200 | 157566 | 2 | — | 未投 |
+| /health/ | 200 | 165938 | 5 | 805c35b1cbcbb544560401db7462a316 | 同 |
+| /credit-cards/ | 200 | 261480 | 19 | 4db7bee4da8a5c6b0f92416fdf825ef8 | 同 |
+| /credit-cards/?page=2 | 200 | 184045 | 0（无该组件） | — | — |
+
+# 卡片结构（SSR）
+section[data-category-page-m="article-carousel"] > ul > li > section.article-box > a>div.thumb>figure>img[data-lazy-src] + div.text>a>h3 + div.section-line>div.section>a + div.read-time
+- 属性集合仅：class / href / style / src / id / data-lazy-src / data-category-page-m（无 data-* 参数载体、无 ajax endpoint）。
+- 与客户端 renderArticle+itemEl.innerHTML 版本**不同形**：SSR 版为纯静态标签，无拼接逻辑。
+- 卡片分类取文章自身分类（/media/ 页首卡指向 /health-insurance/），证明不按当前页型/请求派生。
+
+# 转义
+- 9 个卡片块 h3 中裸 < 或 > 计数 0；实体仅 &#x3D; 与 &amp;。
+- 实例：`<h3>10 Subliminal Retail Tricks You&#039;re Probably Falling For</h3>`。
+
+# 差分马具
+Cookie: encoded_id=zz…%22%3E%3Czz%3E；__mub={"uid":"zz…"}；fvpd=zz…
+Query: encoded_id/url/category/term_id/page/exclude/pinning/buckets 全带 zz
+→ 4 组注入响应整页体积、卡片块 md5 与基线完全相同，zz 全页计数 0；无参二次基线 md5 一致（排除轮换）。
+
+# 旁支线索
+- 同批标题也出现在 <script type="application/ld+json"> 的 @graph/headline，全页 '\u003c' 计数 0（JSON-LD 未做 < 转义）→ 若 CMS 标题可控可闭合 </script>，属内容编辑面，未测。
+- 组件按页型/坑位配置下发（/credit-cards/?page=2 无此组件），存在其它坑位矩阵未枚举。
+- 不带尾斜杠的 /editorial 等 301 自指（Location 仍带斜杠），URL 语义/缓存键差异点。

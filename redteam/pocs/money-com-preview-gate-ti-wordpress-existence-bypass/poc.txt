@@ -1,0 +1,39 @@
+# money.com /preview/* 非 GET 门：ti_wordpress 存在性短路（可复用绕过点，但有上限）
+
+## 前置条件
+- 任意可访问 money.com 的客户端，无需账号/Cookie 值/内部网络。
+- 目标前置 Cloudflare（apex 直连会被挑战），需拿到 CloudFront 边缘 IP 并 `--noproxy '*' --resolve money.com:443:<EDGE_IP>` 直连；否则请求被拉回 CF 撞 challenge。
+- 只在非 GET/HEAD 方法（POST/PUT/PATCH）上触发该 401 门；GET 走 Element 渲染层，不是本条路径。
+
+## 复现
+```
+curl -sS --noproxy '*' -4 --resolve money.com:443:13.33.67.115 \
+  -X POST -H 'Cookie: ti_wordpress=1' https://money.com/preview/post/5669154
+# 对比：不带 Cookie -> 401 / 64B / x-powered-by: Express
+#       带 Cookie   -> 200 / 350260B / x-powered-by: Express / data-reactroot
+```
+- 值任意：`ti_wordpress=1|true|0|abc|空` 全部 200（纯名称存在性）。
+- 镜像路径 `/money/preview/post/<id>` 同样生效（200/350271）。
+- 方法：POST / PUT / PATCH 均 200 同壳。
+- 无效载体（仍 401/64）：`wordpress_logged_in_*`、`X-WP-Nonce`、`X-Forwarded-For: 10.0.0.1` + `X-Real-IP: 10.0.0.1`、query `?draft/?raw/?preview/?status/?id=`、JSON body、HTTP method override/URL 重写头。
+
+## 判据
+| 现象 | 判定 |
+|---|---|
+| 401 + 64B + 文案 "Apologies, but the page that you are accessing is not available." | 未穿透（门生效） |
+| 200 + 350260B + `x-powered-by: Express` + `data-reactroot`×2 + `window.__data` | 已穿透到旧 React15/Express SSR |
+
+## 上限（重要）
+200 响应是 SPA 壳：`window.__data.editorialArticle = {"loaded":false,"data":{},"error":{"code":"rest_invalid_param","message":"Missing required param: id"}}`，`auth` 恒 `isLoaded:false/authFlag:false`；除 `__cf_bm` 无其它 set-cookie。即 SSR 未解析 `:id`、不加载正文，**读不到草稿/未发布内容**。
+可观测的附带泄露：`window.__data.config.baseStaging = "qa.time.com/wp-json/ti-api/v1"`（旧 origin 内部 API base），以及旧 React15/Express 应用层指纹。
+同规则在 rjs.money.com 上表现为 GET 穿透第一层 401 后 301 补斜杠、再被 `Basic realm="newsgroup"` 拦。
+
+## 失败时的常见原因
+1. 仍 401/64：Cookie 名拼错或未真正发送（必须是精确 `ti_wordpress`；用 `-H 'Cookie: ...'` 而非 `-b` 读 jar 时的覆盖问题）。
+2. 403 / challenge 页：走了系统代理或没 `--resolve` 直连边缘，被 Cloudflare 拦；加 `--noproxy '*' -4 --resolve`。
+3. 返回 Element 渲染层页面而非 Express 壳：用了 GET 或路径不在 /preview 前缀（如 `/preview/post/<id>/` 带尾斜杠变体需按同法核对）。
+4. 200 但无正文：不是绕过失败，而是 SSR 始终不解析 id（`Missing required param: id`）；不要在这里继续试 `?draft=true&raw=1`、`?id=`、JSON body，已逐条证否。
+
+## 复用建议
+- 这是「按 cookie 名短路」的前置层绕过点，跨 apex 与 rjs 同源；若后续拿到 Basic 凭据或找到 SSR 正确 id 传参（疑似 param 名不匹配/需 Element 内部签名头），可直接接管 preview 编辑态。
+- 别再用 `__mut=dummy`、Bearer/Basic 乱试、XFF/X-Real-IP 内网伪头、`?draft=true` 这类——本矩阵已逐条证否（全 401/64 同 md5）。

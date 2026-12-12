@@ -1,0 +1,19 @@
+## 判据与步骤
+
+1) 失败原因区分：callback 带 `code=<伪造>&state=<伪造>` 时，若回显 `Invalid credentials` 而非 `Csrf detected`，且带 `error=access_denied` 能回显 `Access denied`，说明 state 未校验、失败原因可信。
+2) 时序证据：带 code 的请求 x-runtime 明显高于不带 code（如 0.09s vs 0.02s），证明发生了服务端到 IdP 的 token 交换，伪造 state 未阻断。
+3) 关键前置——PKCE：抓发起阶段的 authorize URL，检查是否有 `code_challenge`/`code_challenge_method`。
+   - 有 PKCE → 授权码绑定发起会话的 code_verifier，跨会话注入大概率 invalid_grant，登录 CSRF 不成立。
+   - 无 PKCE → code 可跨会话注入，登录 CSRF 原语成立。
+4) 关键前置——IdP 身份：完整闭环需要攻击者先在 IdP 完成授权以铸出一条一次性 code。
+   - 逐路径探测 `/omniauth/<provider>/callback`：只有根路径真实挂载的 provider 才返回业务响应；未知 provider 多为 301→/en/... →404。
+   - 若存在钱包/自定义 OIDC/developer/mock 等可自注册或本地可控 IdP，可匿名自建身份完成闭环（务必检查 developer/mock 生产误配）。
+   - 只有 Google/Apple 等强实名 IdP 时，若无账号（注册需手机验证），本环境内无法闭环，只能报告原语 + 攻击配方。
+
+## 附带检查
+- `origin` 参数（OmniAuth failure 跳转）是否被回调 URL 直接采纳 → 可顺带发现开放重定向。
+- 发起阶段 GET/POST 是否受 CSRF token 保护（若无 token 的 GET 发起返回 "Authentication passthru."/404，则跨站一键发起不可行，投递只能靠预铸 code 链接）。
+
+## 坑
+- 不要仅凭「伪造 state 未报 Csrf detected」就断言可利用；Google/Apple 的 authorization code 单次且短时效，无法伪造，必须解决 IdP 身份。
+- 别把「token 交换被拒」的慢响应误判成「state 被校验」。

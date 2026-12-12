@@ -1,0 +1,85 @@
+# /hall/api/backstage/customer/uploadFile 零凭据写入生产 OSS（siteCode=2530 实例）
+
+## 与近邻条目的关系
+本条是 kb#682（`hall-backstage-customer-uploadfile-zerocred-feedback-oss-pub`）在 **siteCode=2530** 的第三个独立实例复现，配方一致、目标不同。区别仅在于 bucket：本站为 `6a1jho-2530-ppp.oss-accelerate.aliyuncs.com`（1565→`<bucket>-1565-ppp`、2860→`0kxzw8-2860-ppp`）。
+同 bucket 上另有不同落点，勿混：`finance/certify/uploadpay`→`pay/`（kb#608）、`backstage/upload` KYC_HIP 分支（kb#555）、`backstage/upload`+`Upload-Business-Id: claim`→`claim/upload/`（kb#554）。
+
+## 入口面（本站三网关同构）
+| 角色 | 域名 |
+|---|---|
+| 主入口（本条实测） | `9ckf155777-bggfe2ezcmgghdgj.a02.azurefd.net` |
+| 同构网关 2 | `95vh138434-hwchcfcha7emc4b6.a02.azurefd.net` |
+| 同构网关 3 | `lnmz335233-aegeapffewd8dycd.a02.azurefd.net` |
+三网关共用同一 `/hall/api` 后端与相同 siteCode=2530 头族，处理逻辑一致；只打主站前端域会吃 SPA 404 假阴性。响应带 `X-Env-Go-Biz-Backstage: 0` 才是同后端真网关。
+
+## 前置条件（缺一即退化到参数门/416）
+1. 零账号零凭据：`token` 请求头**整字段删除**（不填空值、不填随机值），不发 Cookie。
+2. 完整设备头族：`siteCode: 2530` / `currency: CNY` / `language: zh-CN` / `platformType: 5` / `domain: www.9ujpz9.com` / `x-data-mode: plain`。
+3. `Image-Validation-Mode: loose`。
+4. 一个合法 PNG（≥84B，需真实可解析；服务端会重编码，纯魔数头不够）。
+5. multipart 字段名**精确为 `uploadfile`**。
+6. 全程直连：`curl --noproxy '*'` 或 `urllib ProxyHandler({})` —— 平台代理对该族常见 TLS 握手失败。
+
+## 本站实测配方（逐字）
+```
+POST /hall/api/backstage/customer/uploadFile HTTP/1.1
+Host: 9ckf155777-bggfe2ezcmgghdgj.a02.azurefd.net
+siteCode: 2530
+currency: CNY
+language: zh-CN
+platformType: 5
+domain: www.9ujpz9.com
+x-data-mode: plain
+Image-Validation-Mode: loose
+Content-Type: multipart/form-data; boundary=----artex2530probe
+（不发 token 头，不发 Cookie）
+
+------artex2530probe
+Content-Disposition: form-data; name="uploadfile"; filename="probe.png"
+Content-Type: image/png
+
+<合法 PNG 字节>
+------artex2530probe--
+```
+
+## 判据（本站实测回显）
+| 步骤 | 请求 | 响应 |
+|---|---|---|
+| 阴性对照 | GET /hall/api/backstage/customer/qaRnd7c71d686 | 404 / 9B "Not Found"，无 x-env |
+| 阳性对照 | GET .../getactivetrans?language=zh | 200 / 97873B + X-Env-Go-Biz-Backstage: 0 |
+| 挂载判型 | POST .../uploadFile 空 JSON `{}` | 200 / 72B `{"errorCode":4112414,"code":414,"msg":"上传失败"}` + x-env |
+| **写入** | POST multipart（如上） | 200 / 173B `{"code":1,...,"data":{"fileLink":"https://6a1jho-2530-ppp.oss-accelerate.aliyuncs.com/feedback/upload/849259788_20261113092816.194.png"}}` + `X-Env-Go-Biz-Backstage: 0` |
+| **匿名回读** | GET 该 fileLink（零签名零凭据） | 200 / Content-Length 1841 / `ETag "FD419657700C9892867E66324E0BD6E6"` == md5(正文) / `Server: AliyunOSS` / `x-oss-object-type: Normal` / Last-Modified 与上传同刻 |
+| 内容可控 | 换 32x32 不同 PNG（3172B）重传 | 200 / 173B 新 fileLink → 匿名读 200 / 3193B / ETag `"E83A7F4742466AF6ABFA3637B8B0E558"`（与首枚互异） |
+
+服务端做确定性图片重编码：输入 1820B→对象 1841B，输入 3172B→3193B。
+
+## 本族其余五叶的门位（同批实测，供后续省发）
+| 叶 | 空体（零凭据） | 增量后 | 判定 |
+|---|---|---|---|
+| getactivetrans | 200/97873B code:1 | — | 零凭据可读（活动规则文案） |
+| getWebTransByPackTime | 200/68B 41120（历史事实） | — | 参数门 |
+| getUserFeedback | 200/74B `41122006` 参数异常 | `{pageNo:1}` / `{page:1}` / `{pageNo:1,pageSize:10}` 均恒 74B 2006 | **参数门未穿透，零凭据未读到他人反馈，无 PII** |
+| getAwardInfo | 200/68B `41120` 参数错误 | `{awardId:"999999999"}` / `{activityId:"999999999"}` 恒 68B | 参数门前置，键名未逐字确证（chunk 内无字面量键） |
+| receiveAward | 200/80B「试玩账号不能领取」 | `{awardId:"999999999"}` / `{awardId:"ARTCS999999"}` 恒 80B 逐字节同 | **身份门（试玩账号）在参数校验之前** |
+| feedback | 200/90B `4112402` 操作失败 | `{content:"ARTCS..."}` / `{feedbackContent:"ARTCS..."}` 恒 90B | 业务门；**同族 1565/2860 的 4112418 频控口径在本站不成立** |
+
+## 影响边界
+- 仅图片类可落（同族实例合法 HTML → 416），对象 `Content-Type: image/png`，经 CDN 无解析执行面 ⇒ **不是 command execution validation / 脚本落地**
+- 键名服务端固定 `feedback/upload/<uid>_<时间戳>.png`，客户端 filename 不参与路径 ⇒ 不能覆盖站群共用静态件（如 /cocos/config_data.json）
+- 不列桶、不写他人对象、不投递脚本/HTML/SVG
+- 与 finding#3237（同 bucket 静态件匿名可读）区别：那条只读既有对象，本条是**零凭据写入新对象**
+- 本端点无资金/审核语义，回填 feedback 后奖励/余额全为 0（kb#682 task#194 已证否）
+- 若报告侧按 kb#682 同族口径统一，可升 high；本条按「未认证写 + 公开托管、无代码执行」定 medium
+
+## 失败时的常见原因
+1. 字段名写成 `file` / `upload` → 参数门或 414
+2. 用 JSON body → 恒 414「上传失败」
+3. 内容非合法图片 → 416（服务端真解析）
+4. 缺 `Image-Validation-Mode: loose` 或设备头族 → 退化到参数门
+5. 走平台代理 → 该目标族常见 TLS 握手失败，用 `curl --noproxy '*'`
+6. 把 404/9B 当路径写错 → 那是命名空间/action 未挂载档
+7. 打主站前端域 → SPA 404 假阴性；必须打 `/hall/api` 真网关（响应带 `X-Env-Go-Biz-*`）
+
+## 纪律
+命中即停：不落脚本、不做目录穿越、不做 bucket 列举、不写他人对象。

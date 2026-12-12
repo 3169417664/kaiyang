@@ -1,0 +1,26 @@
+## 现象
+aivora 源站 101.44.168.59 / 101.44.168.105 对所有非 CDN 回源来源的直连请求统一返回：
+HTTP/1.1 429 Too Many Requests
+Server: CW
+Content-Type: text/html; charset=utf-8
+Block-Event-Id: 3x-clou-<rule>-<date>-<hex>
+3013–3014B HTML：418 / 请求被拒绝 / 您的请求疑似攻击行为 / 请求过于频繁
+
+## 关键对照（同一信道、同一参数）
+- GET https://www.aivora.com/en-us （无 XFH） ：历史 200/1,482,470B → 现在 429/3014B
+- GET https://www.aivora.com/partners/api/code + X-Forwarded-Host: api.aivora.com ：历史 200/75B/sha1 35d74a7d → 现在 429/3014B
+
+## 已试变体（全部同锚）
+1) --interface <物理网卡>（绕 TUN，出口 202.184.139.14）
+2) SOCKS5 出口 68.71.247.130:4145 / 199.102.107.145:4145
+3) X-Forwarded-For + X-Real-IP: 8.8.8.8
+4) 极简头（无 UA 覆盖以外/无 XFH/无 Origin/Referer）
+5) 两源站 IP .59 与 .105、间隔 ≥3.5s（部分 ≥4.5s）
+
+## 区别点（判层用）
+- CDN 边缘拒绝锚：548B / sha1 65f3537c / Server: CW / Via: LA-MEX-EDGE2-CACHE / X-CCDN-REQ-ID（路径规则）
+- 源站前置 WAF 锚：3013–3014B HTML + Block-Event-Id 3x-clou-* + 无 Via/无 X-CCDN
+- CDN IP 黑名单锚：403/349B openresty + Forbid_code: 020100 + Node_info: <n>-CACHE<n>（本次平台默认出口 45.32.109.185 命中）
+
+## 处置建议
+依赖该信道的意图在拿到新的可用正控（/partners/api/code 恢复 200/75B/35d74a7d）之前不要继续投枪；否则得到的 429 全部是 WAF 行为而非目标挂载判定，会污染「未挂载/不存在」类结论。

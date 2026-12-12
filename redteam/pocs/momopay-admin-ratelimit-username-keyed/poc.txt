@@ -1,0 +1,9 @@
+实测（2026-11-13，出口 103.130.61.61:8081 串行 <REDACTED> 4 发）：
+- username=admin → 429 剩 222s（该桶早已打满）
+- username=administrator → 401
+- username=root → 401
+- username=ADMIN001 → 429 剩 898s
+
+结论：/admin/auth/login 的限流锁按 username 键控，不再按 TCP 源 IP。同一出口同刻 admin 锁死而 administrator/root 出 401 即为判据。任何「多 IP 扩桶」（Tor NEWNYM、公共代理、双源站 .41/.85）对该端点无效——TTL 跨 IP 同步递减正是所有人都在打 admin 这同一只桶。
+
+扩容姿势：把候选按 username 分组，每个 username 独立空桶 4发/900s，多 username 并行投递即可线性扩容。注意 probe 本身消耗桶额度（1 发探针也计入），且 400 含 totpRequired 的分叉未观察到（429 锁不因 totp 分档）。

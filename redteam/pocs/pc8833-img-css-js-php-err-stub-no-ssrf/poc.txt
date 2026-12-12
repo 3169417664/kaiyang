@@ -1,0 +1,17 @@
+端点（HTTP/1.1，Host: www.pc8833.com，HTTP 80 与 HTTPS 443 同构）：
+GET /img.php             → 200 / 3B "err"   / md5 56bd7107… / text/html;charset=gbk / t≈0.025s
+GET /img.php?<任意query>  → 200 / 4B "err2"  / md5 6eb4f6dd… / 同上
+GET /css.php[?任意]       → 200 / 3B "err"
+GET /js.php[?任意]        → 200 / 3B "err"
+POST /img.php（无 query） → 200 / 3B "err"（不读 body）
+
+已证否的方向（别再试）：
+1) 参数名：url/src/u/img/image/path/file/f/href/target/remote/link/callback/pic/imgurl/imgUrl/tupian/lujing/wenjian/dizhi/lianjie/yuanma/act/action/mod/do/m/g/a/id/name/n/i/p/s/sid/site/domain/theme/type/sign/key/hash/token/w/h —— 全 err2；
+2) 值形态：urlencode、base64、裸路径、绝对 URL、站点标识 s=asdadqweg、数组注入 u[]=1、多参数组合 —— 全 err2；
+3) SSRF：url=http://10.255.255.1/x.png 与 url=https://www.baidu.com/... 耗时无差（0.024–0.029s），127.0.0.1:81 亦同 → 无出网；
+4) LFI：url=/f=file:///etc/passwd、php://filter/.../inc/init.php → err2/err，无文件内容；
+5) 源码备份：/img.php.bak|.phps|~|.txt|.old|.swp 等在 80 侧一律 302→/（通用软404）。
+
+关键坑（避免误报）：这三脚本的 PATH_INFO 会触发 80 侧「按扩展名的通用包装」——/zzz.css → 200/0B text/css、/zzz.png → 302 Location:/ 且 ct=image/png。该行为与 /img.php 无关，任何不存在路径都一样，切勿当脚本逻辑或命中。
+
+复用价值：目标若换同族站群（vivi/qiyuntong，gbk、根目录同三文件），先按上述 err/err2 基线一发判死，别投入参数爆破；真有价值的是它证明「该 docroot 存在本地 PHP 执行面（不落 20s 上游回放闸门）」——找写入原语（上传/日志/模板/会话）比爆破参数划算。

@@ -1,0 +1,22 @@
+目标：194.29.187.202(nginx/1.18.0) / 35.201.246.252(nginx/1.22.1)，Host=6434046576-xy5.mm555.co，7623B 构建。
+
+基线：
+GET /Member/Login -> 200/7623B/SHA1 0B082DDCFB45401A332851D20C6D9E82CAF7E993
+GET /Home/NoSuchActionXyz -> 404/0B
+
+实测（全部零 Cookie，除注明外）：
+GET /Member/RefleshToken?uid=&_=1751900000000 -> 200/81B/68BE0FBB
+GET /Member/RefleshToken?uid=62673cf041da4cb28d13e9ee9fe43fbb&_=... -> 同上
+GET ...?uid=1 / uid=admin / uid=v7823194056 / uid=<32hex> -> 全部同上
+POST /Member/RefleshToken（空体）-> 同上
+POST /Member/RefleshToken?_=... body "uid=62673cf041da4cb28d13e9ee9fe43fbb&loginId=" -> 同上
+GET /Member/RefreshToken -> 404/0B
+GET /member/refleshtoken -> 200/81B（路由大小写不敏感，同一 action）
+带 Cookie: tokenSID=<GET /Free/VCode 下发> + uid -> 仍 200/81B/68BE0FBB
+POST /Member/Online?uid=<root GUID> -> 200/81B/68BE0FBB（同族同形）
+.252 同两条 URL -> 200/81B/68BE0FBB，Server nginx/1.22.1
+
+body 恒为：{"State":-2,"Msg":"您的帐号会话已经超时或在其他地方被登陆！"}
+Set-Cookie 恒空；无 token/JWT。
+
+判定：action-live + anon-reachable，但纯会话门控；uid 客户端可写却零凭据不消费 => 匿名 IDOR 不可兑现（等价 authz-ok 收口）。未测分支仅剩「持有效会话后换 uid」。

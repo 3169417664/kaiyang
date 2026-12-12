@@ -1,0 +1,67 @@
+## 指纹与前提
+- Cookie 对 `ACG-SHOP` + `ACG_CSP`；`/admin/` → 302 → `/admin/authentication/login`
+- 后台 HTTP 面被 nginx 白名单收窄时，登录页与登录 API 都会变成与随机路径同形的 138B nginx 原生 404
+- 判据：`GET /admin/mcp/server` 返回 `405 / 86B / content-type: application/json` + `allow: POST` 且带 `ACG_CSP`/`content-security-policy: …report-uri /csp/report` ⇒ 抵达 PHP，不是 nginx 页
+
+## 源码判定（acg-faka main / 3.8.5）
+```
+app/Util/AdminEntrance.php:47
+  if ($route === "admin" && strtolower((string)($segments[1] ?? "")) === "mcp") return;
+  // /admin/mcp/* 整段豁免安全入口；/admin/api/mcp/* 不豁免
+kernel/Kernel.php:129  AdminEntrance::guard();
+
+app/Controller/Admin/Mcp.php:52-63
+  $cfg=(array)config("mcp"); $stored=(string)($cfg['access_key'] ?? "");
+  if ($stored === "" || !Str::safetyEquals($provided, $stored)) -> 401 -32001
+  // 鉴权先于 body 解析、先于 JSON-RPC 方法分发、先于 enabled/限流
+app/Util/Str.php:202-209
+  if (!is_string($str) || $str === '') return false;   // 空串早退
+  return hash_equals($local, $str);                    // 常量时间，无差分
+
+app/Controller/Admin/Api/Mcp.php:55
+  "access_key" => bin2hex(random_bytes(32))            // 64 hex = 256bit，无弱值空间
+app/Controller/Admin/Api/Mcp.php:35  $path = BASE_PATH . "/config/mcp.php"
+app/Controller/Admin/Api/Mcp.php:62-63  setConfig(...); @chmod($path, 0600);
+app/Controller/Admin/Api/Mcp.php:27  #[Interceptor([Waf, ManageSession, Owner])]  // 秘钥明文只给站长档位
+```
+
+## 三步定论（换目标只改 HOST）
+```bash
+H=https://<TARGET>; UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+# 1) 放行粒度：唯一 405/86B，其余全部 138B nginx
+for p in /admin/mcp/server /admin/authentication/login /admin/api/authentication/login /index.php?s=/admin/authentication/login /zz-nonexist-207.php; do
+  curl -sS -k --noproxy '*' -m 20 -A "$UA" -o /dev/null -w "$p => %{http_code} %{size_download}\n" "$H$p"; sleep 3
+done
+# 2) 无凭据 POST：必须 401/76B {"jsonrpc":..,"-32001 Unauthorized"} + www-authenticate: Bearer
+curl -sS -k --noproxy '*' -X POST -A "$UA" -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' "$H/admin/mcp/server"
+# 3) 秘钥文件面：目录规则 403 与 WAF 403 必须与同目录不存在文件的基线对照
+curl -sS -k --noproxy '*' -o /dev/null -w '/config/mcp.php => %{http_code} %{size_download}\n' "$H/config/mcp.php"
+curl -sS -k --noproxy '*' -o /dev/null -w '/config/zz-nonexist-207.php => %{http_code} %{size_download}\n' "$H/config/zz-nonexist-207.php"
+```
+
+## 实测结果（fk.zzshu.pro，2026-11-12 11:01 UTC）
+| 请求 | 响应 |
+|---|---|
+| GET /admin/ | 302 → /admin/authentication/login（应用层） |
+| GET /admin/authentication/login | 404 / 138B nginx 原生 |
+| GET /admin/api/authentication/login | 404 / 138B 同形 |
+| GET /index.php?s=/admin/authentication/login | 404 / 138B 同形（query 绕不过） |
+| GET /index.php | 200 / 11643B 前台首页 |
+| GET /admin/mcp/server | 405 / 86B JSON-RPC（唯一放行） |
+| POST /admin/mcp/server（无/错/空 bearer，6 变体） | 401 / 76B / -32001 全同形 |
+| GET /config/mcp.php | 403 / 1160B「当前目录禁止执行PHP文件」 |
+| GET /config/zz-nonexist-207.php | 403 / 1160B 同形（基线） |
+| GET /config/mcp.php.bak | 403 / 1200B「网站防火墙」 |
+| GET /config/mcp.php.txt | 404 / 138B nginx |
+
+## 判定口径
+- 该信道**形状真实**：确实绕过 AdminEntrance 与 nginx 的 /admin/* 统一 404，值得在「日后出现配置备份泄露 / 环境变量泄露 / 站点搬迁」时作为复用入口保留
+- 但**从零凭据出发无面**：秘钥 256bit CSPRNG；唯一来源被目录规则 403 + 0600 双重遮蔽；能合法读出秘钥的后台 API 恰在 /admin/api/* 被 nginx 切断；safetyEquals 关闭顺序缺陷与枚举 oracle
+- 因此不要把预算投在「猜 MCP 秘钥」上；命中该形态时直接转入「找 config 备份 / 找站长会话 / 找站内其它泄露面」
+
+## 踩坑
+1. 138B nginx 原生 404 是本站的「被拦」唯一判据，必须先用随机路径建立 sha256 基线，别把 404 直接判成「文件不存在」
+2. `/config/` 下 .php 的文件名与其是否存在**无关**（目录级规则统一 403/1160B），必须用同目录不存在文件做对照，否则会把「遮蔽」误判成「存在」
+3. `.bak` 打的是宝塔「网站防火墙」403/1200B，与目录规则的 1160B 文案不同，两者要分开记
+4. `GET /admin/mcp/server` 的 405 是「方法校验先于鉴权」的正常分发，不是鉴权缺失

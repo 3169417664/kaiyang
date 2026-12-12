@@ -1,0 +1,9 @@
+负面情报：mgcs_ajax_help_center_send_email 建单成功（省略 elapsed 即免 Turnstile，200/232B）并不代表收件地址会收到邮件。11 次建单（含纯基线发往 fact 1772 曾于 05:03Z 收到 help@ 回执的同域历史箱 mgcsq7k2@gmeenramy.com）在 22 分钟内 5 个自控箱（temp-mail.io ×2、mail.tm ×2、历史箱）全部 0 到达。fact 1772 的那封 "Re: Help Center Contact Form"（正文为 "We received your message, but it is not quite clear..." + support.mygiftcardsupply.com/rails/active_storage/blobs 签名图）应属客服（Sam）人工/异步回复，不能作为自动回执判据。
+
+取证能力边界：temp-mail.io v3 API 只返回 from/to/cc/subject/body_text/body_html，无 Received/Message-ID/Return-Path/X-Mailer/X-SMTPAPI，且 /messages/{id}、/raw、/source、/headers、/download 六种路径均无此端点（token 也不校验）；mail.tm 有 GET /sources/{id} 可给原始 MIME，但本轮邮件未到达。
+
+发信基础设施指纹（可用于判型，不可用于源站定位）：MX=Google Workspace；SPF include:sendgrid.net/_spf.google.com/_spf.bigcommerce.com/spf.mandrillapp.com；DKIM s1/s2._domainkey → s1/s2.domainkey.u9498096.wl097.sendgrid.net（SendGrid 白标 u9498096/wl097）；url1912.mygiftcardsupply.com CNAME sendgrid.net（52.77.13.11 等）。
+
+可复用自控箱：hx9mlql5es@gmeenramy.com（temp-mail token GtS286jkq1Hn6YjYQfsh）、9kqsd9zsez@bwmyga.com（token mMYt7rdl2ZcB5pJgHadp）、mk2182a/b@fldubai.com（mail.tm，密码 Mk2182!pass）。
+
+结论：要观测该 handler 的邮件头/收件人注入，需要客服实际回复（不可控）或找到目标外发链路中另一条会立即向填报地址发信的通道；不建议再用临时邮箱重复"建单后等回执"的路径。

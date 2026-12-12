@@ -1,0 +1,1 @@
+契约与实测要点见 description/usage。补充：bank_list 固定 16 家：BCA/BRI/BNI/MANDIRI/CIMB/PERMATA/DANAMON/MANDIRI_SYR/NATIONALNOBU/BANK_JABAR/BTN/NISP/SINARMAS_UUS/PANIN/BANK_SEA/BANK_BNC。sendThird 只吃 form（JSON 回「提交参数不完整」），订单存在性/状态校验先于通道处理。拒单/失败按 +=money 退款；负金额单会虚增余额。网关 URL 未在配置中，需源码窗或流量才能确认具体接口与签名算法。

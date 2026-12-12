@@ -1,0 +1,31 @@
+# thrill1111.com 内部主机清单（2026-11-14 纯被动反查，零包触达目标）
+
+## A. 内部命名区 layer1.thrill.com（CT 有证、公共 DNS 全部无解析=内网私有区）
+| 主机 | 证书 | 有效期 | 判定 |
+|---|---|---|---|
+| core.prod.layer1.thrill.com | Amazon RSA 2048 M02/M04 (ACM) | 2024-06-06 / 2025-05-07 签发（多 serial 续期） | core 子系统入口（对应 /transfer） |
+| *.core.prod.layer1.thrill.com | Amazon RSA 2048 M04 | 2024-06-06 / 2025-05-07 | core 服务实例通配 |
+| *.int.core.prod.layer1.thrill.com | Amazon RSA 2048 M04 | 2024-06-06 / 2025-05-07 | core 内部(int)实例通配 |
+| api.vault.prod.layer1.thrill.com | Amazon RSA 2048 M01 | 2026-06-05 签发，至 2026-12-19（活跃续期中） | vault 子系统 API（对应 /vault） |
+| vault/config/admin/k8s.prod.layer1.thrill.com（推测名） | - | - | 推测位，无 CT 无 DNS，未证实 |
+
+判定：命名规律 <实例>.<子系统>.<env>.layer1.thrill.com 属真实 AWS ALB/ACM 基础设施（CT 日志由真实 CA 签发、跨 2024-2026 多次续期），非蜜罐 SNI 残留；但公共 DNS 零解析，需立足点后查内部 DNS。
+
+## B. thrill1111.com 在线子域（全部 CNAME→x.sni.global.fastly.net，Fastly 边缘 151.101.x.242）
+thrill1111.com / www / api / banners / games-state / ws1 / ws2(167.82.49.242) / ws3(151.101.53.242) / ws4
+CT 历史仅此 10 名（Sectigo DV E36 + Let's Encrypt E7/E8/YE2/YR1 + Google Trust WR1/WE1）。
+
+## C. 同运营方母域 thrill.com（与 thrill1111.com 共用 NS carol/jaxson.ns.cloudflare.com）
+- **webhooks.thrill.com** → CNAME nginx-webhooks-0ea33559890b6105.elb.eu-west-1.amazonaws.com → **52.211.114.132（AWS eu-west-1 ELB，真实源站面、非 CDN）**，ACM M04 证书 2025-11-10 —— 疑似 PSP/支付回调面
+- **engine-webhooks.thrill.com** → CNAME nginx-engine-d472a07fc34ee279.elb.eu-west-1.amazonaws.com 当前 NXDOMAIN（ELB 已拆），但 ACM 证书 2026-10-01 新签 = 近期活跃配置过
+- **login.thrill.com** → Stytch 生产（coffee-lobe-2608.customers.stytch.com，Cloudflare 104.18.8.173/9.173）
+- **login-test.thrill.com** → Stytch dev（spicy-alfalfa-2683.customers.stytch.dev，104.20.41.104/172.66.172.195）
+- **partners.thrill.com** → Typeform（54.147.164.45/52.45.153.51/3.221.136.25）
+- **api.thrill.com / www.thrill.com / images.thrill.com** → 与 api.thrill1111.com 完全同一 Fastly 边缘（x.sni.global.fastly.net 同节点）→ api.thrill.com 疑为原品牌，thrill1111.com 为同服别名
+- 域 TXT：stytch_verification_dns=mutual-garnet-4855；google-site-verification ×4；mailru-verification 3d2f0b0bb12ae97a；SPF=google+sendgrid；MX=smtp.google.com
+- CT 历史另有：accounts/api-dev/auth/cdn/clerk/demo/dev/ledger/vercel/ws/ws-dev.thrill.com（现无公共 DNS）+ 通配区 *.int / *.infra / *.internal / *.news / *.notify.thrill.com（后三区具体主机未枚举完，crt.sh 对出口限速）
+
+## D. 负面情报
+- hackertarget / OTX passive DNS 在记录代理层 SSL EOF 拒绝，不可用
+- crt.sh 对本出口 IP 连续查询后限速（SSL EOF），int/infra/internal 子区枚举未完成
+- layer1 全部主机公共 DNS 零解析（1.1.1.1/8.8.8.8/9.9.9.9/223.5.5.5 四解析器一致）

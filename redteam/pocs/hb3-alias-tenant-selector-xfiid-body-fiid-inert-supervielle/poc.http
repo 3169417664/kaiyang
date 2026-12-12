@@ -1,0 +1,17 @@
+请求样例（全部经平台代理出口，间隔≥3.2s，单线程）：
+POST https://hb3.redlink.com.ar/api/usuarios/autenticacion/credenciales
+X-Fiid: 0903 / X-Channel-Id: HB3DE / X-App-Version: 0.2.2 / X-Timestamp: <epoch_ms> / X-Browser: Chrome / X-Os: Windows / X-Os-Version: 10 / X-Client-Ip: 1.1.1.1
+{"nombreUsuario":"zqeimz16","clave":"Qzeul!w935","captcha":"","recaptchaAction":"","idTributario":""}
+→ 200 {"usuarioId":"4077661"}
+POST .../autenticacion/login 同上头
+{"nombreUsuario":"zqeimz16","clave":"Qzeul!w935","token":"","recaptchaAction":""}
+→ 200 + Authorization: Bearer <HS512 guest JWT>
+
+POST .../migracion/4077661/alias   Authorization: Bearer <guest JWT>
+{"cuit":"27217021834","fiid":"0903"} → 200 {"alias":["fercita70","cataleya70"]}
+{"cuit":"27217021834","fiid":"0065"} → 200 {"alias":["fercita70","cataleya70"]}   # body.fiid 无效
+{"cuit":"27217021834","fiid":"9999"} → 200 {"alias":["fercita70","cataleya70"]}
+X-Fiid: 0065 + {"cuit":"23112503609"} → 200 {"alias":[]}
+X-Fiid: 0065 + {"cuit":"27217021834"} → 200 {"alias":[]}
+X-Fiid: 0027 / 027 / 27 + 任意 cuit → 500 Oracle HTTP Server 833B 通用错误页
+X-Fiid: 0027 / 0065 调 credenciales → 400 {"code":"USR_VALIDATE_HEADERS_ERROR"}

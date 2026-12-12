@@ -1,0 +1,21 @@
+## 目标与结论
+production-api.cardcash.com（Cloudflare 前置，固定 IP 出口可直穿）的 appId cookie（如 zc4cFWzX5=<JWT>）签发自 POST /v3/session {}，header={"alg":"ES256","typ":"JWT"}，payload={sexp,s,se,c,bs,sid,act,acid,did,a,iat}。
+
+实测结论：
+1. 该值不是真正的 ES256 JWT。签名段 base64url 解出 64 字节，但仅 28 个非零字节（r、s 各 14 字节，前后各 18 个 0x00）。对 6 份不同会话令牌做 P-256 公钥恢复（j=0/1 × y 奇偶），4 个候选公钥均无法同时验证第二份令牌 → 不是对 header.payload 的 ECDSA 签名。
+2. 服务端按"解码后字节精确比对"校验：仅改签名段最后一个 base64 字符（低 2 位为填充位，解码字节不变）→ 仍 200；改任意一个真实解码字节（含把签名段首个 'A' 换 'B'）→ 400 {"message":["no Authorization token was found"]}。
+3. 载体只有 appId cookie：同一有效令牌放 Authorization: Bearer / ?access_token= / x-access-token / x-session-id 全部 400/401（Bearer 根本不在认证链路）。cookie 名必须与 x-cc-app 一致。
+4. 任何篡改都被拒：payload 键序重排、去空格、加字段，header 重序列化，逐 claim 改 c/sid/did/s/se/acid/act/a/bs/sexp，sig 全零/截断/置空/反转/换会话，alg=none，kid 路径注入，HS256 以常见 secret 与全部 app id 做 HMAC —— 一律 400。JWKS/OIDC 端点全 404。
+5. 令牌只能读到自身游客 customerId（c claim，9003011xxxx）；/v3/carts 回显该值；/v3/customers、/v3/customers/payment-options 恒 401；/v3/customers/{id} 404。无 PII。
+6. 生命周期：sexp 过期后所有资源接口 400；带过期令牌 POST /v3/session 直接新建游客（c 变化），带有效令牌刷新保持同一 c、换新 sid —— 无令牌注入/固定面。
+
+## 判定方法（可直接复用）
+- ECDSA 公钥恢复一致性：对令牌 i 用 4 个 recovery id 恢复候选公钥 Q_i，用 Q_i 验证令牌 j 的签名；全部失败 ⇒ 服务端不验签。
+- base64url 填充位测试：末字符的低 2 位不参与解码，改动后若仍被接受 ⇒ 比较对象是解码字节而非原始字符串。
+- 正对照：找一条"有效令牌=200、无令牌=400/401"的资源接口（本例 GET /v3/carts），所有篡改都在这条基线上做。
+
+## 攻击面重定向
+伪造轴关闭后，剩下的只有会话令牌本身的获取/泄露（客户端存储、日志、Referer）与授权层（customer 级接口是否只靠 cookie 身份），不再是密钥/alg 混淆。
+
+## 旁路
+带任意匿名会话令牌 GET /v3/merchants/{id}/inventory → 200，16.5KB 商户库存档位 JSON（inventory[].faceValue 等），无令牌 400；/v3/orders 与 /v3/merchants/new/B2B 无需令牌即 200。

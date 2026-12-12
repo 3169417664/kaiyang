@@ -1,0 +1,60 @@
+# FameEX Web 认证链 verificationType 降级 → 绕过 Geetest v3
+
+## 公共前置
+- Base：https://webapi.fameex.com（Imperva 前置）
+- 头：`X-Time: <毫秒>`、`X-Sign: UPPER(MD5("X-Time=<ms>&" + 按字母序的参数名以 & 连接 + "&app_key=3h6j9m2q5t8w1z4c7f0k3n6p9s2v5y8b1e"))`（签名只覆盖参数名，不覆盖值）
+- `Origin: https://www.fameex.com`、`Exchange-Client: pc`、`Content-Type: application/json`
+- 参数值加密：AES-128-ECB(PKCS7, key=`Bw7Fx3Gy9Hz5Jk2M`) 加密 `"<明文>|<毫秒ts>"`，Base64 后作为 mobileNumber/loginPword/email 的值
+- 出口需住宅/轮换 IP；Imperva 对单 IP 约 6req/30s 封禁，串行 ≥3s
+
+## 核心判据
+- `verificationType` ∈ {"1","2","3"} → 强制极验，回 `10003110 Sliding verification failed`
+- 省略该字段，或传 `""` / `null` / `"0"` / 布尔 `true` / 重复键 / 键名大小写变体 → 跳过滑块，直接进入业务逻辑
+
+## A. 登录：账号枚举 + 口令校验
+### 对照（强制滑块）
+POST /fe-ex-api/v6/user/login_in HTTP/1.1
+Host: webapi.fameex.com
+Content-Type: application/json
+Origin: https://www.fameex.com
+Exchange-Client: pc
+X-Time: <ms>
+X-Sign: <md5>
+
+{"mobileNumber":"<AES(email|ts)>","loginPword":"<AES(pass|ts)>","token":true,"countryCode":null,"verificationType":"2"}
+
+→ 200 {"code":"10003110","msg":"Sliding verification failed"}
+
+### 绕过（省略字段）
+同上 body 去掉 `verificationType`
+- 不存在账号 → 200 {"code":"10016","msg":"This account is not registered."}
+- 已注册账号 + 错口令 → 200 {"code":"11017","msg":"Login locked for 1.xx hours","data":{"hours":"1.xx"}}
+  （证明已越过滑块，进入口令失败计数/锁定逻辑；同账号带 verificationType="2" 仍 10003110）
+
+## B. 注册发码：无滑块直接签发注册 token
+POST /fe-ex-api/v1/user/reg_email_chk_info
+{"email":"<AES(email|ts)>","token":true,"verificationType":""}
+
+→ 200 {"code":"0","msg":"suc","data":{"token":"register_pc_<email>"}}
+同一 body 改 `verificationType:"2"` → 10003110
+
+## C. 找回密码第一步：同样跳过滑块
+POST /fe-ex-api/v4/user/reset_password_step_one
+{"token":true,"email":"<AES(email|ts)>","verificationType":"null"}
+
+→ 200 {"code":"10016","msg":"This account is not registered."}
+带 `verificationType:"2"` → 10003110
+
+## 反转边界（实测未打穿，不要夸大）
+注册 token 之后仍强制邮箱验证码：
+- POST /fe-ex-api/v1/user/reg_email_confirm {token:"register_pc_<email>",emailCode:"000000"} → 10022 Verification code failed
+- 伪造 token → 160002
+- set_email_password 直接使用 chk token → 10022
+故未建成账号，影响限定在无验证码的账号枚举、口令校验与发码面。
+
+## 失败时的常见原因
+- 一律 10003110：body 里仍残留 verificationType 且值为 "1"/"2"/"3"（注意重复键/大小写变体只保留一个生效值）
+- 401 / 签名错误：X-Time 与签名时间戳不一致、参数名未按字母序、漏 app_key、Content-Type 非 application/json
+- 403 / Imperva 挑战页：出口 IP 被风控或请求过快（并发或间隔 <3s）
+- 全部 10016：email 用了手机号但号段不存在，或大小写/空格污染
+- 已注册账号直接 11017：该账号此前已被打锁，换账号或等待锁定窗口结束

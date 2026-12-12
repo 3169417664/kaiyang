@@ -1,0 +1,21 @@
+# i2085 进度：模拟器+frida 环境全部落地，hook 脚本已备，距抓 NativeNet 仅一步
+
+## 已验证事实（2026-11-11 实测）
+1. 模拟器：/opt/artex/data/tasks/18/i2047/sdk/（platform-tools/adb、emulator/），emulator-5554 在线；`adb root` 可用（adbd 已以 root 重启），ro.debuggable=1，boot_completed=1。注意 service check activity 判活，boot_completed=1 时 activity 服务可能仍需等待。
+2. APK：/opt/artex/data/tasks/18/i2028/**qxl.apk**（非 qxl_v2.19.4_gwmain1.apk，该文件名不存在）；`adb install -r -t` Success，包名 **com.shuqu.banyanrich**，launcher = com.shuqu.banyanrich/com.shuqu.banyan.guider.SplashActivity。
+3. frida：github release 17.2.13 资产 404，**frida-server 17.2.10 android-x86_64** 可下载（fs.xz 31MB）；push /data/local/tmp/fs，`adb root` 后以 root 跑 `nohup /data/local/tmp/fs`（以 shell 用户跑会 SELinux 权限不足）。host 侧必须 `pip install --no-deps frida==17.2.10` 与 server 严格同版。
+4. 关键坑①：本模拟器上 frida `enumerate_processes` 报 "unable to find system_server / queryIntentActivities null"（frida-server 依赖 ActivityManager 的路径在此镜像上坏）——**进程枚举不可用，但按 PID attach 完全正常**：先 `adb shell pidof com.shuqu.banyanrich` 拿 pid，再 `d.attach(pid)`。
+5. 关键坑②：模拟器是 **ndk_translation**（x86_64 翻译跑 ARM so，libndk_translation.so 在模块表里）；app 进程已启动（pid 12184，内存稳定）。
+6. 关键坑③：**raw python frida.create_script 里 `Java` 全局不存在**（frida 17 把 java-bridge 移出核心，只有 frida CLI/frida-tools 会注入）——须用 `frida -U -p <pid> -l script.js` CLI 方式跑 Java hook。
+7. 已备好 hook 脚本 /opt/artex/data/tasks/18/i2085/hook.js：hook com.shuqu.banyanrich.NativeNet.nativePostPromise 全部重载（打印入参）+ okhttp3.Request $init（打印 method/url/headers——可抓 native 注入的鉴权头）。
+8. 签名协议已在弹药库 qxl-apk-api-surface-sign-protocol-200（AES-ECB 8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B + md5 blurString dfgd5rd6g2dfgdf3r8df74vxdgse3gr7s5fsd2，form: timestamp/appId=17/data/sign）。
+
+## 下一步（预算内继续的 worker 从这里开始，勿重走）
+```
+ADB=/opt/artex/data/tasks/18/i2047/sdk/platform-tools/adb
+$ADB shell pidof com.shuqu.banyanrich   # 若空: am start -n com.shuqu.banyanrich/com.shuqu.banyan.guider.SplashActivity
+nohup frida -U -p <pid> -l /opt/artex/data/tasks/18/i2085/hook.js > hook.out 2>&1 &
+# 在模拟器里操作 app 触发登录/首页请求 → hook.out 里看 [OKHTTP] 头与 [NATIVEPOST] 入参
+# 拿到鉴权头字段名/取值后：curl --noproxy '*' --resolve pluto.shurongdai.cn:443:103.41.0.227 按弹药库协议直连打 /v1/bankcard/get/bind/list 等
+```
+若 app 启动闪退/无请求：查 logcat SecShell 反调试；ro.debuggable 已置 1；必要时 spawn 模式 `frida -U -f com.shuqu.banyanrich`。

@@ -1,0 +1,17 @@
+POST /user/signin HTTP/1.1
+Host: <target>
+Content-Type: application/json
+Origin: https://<target>
+
+{"authResult":{"accessToken":"<SocialChain full_access token>"}}
+
+HTTP/1.1 401
+{"error":"invalid_token","message":"Invalid access token"}
+
+对照：
+GET https://<target>/api/me   Authorization: Bearer <token>  -> 200
+GET https://<target>/v2/me    Authorization: Bearer <token>  -> 403 (空体)
+GET https://<target>/v2/me    Authorization: Bearer garbage  -> 401 invalid_token
+GET https://<target>/oauth/token/info?access_token=<token> -> application.uid=42aa4b21b7aed1fea4ae80a68f0e17a73c3f379fde0c72b1211fd38014a2f56c, scope=full_access
+
+前端 bundle（https://<target>/assets/index-BQuiCc_z.js）仅有 7 个 axios 路由：/user/signin、/user/signout、/payments/approve、/payments/complete、/payments/incomplete、/payments/cancelled_payment、/notifications/send；react-router 仅 "/" 与 "/engagement-tasks"。

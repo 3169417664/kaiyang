@@ -1,0 +1,8 @@
+复现要点：
+1) 对 3306 发起 MySQL 握手，发 HandshakeResponse41，client plugin 填 mysql_native_password，auth response 留空。
+2) 先投 2-6 个随机用户名做负控（如 qzxnnaa/bb/cc/dd），再投目标名。
+3) 判读：若任意随机名也返回 AuthSwitchRequest（尤其 sha256_password），则“sha256 切换=账户存在”的判据在本机不成立；caching_sha2 切换一般对不存在用户也会出现，同样不可判。
+4) 唯一可信判据是完整认证成功；错误口令只有 ERR1045，不能区分存在/不存在。
+5) 注意：随机名的响应可能是确定性分流（同机同名的多轮结果一致），不要因“可重复”误认为存在性信号。
+实测数据：五台租户宿主随机名 qzx1353bb 全部回 sha256_password；250 上 ee/ff/testuser9/nobody777 回 sha256，gg/hh/zzzzzzzz 回 1045，abcd1234/root/admin 回 caching_sha2。
+影响：依赖该 oracle 得出的账户名清单（如 #515 的 10 名、#1338 的 6 个 sha256 名）应降级为待复核。

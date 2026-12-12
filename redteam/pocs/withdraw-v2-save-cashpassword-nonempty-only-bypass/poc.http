@@ -1,0 +1,61 @@
+# USDT(V) 提现 /api/withdraw/v2/save —— cashPassword 服务端校验缺失（仅判非空）
+
+## 环境
+- 入口：POST https://<target>/api/withdraw/v2/save
+- 等价同族入口：https://y35016.com/api/withdraw/v2/save 、https://yy.y35027.com/api/withdraw/v2/save
+- 头：Authorization: Bearer <member token> / version: 1.0.0 / client-type: web / Content-Type: application/x-www-form-urlencoded
+- 会员前提：hasWithdrawPwd=true（前端会要求先设提现密码）
+- 通道前提：GET /api/withdraw/withdrawLimit 返回 usdtSwitch=1（本租户 bankSwitch/weChatSwitch/aliPaySwitch 均 0）
+
+## 请求矩阵（实测原始回显）
+
+### A. 通道确认
+GET /api/withdraw/withdrawLimit
+Authorization: Bearer <token>
+version: 1.0.0
+client-type: web
+
+{
+  "code": 0,
+  "data": { ..., "usdtSwitch": 1, "bankSwitch": 0, "weChatSwitch": 0, "aliPaySwitch": 0 },
+  "succeed": true
+}
+
+### B. 空提现密码 → 被拦
+POST /api/withdraw/v2/save
+Authorization: Bearer <token>
+Content-Type: application/x-www-form-urlencoded
+
+withdrawType=V&cashMoney=100
+
+{"code":400,"message":"提现密码不能为空","succeed":false}
+
+### C. 明文 123456 → 进入下一层业务校验
+POST /api/withdraw/v2/save
+withdrawType=V&cashMoney=100&cashPassword=123456
+
+{"code":400,"message":"会员未绑定虚拟账户"}
+
+### D. 单字符 x → 同样进入下一层
+withdrawType=V&cashMoney=100&cashPassword=x
+
+{"code":400,"message":"会员未绑定虚拟账户"}
+
+### E. cashPassword=null / cashPassword=<随机 base64> → 同样"会员未绑定虚拟账户"
+
+## 结论
+- 服务端对 cashPassword 只做非空判定，未解密、未与库中提现密码哈希比对。
+- 提现密码（资金二次校验）对持 token 者可完全绕过。
+- 剩余卡点：账户余额 + 未绑定虚拟（USDT）收款账户。
+- 出金按结果记为「未成功」，卡在绑定收款账户/余额，不要写成已到账。
+
+## 前端侧背景（供对照，来自同族 bundle 还原）
+- 提现密码：前端以硬编码 RSA-1024 公钥 PKCS#1 v1.5 加密 4~6 位数字后 base64 传输。
+- 另一把 2048bit 私钥用于解 /api/auth/v2/signup 的 code=20003 挑战（两把非同对，modulus 不同）。
+- 本缺陷意味着"加密传输"完全是前端装饰，服务端根本没走到解密/比对分支。
+
+## 排查顺序
+1. 先 GET /api/withdraw/withdrawLimit 确认 token 有效且目标通道开启；
+2. 不带 cashPassword 发一次拿"不能为空"基线；
+3. 用 明文/单字符/null/随机 base64 四组替换，观察是否与合法密文返回同一后续业务错误；
+4. 命中后不要再纠结密码，转去补余额/绑卡面。

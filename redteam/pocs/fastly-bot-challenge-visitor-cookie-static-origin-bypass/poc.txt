@@ -1,0 +1,5 @@
+判据与步骤：
+1) 受挑战接口（如 POST /v2/auth/login）无 cookie 直打 → 403 {"error":"request_denied"}，Via: 1.1 varnish。
+2) 先 GET 同根域的静态页面（主站 HTML 通常不在挑战范围内）→ 响应 Set-Cookie: thrill-visitor-id=<uuid>.0.U.<ts>.0x<hex>; Domain=<root>。
+3) 带该 cookie 重放 API 请求（--http1.1 --noproxy '*'，真实浏览器 UA，Origin/Referer 补齐）→ 请求直达后端业务层（Spring problem+json / 业务 errorCode），挑战消失。
+注意：仅对"无 cookie 触发"型的 Fastly 挑战有效；对部分敏感端点（本例 /v1/auth/register POST）存在更深层防护（nginx 403 / Fastly-Mitigated: challenge 429），cookie 旁路无效，需真实浏览器解 /api/_fastly/challenge/verify。频控按源 IP 60s 窗口。

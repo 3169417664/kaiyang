@@ -1,0 +1,48 @@
+# 极验4 滑块 + GeeGuard 双层全自动绕过 → 零短信注册取得有效会话
+
+（vuln_class=auth-validate control；KB 分类枚举无此项，归入 auth-bypass）
+
+## 前置条件
+- 站点注册页 /entry/register；裸 POST /api/auth/v2/signup 可回 20003 并 RSA 解密出 captcha_id
+- 前端 bundle 内硬编码 2048-bit RSA 私钥（PKCS#1 v1.5，JSEncrypt），可离线解 20003/20006 的 data
+- 站点自托管 /config/gd.js（v1.0.4，apiServers=riskct.geetest.com）用于 GeeGuard；外部需 static.geetest.com / gcaptcha4.geetest.com / riskct.geetest.com 可达
+- 环境：xvfb-run + playwright-core 1.65 + chromium headful，args 含 --no-proxy-server --dns-result-order=ipv4first --disable-blink-features=AutomationControlled
+- **纯 requests 无法通过第一层滑块**，必须真浏览器渲染
+
+## 步骤（7 步，单轮可完成）
+0) 裸 POST /api/auth/v2/signup → {"code":20003,"data":"<RSA密文>"}；用私钥解出 captcha_id / appId（三态第一态）
+1) 打开 /entry/register，填 `#form_item_username` / `#form_item_password` / `#form_item_confirmPassword`
+2) **DOM 重建陷阱**：填表后 React 重渲染，按 innerText 匹配"注册"会点空；必须按 class 点 `button.register-main-box-next`
+3) 等 [class*=geetest_box_wrap]；从 /load 响应取 lot_number、ypos、bg、slice
+4) 下载 bg/slice（static.geetest.com/captcha_v4/...）→ gap_final.py：
+   - slice alpha≥128 取不透明核心 bbox（去掉透明边）
+   - 在 bg 上按 ypos±22 行带内做 Sobel 边缘图 NCC 滑窗搜索，取 edgeNCC 峰
+   - 得 GAPLEFT_REAL（slice 元素左上应在 bg 原图的 x）
+   - dx = GAPLEFT_REAL × (bgEl.width / bg原图宽) − slice初始左偏移
+5) 52 步人性化拖动：e = 1−(1−t)^2.4 缓动、y 抖动 ±0.5px、55% 处停顿 180ms、最后 4 步 ±0.5px 过冲回正；判据 /verify 响应 `"result":"success"`
+6) 第 2 次 signup（带 geetest 三件套 lot_number/pass_token/gen_time/captcha_output）→ `{"code":20006}`（三态第二态，GeeGuard 层）
+7) 用私钥解 20006 data 得 GeeGuard appId → 触发站点自托管 gd.js 的 initGeeGuard({appId}) 回调取 `data.gee_token`（client_report 打 riskct.geetest.com）→ 第 3 次 signup 带 `geeToken` 单字段 → `{"code":0}` + accessToken/refreshToken（三态第三态）
+
+## 判据
+- 三态链：20003（第一层）→ 20006（第二层）→ code:0（通过）
+- 终态 body 无 phone/dialCode/smsCode 字段却下发 accessToken，user/info `authenticated:true` → 零短信注册成立
+- 会话验证：GET /api/user/info 带裸 token（直接放 Authorization，不加 Bearer）→ 200/1112B；不带 → 200/86B {"code":401}
+
+## 失败原因（踩过的坑）
+- DOM 重建：填表后重渲染导致 input.ant-checkbox-input=0，必须用 class 选择器点击
+- 图片未解码完就取坐标 → dx 全错
+- 用 RGB 模板匹配而非边缘 NCC → 背景纹理干扰，缺口定位错
+- gen_time 是 10 位秒级、会过期；pass_token 必须与同一次 /load 的 lot_number 配套
+- GeeGuard 回调未 await → gee_token 为空 → 恒回 20006
+- 明文口令被拒（服务端要求前端 RSA 公钥加密）
+- 纯 requests 过不了第一层滑块
+
+## 响应解密（本站信封）
+AES-OFB，key=iv=6758725226829023（前端 bundle 硬编码）；密文路径形态 /ecb/<hex(AES-OFB(path+query))>，hex 小写。响应体同 key/iv 解密后为 JSON。
+
+## 与既有条目的区分（去重说明）
+- 非同 kb#977：那是极验4 **word 点选** + GeeGuard（另一站点族，第一层题型不同）；本条是**滑块/拼图**变体，且新增 DOM 重建点击修复、gap_final.py 缺口算法、站点自托管 gd.js + AES-OFB 响应解密
+- 非同 kb#748：word 题 prompt 字符 md5 离线反查，不适用滑块
+
+## 产物
+/root/artex/data/tasks/168/i56023/run7b/{run7.js,ev7.jsonl,dump7.json,token.json,bg7.png,sl7.png,acct7.txt,after7.png}；run/gap_final.py；run7/gd.js

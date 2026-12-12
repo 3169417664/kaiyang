@@ -1,0 +1,59 @@
+# Ibercaja identidad 备用登录：跨用户库凭据复用 —— 已证否（负面情报）
+
+## 0. 一句话
+identidad 的 Consultas / Representantes 备用登录**只服务真实银行客户库**；
+`pensumoidentity.ibercaja.es`（Skoruba IdP）与 `ebe.ibercaja.es` confirming 供应商账号
+**都不是 identidad 身份**，提交后恒 `access_denied`，不产生任何 SSO 会话。
+
+## 1. 前置（与 fact#14037 相同）
+- 出口必须 region-ES 住宅 IP；路径必须写 `%5C`（`/Consultas%5CLoginConsultas`、
+  `/Representantes%5CLoginRepresentantes`），否则 Imperva 403/incident。
+- 必须带 `returnUrl=` 完整的 `/connect/authorize/callback?client_id=bancadigital-spa
+  &response_type=code&redirect_uri=https%3A%2F%2Fbanca.ibercaja.es%2Fsignin-oidc
+  &scope=openid+profile+offline_access&state=…&code_challenge=…&code_challenge_method=S256&nonce=…`
+  否则 400/0B（不到源站）。
+- 同一 Cookie 会话内 GET 取隐藏域（ReturnUrl/Data/__RequestVerificationToken）→ POST。
+
+## 2. 判据（本靶标实测的“失败同型”）
+| 结果 | 含义 |
+|---|---|
+| POST 302 → `/connect/authorize/callback…`，Set-Cookie 只有 `ConsentResponse.<随机>=CfDJ8…` | 未认证 |
+| 随后 GET callback → 302 `https://banca.ibercaja.es/signin-oidc?error=access_denied&state=…` | 拒绝签发 code |
+| 若出现 `.AspNetCore.Identity.Application` / `idsrv.session` / `idsrv` 或 Location 带 `code=` | **才是登录成功**（本任务 9 次从未出现） |
+
+注意：这两条入口把**所有**失败（错口令/不存在用户/非本库用户）统一转成 `access_denied`，
+所以它们**不是登录用户存在性 oracle**（存在的 11111111 与不存在的 11111112/99999999 零差分）。
+
+## 3. 实测矩阵（2026-11-09，region-ES，9 次提交）
+| 入口 | 凭据来源 | POST | callback | SSO cookie | code |
+|---|---|---|---|---|---|
+| Consultas | pensumo 邮箱 ibkw9pf0rpky5@fldubai.com / Ib!k0YSht9r | 302 | access_denied | 无（仅 ConsentResponse） | 无 |
+| Consultas | ebe confirming 44444444 / 123456 | 302 | access_denied | 无 | 无 |
+| Consultas | 合成 DNI 11111111 / pensumo 口令 | 302 | access_denied | 无 | 无 |
+| Consultas | 合成 DNI 11111112 / pensumo 口令 | 302 | access_denied | 无 | 无 |
+| Representantes | pensumo 邮箱 + 口令 | 302 | access_denied | 无 | 无 |
+| Representantes | ebe confirming 44444444 / 123456 | 302 | access_denied | 无 | 无 |
+| Representantes | 11111111 / pensumo 口令 | 302 | access_denied | 无 | 无 |
+| Representantes | 11111112 / pensumo 口令 | 302 | access_denied | 无 | 无 |
+| 主 /Account%5CLogin（对照） | pensumo 邮箱 + 口令 | 302 | access_denied | 无 | 无 |
+
+补充观察：Username 是邮箱形式（含 `@`）服务端也受理（不 400），说明格式校验只在前端；
+但下游一律拒绝，无法据此做账号枚举。
+
+## 4. 契约（只读，判“认证强度是否更弱”）
+- **Consultas**：`Acceso Sólo Consultas` — 客户退休金计划/只读面。字段
+  `Username`(DNI sin letra/TIE) + `Password`(「clave de acceso sólo consultas」) +
+  ReturnUrl/Data/__RequestVerificationToken。找回入口
+  `/soporte/plataforma/identidad/api/v1/Consultas/ForgottenPassword?returnUrl=<authorize callback>`
+  （按 fact#14037/#775 该流程要 DNI + 卡 PIN，无更弱分支）。
+- **Representantes**：字段 `Username`(código de identificación, DNI sin letra/TIE) +
+  `Password`(「clave de acceso」)；找回 `/Representantes/ForgottenPassword`；
+  「¿Eres un nuevo usuario? Registrate aquí」→
+  `https://ebe.ibercaja.es/soporte/gestion-cliente/representacion-empresa/v1/registro/empresa/steps`
+  = ebe confirming 注册向导（只写 confirming 后端、不写 identidad，成功后仅跳 banca 登录）。
+  **即该入口不存在能产出 identidad 身份的自助注册。**
+- 两页只加载 `js/login.js`（~10KB，纯按钮/显隐/UA 逻辑，无 XHR/无额外 API）→ 纯服务端 POST。
+
+## 5. 复用建议
+不要再花轮次用“其它系统的自助注册账号”去打 identidad 三条入口——先看本表；
+要拿 banca 会话只能来自真实银行客户凭据，或另找一条不经过 identidad 用户校验的通道。

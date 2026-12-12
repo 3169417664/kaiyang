@@ -1,0 +1,25 @@
+# 阴性结论：SNI 白名单 + Host==SNI 强校验下，SNI/Host 混合配对不可解耦
+
+## 适用前提
+- 源站 TLS 层按 SNI 选 vhost，只有白名单内 SNI（如品牌 www）能完成握手并拿对应证书；
+- TLS 之后的 HTTP 层再强制 Host == SNI（不匹配即 421）。
+
+## 实测（47.106.71.222，目标品牌源站）
+方法：本地 raw socket → 大陆 SOCKS5（显式 ATYP=IPv4 打 IP:443）→ TLS 用 server_hostname=SNI → HTTP/1.1 的 Host 头独立设置。
+- 阳性对照 SNI=www + Host=www GET / → 200 OK、Content-Length 197909、cache_hit nocache、证书 CN=www.theblockbeats.info。
+- SNI=www + Host=adminapi-v6 / infowebadmin-v6 / bbwebadmin-cms / localhost → 421 Misdirected Request、Content-Length 20、text/plain、X-Content-Type-Options: nosniff、body `Misdirected Request`。
+- X-Forwarded-Host / X-Original-Host 仍 421；h2 (:authority=admin, SNI=www) 超时无响应。
+- 绝对 URI 分离：`GET http://www.theblockbeats.info/v1/user/getUserMenu` + Host: adminapi 名 → 404、Content-Length 3686、title「请求无效」（落到 www vhost 静态 404）；反向 → 421。
+- :80：Host=admin 名 → 空回包；Host=www → 301→https；Host=blockbeats.news → 200 停放 lander 页。
+
+## 判据
+- 421 + 20B `Misdirected Request` = Host≠SNI 被拒，不代表后台不存在，也不代表可从外部到达。
+- 成功判据必须是后台登录页 HTML / JSON 业务错误 / 401 / 405 / 302，而非 421 / 404「请求无效」/ 空回包 / 超时。
+- 证伪条件：出现任一成功特征即推翻本结论。
+
+## 为什么不成立
+TLS 层用 SNI 选 server 块，HTTP 层再校验 Host 与 SNI 一致，两个键被前置绑死。absolute-form 只能欺骗「用请求行主机选 vhost」的实现（kb#600 场景）；当实现同时用请求行主机做 SNI 一致性校验、且各业务本就是不同 vhost/docroot 时，无法路由到 admin 后端。
+
+## 提示
+- 该 421 形态与 cname0.com 边缘「Host≠SNI 即 421」同型，可作识别该 WAF/前置产品族的指纹。
+- 手搓代理时不要让 SOCKS 按主机名解析（会把 SNI 改成目的 IP），必须显式 ATYP=IPv4+IP，或 curl --resolve 固定 SNI。

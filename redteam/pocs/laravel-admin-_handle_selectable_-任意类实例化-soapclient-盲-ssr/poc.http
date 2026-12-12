@@ -1,0 +1,15 @@
+实测耗时表（bodebn.cc，1241 会话，curl time_total）：
+location=http://10.255.255.1:81/  connection_timeout=2  -> 3.260s
+location=http://10.255.255.1:81/  connection_timeout=5  -> 6.420s
+location=http://10.255.255.1:81/  connection_timeout=12 -> 13.009s
+location=http://127.0.0.1:1/      connection_timeout=12 -> 1.100s   (refused)
+location=http://zz9nonexist-probe-12345.invalid:80/ ct=12 -> 1.766s (DNS fail)
+location=http://127.0.0.1:80/     connection_timeout=8  -> 2.335s   (nginx 可达)
+
+源码（z-song/laravel-admin src/Controllers/HandleController.php）：
+    public function handleSelectable(Request $request) {
+        $class = str_replace('_', '\\', $request->get('selectable'));
+        $args  = $request->get('args', []);
+        if (class_exists($class)) { $o = new $class(...array_values($args)); return $o->render(); }
+        return $class;
+    }

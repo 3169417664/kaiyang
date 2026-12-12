@@ -1,0 +1,6 @@
+升级路线与实测结果：
+1) 读配置：conf.php 位于被 Apache 目录级 deny 的 inc/，/static/%2e%2e/inc/conf.php 恒 403；install/ 同 403。
+2) 深穿越到 release 根（vendor/composer/installed.json、.env、docker-compose.yml）：CF 对所有“点段归一”后的双层序列返回 400，包含 %2e%2e/%2e%2e、%2e%2e%2f%2e%2e%2f、.%2e/.%2e、%2e./%2e.、%2E%2E/%2E%2E、5 层、.;%2e 等；单层 %2e%2e 可过。
+3) v2 API：openapi 327 ops 全部 security，无公开操作；setup/install/register/refresh 等隐藏路由无 200。
+4) JWT：alg=none 拒绝；HS256 需正确密钥，常见候选失败；缺 token 返回 500 "Token not found."（非 401，属未处理异常）。
+结论：仅信息泄露；要突破需另找写入口或真实账号/deviceId。

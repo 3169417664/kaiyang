@@ -1,0 +1,29 @@
+# BitradeX：原 GA 种子已 1306 失效的账户仍可 token-only 回收（+ faBizType 0..300 全表）
+
+## 结论
+
+- **"原种子 1306 失效 = 账户作废"是错的。** 只要 token 有效，5 请求即可把 GA 覆盖成自己的种子：
+  1. `GET /v1/user/getUserInfo` 记 `gaAuthTime`
+  2. `GET /v1/user/getGoogleSecret` → `data.googleSecretKey`（服务端下发的**新待绑定种子**，每次调用轮换，只认最近一次）
+  3. `GET /v1/user/fa/getFaCheckItem?faBizType=1` → `faItems: []`（GA 已绑的账户同样为空）
+  4. `GET /v1/user/fa/getFaResult?faCheckId=<id>&faBizType=1` → `faResultId`（**无需任何 code**，传 `googleCode=000000` 也 `code:0`）
+  5. 等新 30s 窗口 `POST /v1/user/fa/item/bindGoogleAuth {"faResultId":...,"googleCode":TOTP(新种子),"googleSecret":新种子}` → `code:0`
+- 复验：`getUserInfo.gaAuthTime` 前进；`getFaResult?faBizType=101&googleCode=TOTP(新种子)` → `code:0`。阴性对照：101/202 传 `000000` → `1306`，而 biz1 传 `000000` → `code:0`。
+- 关键机理：bind 校验的是 **getGoogleSecret 刚下发的待绑定种子**，不是账户现存 GA；因此旧种子是否失效无关。
+
+## faBizType 0..300 逐码（uid 63609967661 实测，301 码）
+
+- 405（未注册/非法）237 码；仅 GA（`[{validateItemType:2,priority:1}]`）27 码：`21 22 34 55-65 101 102 104 105 111 112 113 126 129 130 201 202 203`
+- 零验证（faItems=[]，无码即 fid）5 码：`0 1(BIND_GOOGLE) 3 5 37(isAnswer:1)`
+- GA+邮箱/短信 20 码：`2 4 6 11 12 14 31 32 103 125 127 128 131 133 134 135 136 137 138 139`
+- 非 GA 非空：`33 35 36 132`；异常：`13→code:104`、`41..47→code:1501`
+- `bindGoogleAuth` 只接受 biz1 的 faResultId：biz 0/3/5/37 的零验证 fid 打 bind **一律 1312**「当前操作凭证无法操作当前流程」→ 不存在额外「GA 替换/重置」业务入口。
+- biz101 的 faCheckItem 带 `params {withdrawPrimaryAmount:2000, withdrawAdvancedAmount:10000, passkeyEnable:false}`。
+
+## 请求头（缺一不可）
+
+`Authorization: Bearer <token>` + `token: <token>` + `check_agent: app_traffic` + `device: app` + `lang/client-lang: en` + iPhone UA；**不带** `user-id/account-id/sys-user-id`（否则 499）；直连 `--noproxy`。
+
+## 证伪条件
+
+bindGoogleAuth 非 0 / gaAuthTime 未前进 / 101-fa 用该种子回 1306 → 不成立。

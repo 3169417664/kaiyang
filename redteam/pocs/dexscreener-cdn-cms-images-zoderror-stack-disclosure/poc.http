@@ -1,0 +1,45 @@
+### 复现请求包（2026-11-18 实测，全部零凭据）
+
+# 0) 直连铁律：本机有系统代理/mitmproxy 时该站 TLS EOF 或响应被改写
+#    curl 一律 --noproxy '*'；Python 用 requests.Session() + trust_env=False
+
+# 1) 定性：越界枚举值触发 ZodError 全量回显
+GET /cms/images/ethereum.png?format=svg HTTP/2
+Host: cdn.dexscreener.com
+User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+Accept: */*
+
+HTTP/2 500
+content-type: application/json; charset=utf-8
+content-length: 644
+
+{
+  "status": 500,
+  "error": "[\n {\n  \"received\": \"svg\",\n  \"code\": \"invalid_enum_value\",\n  \"options\": [\"avif\", \"webp\", \"json\", \"png\"],\n  \"path\": [\"format\"],\n  \"message\": \"Invalid enum value. Expected 'avif' | 'webp' | 'json' | 'png', received 'svg'\"\n }\n]",
+  "stack": "ZodError\n    at get error (main.js:535:24)\n    at _ZodObject2.parse (main.js:641:18)\n    at parseAssetTransformation (main.js:12837:72)\n    at main.js:13055:22\n    at Object.handle (main.js:12647:37)\n    at Proxy.<anonymous> (main.js:12725:105)\n    at Object.fetch (main.js:13299:46)"
+}
+
+# 2) 隐藏参数 metadata 的枚举枚举（文档里没有）
+GET /cms/images/ethereum.png?metadata=1 HTTP/2
+Host: cdn.dexscreener.com
+→ HTTP/2 500 application/json，ZodError invalid_enum_value，options: ["keep","copyright","none"]，栈帧同 #1
+
+# 3) 数值边界
+GET /cms/images/ethereum.png?quality=101
+→ 500，message: "Number must be less than or equal to 100"（maximum: 100）
+GET /cms/images/ethereum.png?width=abc
+→ 500，message: "Expected number, received nan"（invalid_type）
+
+# 4) 阴性对照（证明确实是校验分支而非边缘拦截）
+GET /cms/images/ethereum.png?width=64&height=64&format=png
+→ HTTP/2 200  content-type: image/png  1653B
+
+GET /cms/images/ethereum.png?format=json
+→ HTTP/2 200  {"width":128,"height":128,"original":{...}}
+
+### 说明
+
+- 泄露物：Zod schema 的字段名/类型/枚举白名单（format、metadata、quality 上限 100、width/height 需为数字）、打包文件 main.js 的 7 级行号与函数名（parseAssetTransformation / Object.handle / Object.fetch），即该 Worker 的内部代码结构与校验层布局。
+- 不含凭据、不含用户数据。属于暴露面收敛信息：可用于精确构造后续合法请求，缩小在该图片变换面上寻找真实缺陷（缓存键、格式解析、metadata 处理）的范围。
+- 判真要点：error.message 与 received 随输入变化，栈帧行号各不相同 → 运行期异常而非边缘静态占位页。
+- 与同主机 /fetch 的 userinfo 白名单绕过（Cloudflare Worker 缓存化 text/html 注入）是两条互不相干的面，勿混淆。

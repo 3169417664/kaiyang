@@ -1,0 +1,8 @@
+漏洞链三接口：
+- POST /customer/api/user/withdrawal/qrcode：uid/paymentAccount/amount 全由调用者指定并原样落库，返回 biometric_verification_<32hex> + 二维码 PNG。
+- POST /customer/api/user/passkey/result：uid 不与会话绑定、token 由客户端上报落库。
+- POST /customer/api/user/auth/result：仅按 scanQrcodeString 精确检索（trim 后），不校验归属，原样返回 uid+token+passkeyToken。
+攻击者自造 QR 的串天然掌握 → 受害者扫码即把自身 token 写入 → 攻击者跨账号读回 → 会话接管。
+限制：仍需受害者扫码+生物识别（QRLJacking 投递）；应用层越权，无服务器面。
+资金面：受害者扫码时 POST /customer/api/user/scan/qrcode 回显攻击者指定的 paymentAccount/amount/uid，确认即向攻击者地址提现。
+修复：uid 取会话、paymentAccount 走白名单、auth/result 加归属校验且不回显 token、QR 一次性短 TTL 并绑定发起/确认端账户。

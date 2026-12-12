@@ -1,0 +1,10 @@
+# 结论（负面情报，已验证）
+「axaimx.xmiax.top 是独立第三台 paycenter、可能有不同商户/receive 配置或内部划转通道」这一假设被证伪：
+- 它是同一 paycenter + hall-api 后端的另一个 CDN 入口（CloudFront → d3sgklnt0n46dt.cloudfront.net），不是独立实例。
+- 通道配置层：NOPayList 在 hngfhnfg / axaimx / kjjhbvfd 三个 api_domain 网关回包除 time 外逐字节相同（3 条 noWallet 通道 30564/30562/60562，同 signKey、同 url=https://axaimx.xmiax.top/pay/paysubmit/30086）。
+- receive 配置层：ax 上 payplatformlistV3(paykind=200) 回 41050「无法获取充值通道」，无 receive_id/channelIds，与 hn 的 list=null/channelIds=[] 同义 → 两宿主都无内部划转/转账存款通道。
+- 建单语义层：signKey 自签在 ax 上回同一外部 hivgv 收银台与同一链上收款地址，internalJump=false、balance 空；在 ax 建的单能被 hn 的 orderInfoV2 读回（status=1 等待支付、payedtime=0），orderNo 段连续 → 同一订单库。
+# 复用指引
+- 后续若要找「配了 receive 账户/内部划转」的 paycenter，不要换网关域名（6 个 api_domain 在配置层无差异），只能换租户 siteCode；跨租户已另有负面情报（fact#16078 同网关换 siteCode 被 vhost/配置门挡）。
+- NOPayList 零凭据（公共 guest static 信封）即可横向枚举任意 api_domain 网关的通道配置，是本族通用取料手法。
+- 判「订单是否落同一库」的高效方法：A 宿主建单拿 orderNo → B 宿主 orderInfoV2 回读（勿用 V1，V1 假阴性）。

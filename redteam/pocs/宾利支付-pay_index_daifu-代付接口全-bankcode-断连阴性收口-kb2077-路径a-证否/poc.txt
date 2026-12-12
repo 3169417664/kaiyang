@@ -1,0 +1,17 @@
+# Pay_Index_daifu 全 bankcode 断连（负面情报）
+
+## 实测矩阵（UTC 2026-11-13T15:27-15:28Z，商户 shanghu/10001，key j5ybr3k5xxyau47m4bnzvxpw4nz1dvsf，代理 127.0.0.1:7890）
+
+| pay_bankcode | 响应 |
+|---|---|
+| 1/2/3/4/5/901/902/903/904/905/907/908/909/910/105/1002/1004 | 200 len50-53 {"status":"error","msg":"暂时无法连接支付服务器!<bc>"} |
+| ICBC | 200 {"msg":"不存在的银行编码!","data":{"pay_banckcode":0}} |
+| 919 | 路由 404（nginx 138B） |
+
+字段集（可过商户+银行编码校验的最小集）：pay_memberid/pay_orderid/pay_applydate/pay_amount/pay_bankcode/pay_notifyurl/pay_callbackurl/pay_bankaccountname/pay_bankcardnumber/pay_bankname/pay_md5sign。
+签名：ksort 后 `k=v&` 拼串 + `key=<MD5KEY>` 大写 MD5。注意：no_sign/wrong_sign 与正确签名回显完全相同（该口对签名非硬校验/校验更早），文案尾码随 bankcode 回显但语义不变。
+三路回读均无新增行：agent_Withdrawal_check.html、index.php?m=User&c=Withdrawal&a=check（tbody 空）、agent_Withdrawal_exportweituo.html（xlsx 行数不变）。
+demo.zip 文档与四语言 demo 均只有收款下单/查单/回调字段，无代付字段表；/Pay_Index_test.html 回 {"msg":"no data!"}。
+
+## 结论
+代付接口卡死在上游通道层（支付产品无可用通道），与字段、签名、bankcode 取值无关。绕过此层需改库（db.php/宝塔/phpMyAdmin）或 admin 会话侧，别再刷 bankcode。原始证据：/opt/artex/data/tasks/14/i14866/（scan_bankcode.log、recheck 输出、备份 bk_*）。

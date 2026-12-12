@@ -1,0 +1,73 @@
+### 备用源站管理面暴露（主站 IP 白名单被绕过）
+
+主站（对照，有网络层防护）：
+
+```http
+GET /api/admin/users HTTP/1.1
+Host: <主站域名>
+```
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Length: 40
+
+当前 IP 无权访问后台
+```
+
+备用源站（同一应用，白名单不在）：
+
+```http
+GET /api/admin/users HTTP/1.1
+Host: 154.91.82.188:8091
+```
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Content-Length: 21
+
+{"error":"未授權"}
+```
+
+登录面频控判据：
+
+```http
+POST /api/admin/login HTTP/1.1
+Host: 154.91.82.188:8091
+Content-Type: application/json
+
+{"username":"admin","password":"<常见弱口令>"}
+```
+
+```http
+HTTP/1.1 401 Unauthorized
+Content-Length: 33
+```
+
+33 发串行（间隔 2s）→ 全 401 / 33B，**无 429、无锁定、无验证码**。
+
+CORS 预检：
+
+```http
+OPTIONS /api/admin/login HTTP/1.1
+Host: 154.91.82.188:8091
+Origin: https://example.com
+Access-Control-Request-Method: POST
+```
+
+```http
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: *
+```
+
+分层判据：
+
+| 层级 | 观测 | 结论 |
+|---|---|---|
+| 主源站有防护 | 403 / 40B「当前 IP 无权访问后台」 | IP 白名单生效 |
+| 备用源站无防护 | 401 / 21B `{"error":"未授權"}` | 路由存在，仅应用层鉴权 |
+| 登录面无阻力 | 33 发全 401，零 429/锁定 | 口令可被在线验证 |
+| CORS 通配 | `Access-Control-Allow-Origin: *` | 任意 Origin 可携会话调用 |
+
+**结论边界**：暴露面成立、防护缺失成立；**未取得任何有效管理员凭据**，
+不得写成「后台已被攻陷」。后续若要做口令验证，单入口 ≤50 发、≤5 分钟，见 429 立即停。

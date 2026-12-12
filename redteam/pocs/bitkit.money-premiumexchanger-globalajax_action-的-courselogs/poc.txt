@@ -1,0 +1,32 @@
+## 结论
+bitkit.money 的 /premium_site_action-globalajax_action.html 存在 courselogs 监听器，但**该分支是配置级关闭**（out_bids=0 且 out_course=0），不是配方问题。
+
+## 源码机制（pb-src-master/moduls/coursewindow/window.php）
+```php
+$ltime = intval(is_param_post('ltime'));
+$yesterday = $now_time - (12*60*60);
+if($ltime < $yesterday){ $ltime = $yesterday; }        // 不带 ltime → intval('')=0 → 回落 12h 前，窗口正确
+$out_bids   = intval($premiumbox->get_option('courselogs','out_bids'));
+$out_course = intval($premiumbox->get_option('courselogs','out_course'));
+if($out_bids == 1){ /* 才查 exchange_bids */ }
+if($out_course == 1 and $dir_id > 0 and $lcourse1 > 0 and $lcourse2 > 0){ /* 才比汇率 */ }
+```
+两个开关都 0 → `courselogs` 恒为 `[]`，与 ltime/dirid/lcourse 无关。
+
+同一对 option 还控制 `wp_footer_courselogs()` 是否渲染 `<div class="last_events_wrap">` 容器 —— **这是最快的黑盒判据**：匿名 GET /login/，若 HTML 里 `last_events_wrap` 出现 0 次，则该站 courselogs 轴已关闭，不必再发 POST。
+
+## 实测证据（bitkit.money, 2026-11-13）
+- S0: GET /login/ → 200/68936B，yid=bd8a7d4b188e；`last_events_wrap` 出现 **0** 次；服务端未下发 hidecourselogs cookie
+- C1 阳性对照 `lchange=1&lc_count=3` → 200/3787B，lb_res=1，lb_html 含真实 lchangeid_1015787/1015780/1015779（证明 handler 可达、参数生效）
+- K1 `set=1&dirid=3273&lcourse1=0.000002673&lcourse2=0.9925&lchange=1&lc_count=3`（不带 ltime）→ 200/3787B，md5 与对照**逐字节相同**，courselogs=[]
+- K2 `set=1&dirid=1389&lcourse1=1.10539&lcourse2=1&...`（不带 ltime）→ 同上，md5 相同，courselogs=[]
+- L1 `lchange=1&lc_count=50` → 只回 1 条
+
+## 附带校准：lc_count 越界回落 1（不是 10）
+```php
+$count = intval(is_param_post('lc_count')); if($count < 1 or $count > 10){ $count = 1; }
+```
+>10 或 <1 都回落 **1**。`courselogs_count` 是另一个独立 option（courselogs.count，默认 3），不受 lc_count 影响。
+
+## 仍开放的轴
+`lchange=1&lc_count=N` 匿名回吐最近 N(≤10) 笔 status='success' 订单，字段仅：订单 id / create_date / sum1+币种 / sum2+币种 / 货币 logo URL。无 account_get、无 user 身份、无 hash/地址。

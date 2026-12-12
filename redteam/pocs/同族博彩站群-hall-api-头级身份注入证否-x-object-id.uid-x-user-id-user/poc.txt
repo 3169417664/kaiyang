@@ -1,0 +1,53 @@
+# 负面情报：/hall/api 头级身份注入证否（siteCode 1932 实测）
+
+## 一、结论
+同族博彩站群 /hall/api Go 微服务的身份**只取服务端 token→账号映射**，客户端请求头对身份零覆盖。
+所有此前"身份零消费"结论都来自 body 字段差分，本条目是**请求头维度**的独立正交复核，二者一致。
+
+## 二、实测（2026-11-09 12:30~12:39，ARTEX Windows / python3.13 + pycryptodome + urllib trust_env 直连）
+### ① 零凭据开户是否连带签发会话 —— 否
+POST /hall/api/agent/promote/createAccountV2?siteCode=1932
+body(明文) = {"username":"n99p641sxd","password":"Tst9x2!q","userType":1}
+→ 200 / 128B 密文 → 解密 {"code":1,"msg":"返回成功","time":...,"data":{"username":"","password":""}}
+→ 同名立即重放 → 200 / 74B {"errorCode":41061038,"code":1038,"msg":"会员账号已存在，不能开户"} ⇒ 首次真实落库
+
+逐字抓全部 26 个响应头，与会话相关的只有：
+  Set-Cookie: acw_tc=...;path=/;HttpOnly;Max-Age=3600
+  Set-Cookie: cdn_sec_tc=...;path=/;HttpOnly;Max-Age=3600
+  Set-Cookie: acw_tc=...;path=/;HttpOnly;Max-Age=1800
+三者均为阿里云 ESA 流量清洗 cookie，**不是应用会话**。
+无 newjwt、无 token、无 Authorization、无任何应用会话 Set-Cookie；响应体也无 session_key / userkey / token。
+
+**唯一有价值的正面线索**：`Access-Control-Expose-Headers: X-Trace-ID, newjwt, token`
+（该命名空间所有响应恒定存在）⇒ newjwt / token 确为前端设计上要读的会话头名，只是这条路径不下发。
+抓它们要走真实浏览器登录成功路径（browser_network_requests 直接读响应头）。
+
+### ② 头级身份注入矩阵 —— 8/8 零分叉
+读数端点：POST /hall/api/member/getFastLogin?siteCode=1932（chipher 空体）
+基线返回：200 / 2624B，data = {username:931173327, platfromid:"guest_83644366", user_status:1, account_type:1, game_gold:2000, realname:"惠思尊", session_key:"b2e3d672-…"}
+
+| 变体 | 改动（单变量） | 状态/长度 | 去 time sha16 |
+|---|---|---|---|
+| B0 | 基线（x-object-id 内 uid=""） | 200/2624B | 22b512e99ab4294d |
+| B1 | x-object-id 内 uid="931173327"（壳身份） | 200/2624B | 22b512e99ab4294d |
+| B2 | x-object-id 内 uid="qaRnd9z9x8"（自造不存在值） | 200/2624B | 22b512e99ab4294d |
+| B3 | 追加 x-user-id: 931173327 | 200/2624B | 22b512e99ab4294d |
+| B4 | 追加 x-user-id: qaRnd9z9x8 | 200/2624B | 22b512e99ab4294d |
+| B5 | 追加 userIdx: 931173327 | 200/2624B | 22b512e99ab4294d |
+| B6 | 追加 Authorization: Bearer 931173327 + newjwt: 931173327 | 200/2624B | 22b512e99ab4294d |
+| B7 | 整组换 device + x-device + browserfingerid(md5) + x-object-id.init.device | 200/2624B | 22b512e99ab4294d |
+
+七项身份读数（username/platfromid/user_status/account_type/game_gold/realname/session_key）**逐字节不变**。
+换时段二次复现 2 发（B0 + 自造 uid="zzTOPSECRETzz"）仍同 sha ⇒ 与时间无关。
+
+### ③ 试玩门头级冒充绕过 —— 未触发
+②为负向，按预设条件不执行 /hall/api/yuebao/saveGold（41080）与 /hall/api/backstage/customer/receiveAward（41040）的翻档判定。
+
+## 三、局限与证伪条件（必须连带引用）
+- 单一读数端点外推：getFastLogin 本身对身份不敏感（恒回壳账号），"它零分叉"不能逻辑覆盖"某 handler 读头"。本结论按 inferred 记录。
+- **证伪条件**：若在同族站任一 handler 上用同类头变体得到身份或门位分叉（例如注入 x-user-id 后试玩门 41080/41040 翻档、或某读口回吐非壳账号数据），本条作废。
+- 与既有事实的印证：假 token → 410099 网关设备门、真 staticToken → 业务层，已独立证明身份取 token→账号映射；另一条事实已证 getFastLogin 无任何独立 token 字段下发。
+
+## 四、副产品
+自建账号 n99p641sxd / Tst9x2!q 已真实落库（可作为后续登录/重置链的靶账号）。
+acw_tc / cdn_sec_tc 为 CDN 层 cookie，不可当应用凭据。

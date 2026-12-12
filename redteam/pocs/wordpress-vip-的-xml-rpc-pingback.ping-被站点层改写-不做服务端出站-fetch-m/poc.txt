@@ -1,0 +1,14 @@
+实测矩阵（2026-11-12，intent 27233，全 12 发串行 3s，--noproxy '*' -4 --resolve staging.money.com:443:13.33.67.115，targetLink 固定真实文章 https://money.com/5732318/early-retirement-how-to-save/）：
+- 基线：system.listMethods 200/4850B（含 pingback.ping）；未知方法 no.suchMethod27233 → faultCode -32601 "server error. requested method ... does not exist."；GET 随机路径 → 401/12B（Express Basic 门，说明 xmlrpc 是白名单例外）。
+- source=http://127.0.0.1:80/ → 200/394B/0.528s/faultCode 0 "Invalid discovery target"/md5 29ad29c7af9fdb01e651820a20113940
+- source=http://127.0.0.1:22/ → 同 md5 同文案（0.746s）
+- source=http://169.254.169.254/latest/meta-data/ → 同 md5（0.548s，未挂 10s 超时）
+- source=http://169.254.170.2/v2/credentials/ → 同 md5（0.551s）
+- source=http://example.com/ → 同 md5（0.480s）
+- source=http://27233nope.invalid/ → 同 md5（0.493s）
+- target 换 https://money.com/ 根 → 仍 394B 同 md5
+- 域名 host + 具体 path：http://example.com/foo/bar 与 http://27233nope.invalid/foo/bar → 均 200/370B/faultString 空/md5 4801b4599a29f133355f7ffa2ec456e1（逐字节相同）
+结论：内网 vs 外部 vs 不可解析域名无任何字节/耗时分层；169.254.169.254 不超时；无 core faultcode ⇒ 无服务端出站 fetch，盲 SSRF 不成立。唯一分叉（394B vs 370B）与 DNS 可解析性无关，是 URL 语法分支（IP 字面量 / path=/）。旧观察「响应随 source 主机可解析性变化」不再成立。
+证伪条件：出现 WP core faultCode 16/17/32/33/48、link-local 出现 ~10s 超时、或内网 vs 外部出现字节/耗时分层。
+重开条件：VIP mu-plugin 变更（"Invalid discovery target" 文案消失/新增）、xmlrpc 方法集变化、站点 HTTP 外联策略调整。
+同面剩余价值：不做 SSRF 可做凭据面（system.multicall / wp.getUsersBlogs 需真实 WP 账号）。

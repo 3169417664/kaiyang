@@ -1,0 +1,14 @@
+## 结论（实测，13 认证发 + 约 20 发判型）
+1. 代理后台**没有独立登录页/登录接口**：/Agent/Login、/Agent/AjaxLogin、/Mobile/Agent/Login、/Agent/Home/Index、/Agent/Home/Main、/Agent/Member|Order|Report|Betting|Team|SysConfig 全 404/0B。
+2. 代理面真实存在但复用主登录：GET /Agent/Index 与 /Agent/Account 均 302 → /Member/Login?ReturnUrl=<自身>；带 ReturnUrl 与不带返回的 /Member/Login 逐字节相同，**分流发生在登录成功后的服务端 x.Url**。
+3. 因此 Agent 通路的判据链 = admin 线判据链：Host 30107071-xy8 上 admin → 200/39B「登入的IP无效!」（有账号级 IP 白名单）；Host 69920297-wuh5 上 admin → 200/49B（免白名单）。ReturnUrl 不改变判层顺序。
+4. 定向真口令全 miss（各 1 发）：bitop/booan/mp555/CID(17213644cdd34e79b721be9347d222b4)/xy8 → 全 49B；mp555+As123123q1+真 TOTP → 49B；booan+As123123q1+TOTP → 49B；wuh5 线上 wuh5/As123123q1、admin/As123123q1 → 49B。零 State:1。
+5. **Key 三态 oracle 在 admin/agent 线阴性**：39B/49B 响应体都不带 "Key" 字段，finding 518 的 Key:01/03/04 只在会员线/租户域出现（如 bg0 的 126B Key:"03,host=…,CID=…"）。
+
+## 踩坑
+- /Agent/Home/Index 首发 403/10991B 是出口 IP 被拉黑页，**单发 403 不能判不存在，必须换 sid 复测**（复测即 404）。
+- 源站直连需 Host 头；.97.6 上只承载 xy8 管理线，wuh5 在该机是 200/0B 空体（其活体源站是 194.29.186.171）。
+
+## 后续可打的增量维度
+- 代理账号名从未枚举（可用 /error.html 内联 15 条合法域词干 + dl/agent/daili/kf/ag01 类惯用名，在免白名单的 wuh5 线各 1 发）。
+- /Agent/Account 说明存在代理侧账号管理视图，任一凭据拿到后应优先读它（取下级清单，直服「篡改输赢」目标）。

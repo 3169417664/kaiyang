@@ -1,0 +1,7 @@
+关键判据：
+- 根路径任何未知 URI 都 200 返回首页（/asdfqwer1234、/wp-login.php、/administrator、/phpinfo.php 均 200 Home Page），排查必须用 /payment-guide/ 前缀，前缀下未知路由 404 且 Location 指向 https://www.offgamers.com/payment-guide/<path>/<country>/<currency>。
+- 前缀单段未知路由（/payment-guide/admin、/payment-guide/gii）回 500（应用异常），两段以上回 404；guide 页首次无会话 cookie 易 500，带 cookie 重试 200，属应用不稳定。
+- q 搜索参数服务端已 HTML 转义（' → &amp;#039;），SQLi/事件处理器载荷被 Akamai 403「Your IP is blocked」拦死。
+- 内联 JS 存在 q→jQuery HTML 的 DOM XSS sink（redirectUrl()），但 <img onerror>/<svg onload>/<details ontoggle>/<input onfocus>/<iframe src=javascript:> 及 %6f 混淆全部被 WAF 403，当前不可投递。
+- 静态资源 https://static.offgamers.com/payment-guide/asset20251024/ 为 S3，ListBucket 403。
+- 不要在此站重复投入后台/弱口令/配置泄露；若要继续，方向是 www.offgamers.com/payment-guide/ 同应用的 WAF 差异或 dev-payment-guide（dev 环境）。

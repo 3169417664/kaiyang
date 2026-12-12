@@ -1,0 +1,64 @@
+# 泄露 seamless token 会话劫持路线证否（GetSP StatusCode 102 判据）
+
+## 背景
+
+task#27 finding_id=196：从泄露数据集（github.com/andrewanddevin/chatbot，
+data/chat_history_curated.jsonl 的 hist_04676）发现一条 EsportsBet seamless 游戏入口 URL，
+携带会话 token（hex 串 + "x02" 网关后缀，原生宿主 esbseamlessx02.kzonlinegame.com，
+参数 parent=esportsbet.io）。宿主域在授权范围外零请求；改经域内同构网关
+sb.esportsbet.io 验证 token 有效性。
+
+## 机制（前端逆向证据）
+
+主站前端 main-bf21991.js 中，seamless URL 的 token 即 sb 网关
+POST /api/HomeV6/GetSP 的 body 参数 `Token`；响应中 `mu`/`lg` 字段为会员名/登录态，
+可作会话状态 oracle：mu/lg 空 = 无会话。
+
+## 判据（两发对照即可定性，任何同族泄露 token 通用）
+
+**① 基线（匿名态）——空 Token：**
+
+```
+POST https://sb.esportsbet.io/api/HomeV6/GetSP HTTP/1.1
+Content-Type: application/json
+
+{"Token":"","BrandId":1}
+```
+
+→ 200 `{"mi":4500,"mn":"X02SBSW",...,"StatusCode":100}`
+StatusCode=100 = 匿名档案基线（接口本身可达、无鉴权要求）。
+
+**② 带泄露 token 复测：**
+
+```
+POST https://sb.esportsbet.io/api/HomeV6/GetSP HTTP/1.1
+Content-Type: application/json
+
+{"Token":"<REDACTED:泄露token>","BrandId":1}
+```
+
+→ 200 同档案但 `StatusCode:102`，且 `mu`/`lg` 为空。
+StatusCode=102 = 后端拒绝该 token；mu/lg 空 = 无会话。
+**结论：token 已失效，会话劫持不成立。**
+
+决策规则：102 + mu/lg 空 = 死 token，放弃劫持/重放路线；
+只有 200 且 mu/lg 非空才是活会话（本例未出现）。发现任何「数据集/日志里的旧 token」
+都先做这两发对照，再决定要不要投入。
+
+## 出口与 geo-block 注意
+
+- sb.esportsbet.io：HK 出口（222.167.186.192，HKT）与 FR 出口（51.210.179.47，OVH）均 200 可通；
+- esb.esportsbet.io / esbdjt.esportsbet.io：HK 出口报 ERR 01-01-000、FR 出口报 ERR 08-01-000（geo-block）；
+- 打该站域内接口验证凭据，一律先选 sb 子域；esb/esbdjt 换地区出口再试；
+- token 原生宿主（*.kzonlinegame.com 族）授权范围外：只走域内同构网关对照，不碰宿主。
+
+## 失败时常见原因
+
+- 请求报 ERR 01-01-000 / 08-01-000：打错子域（esb/esbdjt 被 geo-block）→ 换 sb 子域；
+- StatusCode 恒 102：token 失效（本例即此），除非有更新鲜的泄露样本否则无意义；
+- 无 mu/lg 字段：BrandId 或 Token 参数名写错（前端 main-*.js 里核对参数名）。
+
+## 负面结论（2026-11-05 实测）
+
+泄露 token（完整值已脱敏）→ StatusCode 102 + mu/lg 空 → 已失效，会话劫持不成立；
+kzonlinegame.com 范围外零请求；对该样本此路线关闭，仅保留判据供后续新鲜 token 复测。

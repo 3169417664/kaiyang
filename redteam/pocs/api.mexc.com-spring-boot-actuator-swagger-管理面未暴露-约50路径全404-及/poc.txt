@@ -1,0 +1,15 @@
+测试路径（全部返回同一 30 字节 {"code":404,"msg":"Not Found"}，与随机路径 /asdfqwer1234 完全一致）：
+/actuator, /actuator/{health,liveness,readiness,env,heapdump,mappings,beans,gateway/routes,configprops,info,metrics,threaddump,loggers,scheduledtasks,httptrace,auditevents,jolokia,shutdown,refresh,restart,prometheus,conditions,flyway,liquibase,sbom,logfile,status}
+大小写/编码变体：/Actuator/health, /%61ctuator/health, //actuator/health, /./actuator/health, /actuator/health;.
+前缀变体：/api/actuator*, /management/actuator*, /api/v3/actuator*
+Swagger：/swagger-ui*, /v3/api-docs, /v2/api-docs, /doc.html, /swagger-resources, /webjars/springfox*
+对照：GET /api/v3/time → 200 {"serverTime":...}
+
+绕过测试：X-Original-URL / X-Rewrite-URL / X-Forwarded-Prefix 均无效（仍走正常路由）；/api/v3/..%2factuator%2fenv、/api/v3/..;/..;/actuator/env、class.module.classLoader.DefaultAssertionStatus=1 均被 Akamai WAF 403 Access Denied。
+
+绑定层新增观察（低危）：
+- 索引式参数名绕过字段级 NotEmpty/类型校验：/api/v3/avgPrice?symbol[0]=BTCUSDT、/api/v3/klines?limit[0]=abc → HTTP 200 {"code":999999,"msg":"internal error"}；加 Accept: text/html → HTTP 500 Whitelabel Error Page；/api/v3/depth?limit[0]=1 → 500 {"msg":"Internal error, please contact support"}。无堆栈原文。
+- 附加字段（userId/accountId/admin/isAdmin）被静默忽略，未见 mass assignment。
+- limit 参数由前置正则过滤器保护（code 700008, ^[0-9]{1,20}$），对重复/百分号编码生效。
+- Accept: application/xml → 406（无 XML 转换器，无 XXE 入口）。
+- 未鉴权 POST /api/v3/order、/api/v3/userDataStream → {"code":400,"msg":"api key required"}，无异常泄露。

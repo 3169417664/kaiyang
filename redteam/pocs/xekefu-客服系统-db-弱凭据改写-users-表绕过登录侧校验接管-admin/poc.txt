@@ -1,0 +1,6 @@
+条件：目标为 PHP 站，DB 凭据可写 users 表，且登录校验依赖库中字段（md5 无盐、expire_time 过期判定、last_login_ip 变化触发二级密码）。
+步骤：
+1) 经已有立足点（webshell / SQLi）连库：update users set password=md5('已知口令'), expire_time=date_add(now(), interval 365 day), last_login_ip='<当前出口IP>' where username='<目标用户>';
+2) 正常走登录接口拿 HttpOnly session_token（30 天）；
+3) 注意：访问受保护页需同时带 session_token + 完整 user_info cookie（+PHPSESSID），只带 session_token 会 302 回 /login。
+路由型后台（home/admin/*.php 有 FROM_ROUTER 直连 403 防护）经路由访问，如 /root/users、/root/systemlog。

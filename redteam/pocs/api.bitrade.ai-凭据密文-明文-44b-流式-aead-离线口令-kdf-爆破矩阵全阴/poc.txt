@@ -1,0 +1,10 @@
+产物：/opt/artex/data/tasks/7/i15923/{tester2.py,crack2.py,crack3.py,matrix.tsv,summary.md}
+
+用法（拿到 key 后一行判定）：
+cd /opt/artex/data/tasks/7/i15923 && python3 -c "import tester2; print(tester2.test(bytes.fromhex('<KEY_HEX>')))"
+命中返回 (layout_label, mode)，即可用同一 label 解真实受害密文。
+
+布局空间（264/样本）：SIZE_SETS = 所有 s+i+t=44, s∈{0,8,12,16,20,24,32}, i∈{8..32}, t∈{12,16}；对 ('S',s),('I',i),('T',t),('C',64) 做 24 种全排列。
+算法：AES-128/192/256-GCM（按 key 长度）、ChaCha20-Poly1305（32B key）、iv=16 时 AES-CTR/CFB/OFB 回退；AAD 试 None 与 binance_API_KEY/binanceApiInfo/apiCredentials/binance_SECRET_KEY。
+
+阴性价值：以后别再把「AES key = bitrade/bitradex/jasypt/changeme… ± 后缀 / sha256 / sha1² / md5² / HMAC / PBKDF2(it≤1e5)」当可穷举路线，直接去 JAR/actuator 配置里取 key。

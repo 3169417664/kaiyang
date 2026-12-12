@@ -1,0 +1,16 @@
+原理：openresty 墙页（title "One moment, please..."，约 12KB）内嵌一段 a0p/a0X 字符串数组混淆 JS。它在 DOMContentLoaded 后 setTimeout 1000ms 做浏览器指纹自检（webdriver / headless UA / plugins/mimeTypes 伪造 / language / outer 尺寸），全过则 XHR 通关，任一不过则构造隐藏 form GET 提交到 /z0f76a1d14fd21a8fb5fd0d03e0fdc3d3cedae52f，参数：wsidchk(数字指纹和)、pdata(encodeURIComponent(当前URL))、id(实例级恒定值)、ts(秒级时间戳)、cttl=0。
+
+步骤：
+1. curl 取墙页存文件（-A 真实 Chrome UA）。
+2. node 解混淆执行（附 solve.js 全文，核心：vm.createContext 沙箱，navigator 填 webdriver=undefined、plugins=[{}]、mimeTypes=[{}]、language/languages 非空，window.outerHeight/outerWidth 非 0，<REDACTED>/createElement 返回带 appendChild/submit 的桩元素，addEventListener 直接同步调回调，setTimeout(f,ms)=>f()，桩 form.submit 打印 action+参数串）。
+3. 输出形如 FORM_SUBMIT action=/z0f76a1d…?wsidchk=…&pdata=…&id=…&ts=…&cttl=0。
+4. curl 带 Chrome UA GET https://host:port/<challenge_path>?<参数> -c cookie.txt → 302 + Set-Cookie（通关 Cookie）。
+5. curl -b cookie.txt GET / → 真实后端页面。
+
+坑：ts 只在秒级窗口内有效，墙页每次响应都新解一次，不能复用旧参数（会 404）。三个口(2083/2087/2095/2096)共用同一挑战路径但 id 相同、wsidchk/ts 每次不同。穿墙 Cookie 记录在 jar 里对后续 POST /login/ 也有效。
+
+solve.js 关键片段：
+const sandbox = { window:{}, navigator:{userAgent:CHROME_UA, appVersion:..., plugins:[{}], mimeTypes:[{}], language:'en-US', languages:['en-US','en'], webdriver:undefined}, document:{getElementById:id=>mkEl(id), createElement:()=>mkEl(), addEventListener:(ev,cb)=>cb(), attachEvent:(ev,cb)=>cb()}, setTimeout:f=>f(), ... };
+sandbox.window=sandbox; sandbox.window.outerHeight=1000; sandbox.window.outerWidth=1920;
+mkEl: {children:[], style:{}, appendChild(c){this.children.push(c);return c}, submit(){console.log('FORM_SUBMIT action='+this.action+'?'+...)}}
+vm.runInContext(challengeJS, sandbox, {timeout:5000})

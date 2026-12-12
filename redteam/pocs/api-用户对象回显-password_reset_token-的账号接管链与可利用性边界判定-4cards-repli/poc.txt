@@ -1,0 +1,26 @@
+## 判据（命中即成立）
+1. POST /api/signup 的 200 响应用户对象里直接出现 `passwordResetToken`/`verificationCode` 字段（即使值为 null 也说明序列化无白名单）；
+2. 对自有账号 POST /api/forgot-password（哪怕返回 500）后，再 POST /api/signin，响应里出现非空 64-hex `passwordResetToken` + `passwordResetTokenExpiry`；
+3. POST /api/reset-password 只收 {token, password}，不校验邮箱/原密码/二次认证。
+
+## 四步自测链（≤6 请求，全部自有账号，无受害者）
+```
+① signup  → 200（拿到 emailVerified:true 的测试账号）
+② forgot-password → 常见 500（SMTP 坏但 token 已写库，勿被 500 骗过）
+③ signin  → 200 提取 passwordResetToken（若此处为空则链断，此漏洞仅是字段多余）
+④ reset-password {token, 新密码} → 200；⑤ 新密码 signin → 200；⑥ 旧密码 signin → 401
+```
+⑥ 与 ⑤ 都要看：只看 ④ 的 200 不够（有的实现改库但响应漂移，有的只响应成功不改库）。
+
+## 可利用性边界判定（写报告前必查）
+- ✅ 可利用 =「能读到目标账号 signin/auth/user 响应的一方」1h 内接管：XSS、前端/SDK 日志、HAR/抓包、共享终端。
+- ❌ 黑盒不可转化的常见死路（逐条实测排除后再下结论）：
+  a. 无跨用户读通道（登录态 A/B 差分全隔离）→ 不能枚举/读取他人 token；
+  b. 无缓存泄露（无 cookie 请求同 URL ×4 看是否 401 且无 age/x-cache）；
+  c. token 高熵随机（≥256bit）→ 不可爆破；
+  d. admin/后台走独立表独立会话 → users 行回显不触及管理面。
+- 若站点存在 users.isAdmin 字段回显，注意 isAdmin:true 账号可能反被用户面中间件拒绝（本靶实测如此），mass assignment 不等于 admin 会话。
+
+## 坑
+- 部署若在 Replit/GCP 边缘，响应可能串包漂移（signup 报"already registered"、reset 报"invalid"但实际成功）——成败判定必须用外侧验证（新密码登录/对象读回），不要信单次响应码。
+- forgot-password 的 500 是"已注册邮箱+SMTP 坏"特征，可当邮箱枚举 oracle（不存在邮箱返回 200 防枚举话术）。

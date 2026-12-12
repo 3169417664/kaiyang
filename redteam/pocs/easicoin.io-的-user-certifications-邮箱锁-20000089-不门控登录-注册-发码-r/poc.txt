@@ -1,0 +1,28 @@
+# 反面结论：easicoin user-certifications 邮箱锁不跨端点
+
+## 已实测（task#18 / intent 8756 / fact 9035）
+
+锁定 `lockprobe8756a@example.invalid`（user-certifications 连发 5 个错码，left_times 4→3→2→1→0，第 5 次 `{"code":20000089,"data":null,"message":"user login locked, please try again at 4 hours after"}`），随后同一邮箱：
+
+| 端点 | 响应 | 与全新未锁邮箱对照 |
+|---|---|---|
+| /user/public/v3/password-auth（×2） | 20000079 The account has not been registered. | 完全一致 |
+| /user/public/v3/password-auth-login | 20000101 params error! | 完全一致 |
+| /user/public/v3/register | 20007009 left_times=4 | 完全一致 |
+| /user/public/v3/email-code-send | 20006001 Invalid captcha | 完全一致 |
+| /user/public/v3/multi-code-send | 20000136 geetest verify error | 完全一致 |
+
+反向：register 把 `reglock8756b@example.invalid` 的计数打到 left_times=1 后，该邮箱在 user-certifications 上仍是 left_times=4 ⇒ 两套计数器独立。
+
+## 锁键归一化（user-certifications）
+
+- 大写变体 `LOCKPROBE8756A@EXAMPLE.INVALID` → 20000089（不敏感）
+- 首/尾空格变体 → 20000089（trim）
+- `+` 子地址 / 尾点 / 西里尔同形字符 → 各为 left_times=4（不同键）
+- 已锁响应 data=null；未锁 20007009 带 data{is_bind_email,is_bind_mobile,is_bind_gfa,vague_email,vague_mobile,reset_token,left_times}
+
+## 使用注意
+
+- 所有探针只用 @example.invalid；加密 POST ≥15s；IP 级限速 `20000135 Too many visits` 需 40-45s 退避后重试。
+- password-auth 对不存在账号先回 20000079，故「已注册账号是否受该锁影响」无受控账号时不可断言；建成受控账号后应复测。
+- 对真实用户邮箱施锁 = DoS，禁止批量使用。

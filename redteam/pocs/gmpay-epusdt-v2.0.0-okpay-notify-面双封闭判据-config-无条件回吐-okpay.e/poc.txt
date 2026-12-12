@@ -1,0 +1,42 @@
+## 结论
+GMPay (epusdt) v2.0.0 的 `/payments/okpay/v1/notify`（源码 router.go:88 零 middleware，okpay_service.go:262 验签通过后不查链直接调 OrderProcessing，是全代码唯一「免链上校验推进订单」路径）在本实例上**双封闭**，且给出了两条可复用的判据。
+
+## 判据一：config 无条件回吐 okpay 状态（4 发内定性）
+`GET /payments/gmpay/v1/config` → 200 / 544B，body 里 **无论 okpay 是否启用都完整输出**：
+```json
+{"status_code":200,"message":"success","data":{
+ "supported_assets":[{"network":"tron","display_name":"TRON","tokens":["USDT"]}],
+ "site":{...},"epay":{"default_token":"","default_currency":"cny","default_network":""},
+ "okpay":{"enabled":false,"allow_tokens":["USDT","TRX"]},
+ "version":"v2.0.0"},"request_id":"<uuid>"}
+```
+⇒ **1 发就能读出该实例 okpay 是否启用**，无需碰 notify。
+注意：不同请求的原始 md5 一定不同（body 内嵌随机 `request_id` uuid）；比对须先把 `"request_id":"<uuid>"` 正则归一化，归一化后同实例逐字节稳定（本实例 norm_len=488 / norm_md5=730964d922ceae45fbeb08c0c72ea147，跨 9 次采集零漂移）。仅比原始 md5 会误判为「有变化」。
+
+## 判据二：Caddy (method,path) 精确白名单先于 Go 路由（2 档响应指纹）
+| 档 | 指纹 | 含义 |
+|---|---|---|
+| 边缘吃掉 | `404 / 0B`，响应头仅 `server: Caddy` + `alt-svc` + `x-robots-tag` + `content-length: 0`，**无 via、无 x-request-id、无 content-type**，body md5 `d41d8cd98f00b204e9800998ecf8427e` | 请求未到 Go |
+| 应用层 | 带 `via: 1.1 Caddy` + **每次唯一的** `x-request-id` + `content-type: application/json` | 已进 Echo |
+
+判据成立必须有同批阳性对照，否则分不清「路径不存在」和「网络被墙」：
+- 阳性 A：`GET /payments/gmpay/v1/config` → 200/544B 带 via
+- 阳性 B：`POST /pay/submit-tx-hash/<不存在 trade_id>` 空体 → 400/129B 带 via（`{"status_code":10009,"message":"failed to parse request params"}`）
+- 阴性对照：`POST /payments/gmpay/v1/config`（无 POST 注册）与 `GET /payments/okpay/v1/notify` → 均 404/0B 无 via
+
+## 本实例实测（6 发，2026-11-13 17:26–17:28 GMT）
+1. `GET /payments/gmpay/v1/config` → 200/544B，`okpay.enabled=false`
+2. `POST /payments/okpay/v1/notify` body `{}` → 404/0B 无 via
+3. 同路径垃圾字段体（id/trade_id/amount/coin/status/sign 全假、不含有效 sign）→ 404/0B 无 via，与 2 逐字节同形（排除空体特判伪阴性）
+4. `POST /payments/gmpay/v1/config` `{}` → 404/0B 无 via（方法维阴性对照）
+5. `GET /payments/okpay/v1/notify` → 404/0B 无 via
+6. `POST /pay/submit-tx-hash/zzqprobe_*` `{}` → 400/129B **带 via + x-request-id**
+
+## 复用时怎么判
+- 拿到任意 GMPay 实例，先 1 发 config 读 `okpay.enabled`。`false` ⇒ 该实例 shop_id/shop_token 不存在，verifyOkPayNotify 四道门直接死，不必再投 notify。
+- `true` ⇒ 再投 1 发 notify 空体：**404/0B 无 via = Caddy 白名单没放行（封闭）**；**带 via 且非 2xx = 路由挂载、已进验签门**（此时记录文案作为门存在的证据）；**2xx 或业务 JSON = 零签名即可推进订单**（严重，立即停投按 finding 上报）。
+- 关键认知：Go 源码里注册了 ≠ 对外可达。GMPay 部署普遍前置 Caddy 且按 (method,path) 精确放行，源码清单只能当「候选集」，可达性必须靠 via/x-request-id 指纹实测。
+
+## 边界
+- 未构造任何有效 sign、未建单、未付款、未写状态。
+- 即便 admin 被拿下并 `PUT /admin/api/v1/settings` 翻 `okpay.enabled=true` + 填 shop_id/shop_token，仍须改 Caddy 站点块加白名单才能让 notify 真正可达 ⇒ 需要「admin + 目标文件系统」双层权限，单靠 admin 打不通这条免链推进路径。

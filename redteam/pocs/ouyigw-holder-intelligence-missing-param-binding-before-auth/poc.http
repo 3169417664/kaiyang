@@ -1,0 +1,171 @@
+# Spring 参数绑定先于鉴权：匿名可探测内部异常、参数名与方法签名
+
+## 一、入口
+- `GET https://www.ouyigw.kim/priapi/v1/holder-intelligence/cluster/following/list`（不带任何参数）
+- 返回：HTTP 200 / 133B
+  `{"code":500,"message":"internal server error: Required request parameter 'pageNum' for method parameter type Integer is not present"}`
+
+## 二、为什么这条有价值
+- 该文案是 Spring `MissingServletRequestParameterException` 的原文，**未做统一错误包装**；
+- 它证明：请求已进到 **参数绑定层**（controller 方法解析），也就是说**鉴权中间件没有在参数绑定之前拦住**；
+- 因此这条路径的"鉴权顺序"是可被探测的：后续若拿到合法 token / 或发现该族某个方法没有鉴权注解，就可直接打；
+- 同时泄露了内部参数名与类型（pageNum: Integer），可用于构造有效请求。
+
+## 三、复现与对照
+```bash
+H='https://www.ouyigw.kim'; UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+# ① 主判据：缺参即回内部异常（匿名）
+curl -sk --noproxy '*' -A "$UA" \
+  "$H/priapi/v1/holder-intelligence/cluster/following/list" -w '\n[%{http_code} %{size_download}]\n'
+
+# ② 补参后行为变化（判断是否继续深入业务层）
+curl -sk --noproxy '*' -A "$UA" \
+  "$H/priapi/v1/holder-intelligence/cluster/following/list?pageNum=1&pageSize=10" \
+  -w '\n[%{http_code} %{size_download}]\n'
+
+# ③ 邻近端点族对照（本实例结论：只回统一信封，不复现该泄露）
+for p in /priapi/v1/holder-intelligence/cluster/list \
+         /priapi/v1/holder-intelligence/holder/list \
+         /priapi/v1/holder-intelligence/cluster/following/count; do
+  curl -sk --noproxy '*' -A "$UA" -o /dev/null -w "$p %{http_code} %{size_download}\n" "$H$p"
+done
+
+# ④ 随机路径基线（排除"全站都回统一信封"）
+curl -sk --noproxy '*' -A "$UA" -o /dev/null -w '[rand] %{http_code} %{size_download}\n' \
+  "$H/priapi/v1/zzz-nonexistent-qa"
+```
+
+## 四、实测结论
+- 只有 `cluster/following/list` 缺参时回 Spring 原文异常（133B）；
+- 邻近端点族只返回规范化信封（不含内部异常）；
+- 说明该 handler 单独缺失异常包装，且鉴权顺序在该 handler 上被绕过/或该路径本就在白名单。
+
+## 五、判定标准
+1. 匿名（无 Authorization / 无 Cookie）请求缺参返回 Spring `MissingServletRequestParameterException` 原文；
+2. 补参后响应形态改变（进入下一层校验或业务）；
+3. 随机路径为统一信封，排除"全站错误页"。
+
+## 六、影响与边界
+- 泄露：内部参数名/类型、框架与错误处理实现细节；确认鉴权顺序缺陷（可作后续访问控制验证探测的入口判据）；
+- **未读取任何业务数据**，不构成数据泄露；
+- 定级 low。
+
+## 七、常见坑
+- 该站是克隆站，多处返回"运营方注入"的合法页面；必须用随机路径做统一信封基线，否则容易把"全站都这样"当成漏洞；
+- `www` 与裸域行为可能不同，先确认打的 vhost；
+- 走代理会命中缓存页导致样本失真。
+
+---
+
+## 八、同根因增量：三条写接口空体即穿过全部前置层（POST missing body）
+
+同族写接口对 Spring `MissingServletRequestBodyException`（"Required request body is missing"）同样不做统一包装，
+空 body 且不带任何凭据即可拿到 controller 全限定名与**完整方法签名**。
+
+### 8.1 请求（三条同型）
+```
+POST /priapi/v1/holder-intelligence/cluster/follow HTTP/1.1
+Host: www.ouyigw.kim
+User-Agent: <桌面 Chrome UA>
+Accept: application/json, text/plain, */*
+Origin: https://www.ouyigw.kim
+Referer: https://www.ouyigw.kim/
+Content-Type: application/json
+Content-Length: 0
+
+(空 body，无 Authorization / 无 Cookie)
+```
+`/cluster/unfollow`、`/cluster/change-name` 完全同型，仅改路径。
+
+### 8.2 实测响应（全部 HTTP 200）
+```
+[follow 200 289B]
+{"code":500,"message":"internal server error: Required request body is missing: public com.okcoin.commons.support.model.ResponseResult<?> com.oklink.blockchain.intelligence.rest.controller.ClusterController.followCluster(com.oklink.blockchain.intelligence.rest.common.FollowClusterParam)"}
+
+[unfollow 200 293B]
+{"code":500,"message":"internal server error: Required request body is missing: public com.okcoin.commons.support.model.ResponseResult<?> com.oklink.blockchain.intelligence.rest.controller.ClusterController.unfollowCluster(com.oklink.blockchain.intelligence.rest.common.UnfollowClusterParam)"}
+
+[change-name 200 283B]
+{"code":500,"message":"internal server error: Required request body is missing: public com.okcoin.commons.support.model.ResponseResult<?> com.oklink.blockchain.intelligence.rest.controller.ClusterController.changeName(com.oklink.blockchain.intelligence.rest.common.ChangeNameParam)"}
+```
+
+### 8.3 泄露要素
+- controller 全限定名：`com.oklink.blockchain.intelligence.rest.controller.ClusterController`
+- 参数类全限定名：`com.oklink.blockchain.intelligence.rest.common.{FollowClusterParam,UnfollowClusterParam,ChangeNameParam}`
+- 返回类型：`com.okcoin.commons.support.model.ResponseResult`
+- 内部包根：`com.oklink` / `com.okcoin.commons.support`
+
+### 8.4 判据与证伪条件
+- **成立**：空体（`Content-Length: 0`，无任何业务参数、无凭据）返回 200 且响应体含 `Required request body is missing` + 上述方法签名 → 请求已穿过全部前置层（网关/WAF/鉴权拦截器）到达 Spring 参数绑定层。
+- **证伪**：任一接口在空体时返回 `401` / 108B 无体 / `{"code":401,...}` 登录门 → "无前置鉴权拦截器"这一步不成立，本条降级为普通报错信息泄露。
+- **基线**：仍须先跑随机路径统一信封对照（见第三节 ④），排除全站兜底同形。
+
+### 8.5 复现要点
+- Python `requests(trust_env=False)` 或 `curl --noproxy '*'` 直连，**走代理会假阴性**；
+- 串行间隔 ≥5.2s（本靶全程 3 发、总时长 ≥5.2s，避免限速误判）；
+- 只发空体，**不要提交任何业务参数**。
+
+### 8.6 边界（重要）
+- 本轮仅做空体门禁，**未提交业务参数、未写入任何数据**；
+- 三条写接口在补齐参数后是否存在"零凭据写入 / 访问控制验证写"属**未验证面**，需单独授权后再验；
+- 与第七节的 GET 缺参形态属同一根因（全局异常处理器不兜底 Spring MVC 绑定/缺参异常，以 HTTP 200 信封直吐异常原文），本条是该根因在写接口上的增量证据。
+
+---
+
+## 九、同根因增量：GET /cluster/info 缺参链式吐形参名 + 类型（2026-11-13 新增）
+
+同一 `cluster` 族的**读接口**同样不做包装，且异常发生在任何 wallet/JWT 校验之前。
+特点是**参数表可被错误驱动逐条枚举**：按报错提示补一个参数，就吐出下一个。
+
+### 9.1 三次请求（零凭据，串行 ≥5s，`curl --noproxy '*'`）
+
+```
+# ① 缺全部参数 → 吐第一个形参名与类型
+GET /priapi/v1/holder-intelligence/cluster/info HTTP/2
+Host: www.ouyigw.kim
+User-Agent: <桌面 Chrome UA>
+Accept: */*
+```
+→ `HTTP/2 200 / content-type: application/json / 133B`
+```json
+{"code":500,"message":"internal server error: Required request parameter 'chainId' for method parameter type Integer is not present"}
+```
+
+```
+# ② 补 chainId → 吐第二个形参名与类型
+GET /priapi/v1/holder-intelligence/cluster/info?chainId=1 HTTP/2
+```
+→ `HTTP/2 200 / 137B`
+```json
+{"code":500,"message":"internal server error: Required request parameter 'tokenAddress' for method parameter type String is not present"}
+```
+
+```
+# ③ 补全两参 → 业务正常出数（证明前两步 500 仅为缺参，不是接口坏）
+GET /priapi/v1/holder-intelligence/cluster/info?chainId=1&tokenAddress=0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 HTTP/2
+```
+→ `HTTP/2 200 / 81932B`
+```json
+{"code":0,"msg":"success","data":{"chain":"1","tokenAddress":"0xa0b8...","tokenName":"USD Coin","clusterConcentration":"Low",...}}
+```
+
+### 9.2 判据
+- **成立**：缺参时 HTTP 状态是 **200**（业务信封）而 `message` 里是 Spring `MissingServletRequestParameterException` 原文，且**逐字**给出内部方法形参名与 Java 类型（`chainId`: Integer、`tokenAddress`: String）；
+- **参数表可枚举**：按上一条报错补参，能稳定拿到下一个形参名，形成"错误驱动的参数枚举"；
+- **链式闭合**：补全参数后返回 `code:0` + 正常业务数据，证明前两步的 500 纯粹来自缺参（不是 handler 崩溃、不是接口不存在）；
+- **鉴权顺序**：异常发生在任何 wallet/JWT 校验之前 ⇒ 该 handler 前置无鉴权拦截器。
+
+### 9.3 与官方实现的关系（定性提示）
+同参数打上游官方同类站点，返回**同一 sha16、逐值 diff=0** ⇒ 该异常口径是镜像透传的官方实现，不是运营方自研层新增的缺陷。
+这解释了为什么该族多个接口的行为高度一致，也意味着：**换站复用这条判据时，优先假设"官方实现即如此"，直接在 /priapi/v1/ 前缀下扫同类 cluster/holder 读接口**。
+
+### 9.4 泄露边界（不超卖）
+- 泄露：内部形参名（`chainId`/`tokenAddress`/`pageNum`）、Java 形参类型（Integer/String）、框架栈（Spring MVC + `com.oklink` / `com.okcoin.commons.support` 包名）；
+- **不泄露**：无栈帧、无内部主机名、无数据库连接串、无业务数据；
+- 定级 low（与第八节写接口形态同族，报告侧可按同根因合并为一条）。
+
+### 9.5 常见坑
+- 只看第一发 133B 就下结论"接口坏了" — 必须按报错补参走到 `code:0`，才能证明是缺参而非故障；
+- 补参后返回体积骤增（133B → 81KB）时要停手：已进入业务取数，不要继续加大枚举；
+- 该族有风控，串行 ≥5s；并发会被限速导致判据不稳。

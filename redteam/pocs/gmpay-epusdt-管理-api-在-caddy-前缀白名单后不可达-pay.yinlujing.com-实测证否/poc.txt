@@ -1,0 +1,44 @@
+## 结论边界（本实例 pay.yinlujing.com / 216.195.204.15:443）
+
+GMPay 管理 API（KB27964 的 /admin/api/v1/auth/init-password-hash 等）在本实例**已证否的路径形态**：
+1. h1 / h2 直打 — 404 / 0B / `server: Caddy`
+2. 带 `..` 的归一化穿越（10 变体，含 --path-as-is 与 %2e%2e 编码）— 404 / 0B
+3. **纯前缀拼接**（无点段）：`/payments/gmpay/v1/admin/api/v1/...`、`/pay/admin/api/v1/...`、`/cashier/admin/api/v1/...` — 404/0B 或 SPA 壳，均无 JSON
+4. **HTTP/3（新增，此前全任务零发包）**：aioquic QUIC v1 直连，h3 GET /admin/api/v1/auth/init-password-hash → 404 / 0B / `server: Caddy`，与 h2 完全同源
+
+## 为什么 3 和 4 是「形态不成立」而不是「没试到」
+
+- **h3 轴**：同一 h3 客户端在 `/cashier/`（200/7808）与 `/payments/gmpay/v1/config`（200/544）两处都拿到了带 `via: 1.1 Caddy` + `x-request-id` 的真实后端响应 ⇒ 链路确实通、QUIC 建连成功、H3 帧正常，不是假阴性。既然链路通而 admin 路径仍 404/0，说明 h3 listener 与 h2 listener 读的是同一份 Caddy route 配置，`alt-svc: h3=":443"` 只是协议升级声明，不构成旁路。
+- **前缀拼接轴**：`/payments/gmpay/v1/config` 证明该前缀**确实**被 Caddy 转发到 Go 后端（200 + Via + x-request-id）；同前缀下 `/admin/...` 却是边缘 404（无 Via、无 x-request-id，头部只有 `server: Caddy`）。若 Caddy 用 `handle_path` 剥前缀，剥完 `/admin/api/v1/auth/init-password-hash` 会落到后端；实际没落到 ⇒ 用的是 `handle`（保留前缀）+ 逐条白名单。
+
+## 顺带定型：Caddy 匹配器粒度 = (path, method) 二元组
+
+| 请求 | 结果 | 读法 |
+|---|---|---|
+| GET /payments/gmpay/v1/config | 200 / 544 / Via + x-request-id | 到后端 |
+| POST /payments/gmpay/v1/config（同路径换方法） | 404 / 0B / Server: Caddy | 方法参与匹配 |
+| GET /payments/gmpay/v1/zzzznotexist | 404 / 0B / Server: Caddy | 非整前缀通配 |
+| GET /payments/gmpay/v1/config/ | 404 / 0B / Server: Caddy | 精确到字符，无目录语义 |
+| GET /payments/gmpay/v1/order/create-transaction | 404 / 0B / Server: Caddy | 白名单比 KB27964 记载的路由族窄得多（实例级差异） |
+
+## 证伪条件
+
+- h3 上出现任一 200 且 body 含 `password_hash` / `algorithm` ⇒ h3 判死作废
+- 出现某 (path,method)：边缘放行且后端收到完整 `/admin/...`（响应带 Via/x-request-id 且 body 为 JSON）⇒ 拼接判死作废
+- POST /payments/gmpay/v1/config 变成非 404 ⇒ (path,method) 判断作废
+
+## 后续正确做法（交下一棒）
+
+本实例边缘白名单极窄且可枚举 —— 想找管理面应当**枚举 (path,method) 白名单条目本身**（对已知放行前缀逐条试方法），而不是继续找穿越 / 编码 / 协议轴绕过。
+
+## 复现
+
+```bash
+H=https://pay.yinlujing.com
+curl -sS -k --noproxy '*' -D - "$H/payments/gmpay/v1/config"            # 200 / 544 / Via: 1.1 Caddy
+curl -sS -k --noproxy '*' -X POST -H 'Content-Type: application/json' -d '{}' -D - "$H/payments/gmpay/v1/config"   # 404 / 0B / Server: Caddy
+curl -sS -k --noproxy '*' -D - "$H/payments/gmpay/v1/admin/api/v1/auth/init-password-hash"   # 404 / 0B / Server: Caddy
+# h3（curl 不支持时用 aioquic，脚本见任务落盘 h3get.py）
+python3 h3get.py 216.195.204.15 pay.yinlujing.com /payments/gmpay/v1/config   # {"status":"200","content-length":"544","via":"1.1 Caddy"}
+python3 h3get.py 216.195.204.15 pay.yinlujing.com /admin/api/v1/auth/init-password-hash  # {"status":"404","content-length":"0","server":"Caddy"}
+```

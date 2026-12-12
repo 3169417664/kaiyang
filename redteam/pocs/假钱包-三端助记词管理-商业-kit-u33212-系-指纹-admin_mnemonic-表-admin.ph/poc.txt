@@ -1,0 +1,22 @@
+## 识别指纹（看到任一组即可怀疑同类 kit）
+- 目录/文件：public/imapi.php、public/admin.php、public/install.php、public/install.lock、public/dingshi.txt；ThinkPHP6 + Layui。
+- 收信参数：GET `pri`(助记词) / `type`(1=?,2=?,3=?) / `e`(代理 eid)；或 POST `code`/`address`/`type`/`domain`（app/index/controller/Api::getkey）。
+- 响应特征：GET /api/tpv5.php 恒 200/55B JSON "Only POST method allowed"（另一新版接收器）；mm.php/jkkey 为 200/0B 或 200/3B "ok"。
+
+## 数据落点
+- MySQL 表 `admin_mnemonic`：ip,address,mnemonic,prikey,type,qudao,eid,usdt,gas,show,create_time。
+- 默认 DB 配置（安装 SQL/样例 dump）：host=127.0.0.1，database=username=password=`u33212`。
+- 后台管理表 `admin_admin`；wswswswadad.sql 默认管理员 admin，password 存 substr(md5(明文),3,-3)，样本值 adc3949ba59abbe56e057f20f8 = 明文 123456。
+- 硬编码 Google 2FA secret `7IJS25DY4ROPQLZ2`，config web.login_google=0（默认关闭）；login_captcha=0（默认关验证码）。
+
+## 入口
+- 后台：/admin.php，登录 /admin.php/login/index（POST username/password/verify）。
+- 安装：/install.php，装完生成 /install.lock。
+- 收信/前台 API：/index/api/getkey、/index/api/save；独立收信脚本 /public/imapi.php。
+- 本 kit 收信后推 Telegram bot 5270260827:AAEAdecVieWfOr1dRH-u-KNVTZ57wOHp7_o（chat 2015206225、-1001708734858），地址生成走 http://103.145.72.230:3000/；这两项是卖家基础设施，非目标。
+- 卖家标识：Telegram @u33212（源码注释、压缩包口令、DB 名一致）。
+
+## 取证方法（分卷 AES 包）
+- GitHub 分卷 .z01/.z02/.z03 + .zip 为 WinZip AES-256（local header method=99, flag&1）；各卷 local-header offset 从 0 重算（volN 加 N*卷大小）。
+- 解法：顺序遍历 local header 建真实偏移表 → 回填 ZipInfo.header_offset → pyzipper(pwd=README 口令) 读取。
+- 注意：本 kit 与目标 abifgg 那套（mm.php/im.php/tpv2/4/5，trim 行号 40/43/47）**文件不同源**，只是同卖家产品谱系，路径/口令不可直接当目标事实。

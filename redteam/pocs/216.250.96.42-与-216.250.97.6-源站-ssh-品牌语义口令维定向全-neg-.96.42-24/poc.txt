@@ -1,0 +1,8 @@
+# 会话要点
+1) 通道复核 .96.42：sshpass -e ssh -v -o PreferredAuthentications=password -o PubkeyAuthentication=no root@216.250.96.42
+   -> remote software version OpenSSH_8.9p1 Ubuntu-3ubuntu0.18；Next authentication method: password；Permission denied (publickey,password) rc=255
+2) .96.42 候选（pws3 行号）：Mm555.co(232) mm555.co(587) MM555@2024(229) Mm555@2024(236) Mm555.co@123(233) MM555123456(218) Aa123456(103) a12345678(257) bitop123(407) booan@2026(445)
+   用户名轮转 root→bitop→booan→ubuntu，Pass A 10 发 + Pass B 14 发覆盖其余用户名，间隔 12~18s，每组合一次零重试 -> 24/24 DENIED_PWDLAYER
+3) .97.6 补投（避开 #3527 已投 xy8@*/30107071*/wuh5@*/nmchk6@123/mp555@*/XY8@2024/mp555123456）：root/Mm555.co、root/a12345678、root/Aa123456、bitop/bitop123、booan/booan@2026、ubuntu/mm555.co -> 6/6 DENIED_PWDLAYER
+4) 判据提示：rc=255 不足以证明口令被比对，必须以 -v stderr 含 'Next authentication method: password' 为 pwd_layer=1 判据；'Too many authentication failures'/MaxStartups 断连为限额伪装。
+5) 结论：SSH 系统层账号与业务品牌/源码泄露口令零复用；两机 root 只剩管理后台 /System/SysConfig（MSSQL 串，1433 仅本机可达）与 authorized_keys 私钥泄露两条路。

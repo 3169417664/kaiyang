@@ -1,0 +1,15 @@
+# FameEX HiChat 身份链实测（task#14 i2583）
+
+## 端点
+- GET  /fe-ex-api/exchange-web-api/hichat/check_user_status/{gToken}
+- POST /fe-ex-api/exchange-web-api/hichat/bind_existing_account
+- POST /fe-ex-api/exchange-web-api/hichat/register_and_bind
+（appapi.fameex.com 同路径镜像同样行为；/hichat/ 下其它路径全部 403 白名单）
+
+## 关键结论
+1) X-Sign 可选：不带 X-Time/X-Sign 直连业务层（源站裸 curl 同样 200）。带 X-Time 时签名须覆盖 body 参数名；path 参数 gToken 不得进签名（否则 401 100155）。app_key 前端公开，签名非访问控制。
+2) check_user_status：登录会话校验先于 gToken，匿名一律 200 {"code":"10021","msg":"Your login session has expired."}。gToken 取值 abc/32hex/UUID/毫秒/伪造JWT/1000字符、Query 式、换 Exchange-Client、伪造 Exchange-Token/Authorization 均无差异；路径留空→应用层 403。无掩码/uid/绑定状态泄露，无格式或相邻猜解 oracle。
+3) register_and_bind：grantToken 服务端强校验且最先执行——随机/uuid/base64/jwt形/数字/300字符/空/省略/null 全 10021 "Invalid or expired grant token"；0/true→10001 System error。body 的 email/password/authCode/emailCode/geetest/invitedCode 及已注册邮箱均不改变结果，客户端字段不被信任，无“无码建号”。
+4) bind_existing_account：emailCode 非空（任意值）→100090 "Invalid email verification code"；grantToken 随机/空/省略/0、email 已注册或不存在、追加 uid/providerId、缺 password 全无差别；mobileCode 非空→100090 "Invalid SMS verification code"；emailCode 空→160002；连续 8 次错码无锁定/无 429。即验证码校验先于 grantToken，且该阶段不泄露账号存在性。
+5) 未测分支：有效 gToken/grantToken 仅由第三方 www.hailiao.info OAuth 签发（不在授权范围），且本任务无 FameEX 登录账号，故已登录分支与有效 token 分支未验证——不得据此判断“有效 token 时也安全”。
+6) 线索：login_in payload schema 含 hichatToken 字段；bind 的校验顺序+错码无锁定暗示若存在发码至任意邮箱且不绑会话的端点，可能绕过 grantToken，需先找发码端点。

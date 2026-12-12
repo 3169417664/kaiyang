@@ -1,0 +1,2 @@
+浏览器实测：admin2.giftcash.com → Sign In → login.giftcash.com/sign-in（canary3539@giftcash.com/口令）→ 回 /logtoCallBack → 后台菜单 Orders/Payouts/Procurement/Inventory 正常渲染，localStorage gc-session-token-admin2；后端 getPermissionsForResource=54 条、users count=289676。
+关键响应：{"gcTokenPayload":{"name":"gc-session-token-admin2","value":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyZWFsbSI6ImFkbWluMiIsInVzZXJJZCI6MjkwOTMz..."}}（201）

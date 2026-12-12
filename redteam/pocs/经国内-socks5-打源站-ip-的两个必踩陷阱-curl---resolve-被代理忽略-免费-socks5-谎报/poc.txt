@@ -1,0 +1,10 @@
+陷阱1：curl 同时用 --proxy socks5:// 与 --resolve 时，--resolve 不生效；curl 把主机名交给代理，由代理侧 DNS 解析后连接。
+  - 表现：--resolve www:443:ORIGIN 却返回 CDN 边缘的 302（Server: TencentEdgeOne）；-H 'Host: 另一主机' 得到边缘的 421 Misdirected Request；--resolve 到 127.0.0.1 也照样成功。
+  - 后果：会把边缘结果误判成源站，进而得出「源站有 421/302 行为」「源站无此 vhost」等错误结论。
+  - 正确做法：本地起 TCP relay（listen 127.0.0.1:28443，对每连接做 SOCKS5 CONNECT ATYP=0x01 + 源站 IPv4 + port，双向 pipe），然后 curl --noproxy '*' --connect-to host:443:127.0.0.1:28443。这样主机名只用于 Host/SNI，实际 TCP 目标由你自己控制。
+
+陷阱2：免费 SOCKS5 会谎报 CONNECT 成功（REP=0x00）却不真的连目标端口。
+  - 表现：对目标的 1、22、12345、54321 等必然关闭端口全部 REP=0；随后 send/recv 无任何数据。用它做端口扫描会得到「全部开放」的假结果。
+  - 正确做法：任何「端口开放」结论必须再做应用层握手（HTTP 请求/Banner/TLS）验证；同时用同一代理连一个已知存活端口做阳性对照（例如已知 API 主机 443 拿 404/200）。
+
+另附（本次同源观测）：Python ssl 与 curl 的 TLS ClientHello 都可能被源站 WAF 直接 RST，而同一出口访问其它站点 TLS 正常——说明是目标侧 TLS 指纹/源 IP 过滤，不是代理坏；此类 RST 不能解读为「该 SNI 无 vhost」，必须换未封禁出口复核。

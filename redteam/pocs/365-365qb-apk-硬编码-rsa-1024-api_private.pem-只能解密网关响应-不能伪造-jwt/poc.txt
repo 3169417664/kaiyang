@@ -1,0 +1,15 @@
+## 信封构造（365 App 网关）
+内层 JSON: {"method":"GET","path":"/auth/policy/getVersion","data":null,"contentType":"application/json","params":null,"timestamp":<ms>,"token":"","uid":"<uuid>","platform":"android"}
+URL 编码后按 117 字节分块 RSA/ECB/PKCS1Padding（用 api_public.pem）
+POST https://aaa.cichhhtx.cc/<32位大写hex GUID>
+头: encrypt_router: <路径首段>  encrypt_version: 1.0
+响应 base64 按 128 字节分块用 api_private.pem 解密 → URLDecode
+
+## 关键判定
+- 若 private 与 public 模数不同 → 私钥是“响应解密”半边，服务端不持有，无法伪造请求签名/JWT。
+- 用该私钥签 RS256 打网关：401 {"code":500,"message":"访问令牌不合法"}，与伪造 token 逐字相同。
+- 信封内层 token 字段可让网关跳过 Authorization 头校验（能到业务服务），但服务端 Spring Security 依旧 401。
+- HS256 以 key 材料（DER/PEM/modulus）作 secret 全部 401。
+
+## 结论
+仅机密性控制失效（信息泄露），不构成认证绕过。别再在这把私钥上做 JWT 伪造。

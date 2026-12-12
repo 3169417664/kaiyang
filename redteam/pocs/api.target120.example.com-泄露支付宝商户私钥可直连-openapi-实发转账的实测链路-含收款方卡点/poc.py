@@ -1,0 +1,1 @@
+见 usage。关键枚举来自官方 SDK 4.40.1067：identity_type ∈ ALIPAY_USER_ID/ALIPAY_LOGON_ID(需 name)/ALIPAY_OPEN_ID/EXPRESS_DC_STFA/BANKCARD_ACCOUNT；BANKCARD_ACCOUNT 需 bankcard_ext_info{inst_name,inst_province,inst_city,inst_branch_name,bank_code,account_type}。product_code=TRANS_ACCOUNT_NO_PWD，trans_amount 最小 0.1。

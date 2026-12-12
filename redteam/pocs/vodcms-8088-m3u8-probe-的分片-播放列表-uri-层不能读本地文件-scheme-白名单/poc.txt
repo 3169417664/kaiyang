@@ -1,0 +1,17 @@
+# 阴性情报：VodCMS m3u8-probe 分片 URI 层读本地文件
+
+## 结论
+- playlist 层：`POST /admin-api/v1/m3u8-probe/analyze {"url":...}` 的 url **仅接受 http(s)**，`file:///etc/passwd` → `{"code":1,"msg":"invalid http(s) play url"}`。
+- 分片层：playlist 内 segment URI 支持 http(s) 任意主机，但 `file:///etc/passwd`、`file:/etc/passwd`、`FILE:///etc/passwd` 抓取均 0 字节；再用 `/ts?u=<该分片>` 取值时服务端明确报
+  `{"code":1,"msg":"fetch segment failed: invalid URI scheme file"}`（scheme 归一后按 http/https 白名单校验，大小写不能绕过）。
+- 路径穿越：`../../../../../etc/passwd`、`/etc/passwd`、`//etc/passwd` 均被按 playlist 的 http 基址解析成 `http://<host>:8088/...` 的 HTTP 请求，不是本地路径；`/ts` 回 `fetch segment HTTP 400`，直连 nginx 同路径（含 `%2f` 编码）均 `400 Bad Request`，无文件内容。
+- 重定向：分片抓取会跟随 302 到 http(s)（302→http://127.0.0.1:18089/ 得 1772B），但 302→`file:///etc/passwd` 不被取到内容（0 字节 / analyze 回 `playlist has no segments`）。
+
+## 附带更正
+`/admin-api/v1/m3u8-probe/{sid}/ts?u=` **不是**「任意 URL 回显」：u 必须是该 session 已登记过的分片 URI，同主机但非会话分片的 URL 回 `{"code":1,"msg":"非法分片地址"}`。因此它读取的仍然是「你自己写进 playlist 的 http(s) URL」（如 127.0.0.1:18089 内网面），不能直接读任意 URL。
+
+## 正控（用于判别阴性真伪）
+自建 HTTP 服务放 playlist（分片 http://<canary>/seg.bin）→ analyze 回 firstTsBytes=27 + canary 日志收到目标源 IP 的 GET；`/ts?u=http://<canary>/seg.bin` → 200 video/mp2t 27B 逐字节一致。
+
+## 复用建议
+若目标是读 application.yml/JWT 密钥，不要走 m3u8-probe 的 file URI；改走能拿源码/配置泄露、内网 HTTP 管理面（OpsDesk 18089 等）或 DB 直连的方向。

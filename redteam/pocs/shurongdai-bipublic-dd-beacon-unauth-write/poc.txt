@@ -1,0 +1,10 @@
+直连方法（已验证，2026-11-11 本机）：
+curl -sk --noproxy '*' --resolve bipublic.shurongdai.cn:443:103.41.0.227 \
+  -X POST -H "Content-Type: application/json" \
+  -d '{"appId":"17","event":"test","data":{"uid":"94202140"}}' \
+  https://bipublic.shurongdai.cn/public/dd/collection.gif
+→ HTTP 200 {"status":"ok"}
+对照：-d '{"bogus":1}' → 400 {"status":"error"}（缺少 appId/event 字段时拒绝，说明协议要求字段存在即可）
+WAF 入口 120.133.61.170 同路径 → 创宇盾 m5 403 域名级拦截（须绕 WAF 才可达）。
+GET /go/dd/collection.gif → 401 Basic realm="Authorization Required"（Server: BrWeb），未测破。
+允许方法：POST, OPTIONS（GET → 405）。

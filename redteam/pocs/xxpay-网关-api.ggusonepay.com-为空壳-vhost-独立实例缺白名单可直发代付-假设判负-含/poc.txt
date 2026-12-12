@@ -1,0 +1,20 @@
+## 结论（2026-11-11 实测，任务 #77 / intent 24238）
+
+**api.ggusonepay.com 不是独立网关实例，是同一 nginx 集群上的空壳 vhost。** "缺 IP 白名单的独立实例可直发代付"这条假设已证否，不要再走。
+
+## DNS 拓扑
+- ggusonepay-1784683977.us-west-1.elb.amazonaws.com → 52.52.202.156 / 54.176.146.78
+  - 绑 api./www./bo./cashier./plumelog./activemq.ggusonepay.com（全部同 ELB）
+- cashbtcpayin-1330893252.us-west-1.elb.amazonaws.com → 54.67.2.207 / 50.18.71.114
+  - 绑 api./www.cashbtcpayin.com
+- **两套 ELB 后是同一组 nginx vhost 集群**：从任一 ELB 入口以任意 SNI 进入，vhost 行为字节级一致（api.cashbtcpayin.com→Spring Boot、www.*→SPA、bo.ggusonepay.com→后台 SPA、api.ggusonepay.com→nginx 默认页）。入口 ELB 冗余不构成新攻击面。
+
+## 判负证据（复现）
+- `curl https://api.ggusonepay.com/v3/api-docs` → 404 564B **nginx/1.24.0 (Ubuntu) 原生错误页**
+- 同样 nginx 404：/actuator、/actuator/health、/druid/basic.json、/api/transfer/create、/api/transfer/inner/channelRepair、/api/transfer/channelRepair、/api/linked/{orderNo}（443 与 80 一致）
+- 对照：www.ggusonepay.com /api/linked/T2026110621376B49365 → 200 "Closed of trade"；api.cashbtcpayin.com /v3/api-docs → 200 50495B JSON
+- 端口：两 cashbtcpayin ELB IP 真实开放仅 80/443；8080/8443/8081 与随机端口一样 https rc=35 / 代理 502。naabu 报全端口开放是本机 mihomo TUN 假接受，结果作废（凡经该 TUN 的 SYN 扫描均如此）。
+
+## 顺带修正
+- www.ggusonepay.com vhost 上 /v3/api-docs、/actuator、/druid 走 SPA fallback（200 483B index.html）——这些暴露面**只在 api.cashbtcpayin.com vhost**。
+- www.ggusonepay.com /api/transfer/create 过期 timestamp → code13 TIMESTAMP ERROR（时间戳校验先于 IP 白名单/验签）。

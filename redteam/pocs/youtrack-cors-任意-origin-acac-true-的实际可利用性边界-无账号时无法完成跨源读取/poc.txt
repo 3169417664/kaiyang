@@ -1,0 +1,14 @@
+## 结论
+- CORS 配置缺陷（任意 Origin 逐字反射 + `Access-Control-Allow-Credentials: true` + 预检放行 `authorization,x-csrf-token` + 无 `Vary: Origin`）在 YouTrack 2026.2 的 `/api/*` 全命名空间成立，且发生在鉴权之前。
+- 真实跨源读取的硬前置：受害浏览器有 YouTrack 会话 Cookie 且 `SameSite=None`（Lax/Strict 下普通跨站 fetch 不带 Cookie）。
+- 若无有效账号/凭据，则无法观测会话 Cookie 属性，也无法完成利用：
+  - `POST /hub/api/rest/oauth2/interactive/register` → 303 `message=hub-auth-registration-disabled`（自助注册关闭）
+  - 登录失败、restore、OAuth 授权、以及 `/`、`/api/config`、`/api/users/me`、`/api/projects`、`/api/issues`、`/api/fields`、`/api/issue`、`/hub/`、`/hub/auth/login` 全部无 `Set-Cookie`（cookie jar 为空）
+  - 同一用户名 3 次失败锁 24~30 分钟，不能靠弱口令小样本建立会话
+- 补充：SameSite 按 registrable domain 计算，若同主体其它子域（本例 `*.safe.trade`）存在可执行 JS 的内容（XSS/用户可控内容/子域接管），则可被同站攻击者利用；需要另行确认该前置。
+
+## 验证要点
+1. 必须有 `--noproxy '*'` 且使用 Chrome UA：默认 curl UA 会被 Cloudflare 403 `you have been blocked`。
+2. 401 响应同样带 ACAO/ACAC，说明 CORS 过滤器在鉴权前执行。
+3. 不要为了拿会话去喷洒口令：3 次即锁，会破坏真实入口并延长锁定。
+4. 若后续获得任一会话 Cookie，直接 `GET /api/users/me` 与 `/api/issues?fields=id,summary` 带 Origin 复测即可完成取证。

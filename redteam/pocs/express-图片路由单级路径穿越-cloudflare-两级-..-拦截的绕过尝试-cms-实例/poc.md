@@ -1,0 +1,12 @@
+## 实测记录（cms.dexscreener.com / cms.dexscreener.dev）
+- GET /images/..%2fpackage.json → 200 25B {"type":"commonjs"}，etag W/"19-1a1ea789b18"，last-modified 2026-11-17 17:05。
+- GET /images/..%2ffavicon.png → 200 1858B image/png。
+- GET /images/..%2fassets → 301 /images/..%2Fassets/（目录存在）。
+- GET /images/---E2lxYKViMSCTt（合法 id）→ 200 image/jpeg 5307B，说明路由以图片目录为根、..%2f 逃逸一级。
+- 两级 ../.. 全部被拦：
+  - 原始 /..%2f..%2f、%2e%2e%2f..、..%2f%2e%2e%2f、.%2e/%2e%2e、%2e./%2e./、//images//..%2f..%2f、尾 %20/%3f/%00 → 400（155B Cloudflare 页）
+  - ..%252f..%252f / %252e%252e%252f → 404（单次 decode，无双解码）
+  - ..%c0%ae.. → 过 CF，源站 400（780B Express Error，decodeURIComponent URIError）
+  - ..%5c..%5c → 过 CF，源站 404（Linux 把 \ 当字面量；顺带判定源站 Linux）
+- 根目录枚举 45 个常见文件全 404；/assets/*、/favicon.png、/robots.txt、/index.html 直连均 302 到 Cloudflare Access。
+- 结论：只读、低危，能力上限=build 根已知文件；无写入/执行/会话面。

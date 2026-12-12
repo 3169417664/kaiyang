@@ -1,0 +1,21 @@
+# 端点级限次矩阵（实测，www.easicoin.io，BetterBit 系）
+
+全部为匿名 POST https://www.easicoin.io/mapi/user/public/v3/&lt;action&gt;，body={"data":base64(RSA-OAEP-SHA256(明文 JSON))}，
+头 Content-Type: application/json、platform: pcweb、Lang: en、guid: 任意（被忽略）。明文超 ~190B 按 100~114B 分块。
+
+| action | 明文关键字段 | 实测行为 |
+|---|---|---|
+| user-certifications | type/email/verify_code | 4 次错码 20007009 left_times 4→1；第 5 次 20000089 锁 4h（键=归一化邮箱）。另有 per-IP 节流：全新邮箱 8 连发，前 4 个 left=4、第 5~8 个 20000135「Too many visits」，+31s 仍限、+62s 恢复 ⇒ ≈4 次/30s，且是 per-route（限流期间打 register/password-auth 等均正常） |
+| register | type/email/password/verify_code | 自有计数器 left_times 4→3→2→1；第 5 次起 20000135（data{user_id:0,is_new_user:0}）。该 20000135 是 per-EMAIL 长时节流：同一邮箱 20+ 分钟后仍 20000135，换出口 IP 仍 20000135，新邮箱首打立即 left=4 ⇒ 每邮箱每窗口只有 4 次码猜测额度 |
+| password-auth | type/email/password | 未注册邮箱恒 20000079「The account has not been registered」+left_times:0；6 连发无锁无 20000135。是账号存在性 oracle（已注册分支未验证）。 |
+| password-auth-login | type/email/code | 未注册邮箱恒 20000101「params error!」data{user_id:0,is_new_user:0,left_times:0}；8 连发无锁无节流。2FA 码仅对已注册账号进入校验，零账号条件下锁语义不可测。 |
+| reset-password | type/email/reset_token/password/verify_code | reset_token 前置：空/16hex/32hex/64hex/96hex/非 token + 不同 verify_code 一律 20012037「invalid reset token」，8 连发同构 ⇒ 无码猜测面、无节流（token 精确串查表、不可伪造） |
+| email-code-send | + captcha_type/geetest 三件套 | 伪票 20006001「Invalid captcha」；8 连发同构 ⇒ captcha 门控，不消费 6 位码 |
+| multi-code-send | 同上 | 伪票 20000136「geetest verify error」；8 连发同构 |
+| unbind-2fa（v3） | user_id/email_code | **明文体** {user_id:任意非0, email_code:任意非空} → code 0 success（码不校验）；RSA 信封同参 → 20000101；v1/v2 → 404。与 finding 177 同源。 |
+
+判据/复用：
+1) 测 6 位码锁：新邮箱串行、每次新 guid；看 left_times 递减，第 5 次看 20000089。
+2) 区分 per-email 与 per-IP：用全新邮箱连发（变化的是 IP 额度）vs 同一邮箱隔时重复（per-email 持久）；再换出口 IP 打同一被限邮箱——若仍 20000135 则是 per-email。
+3) 该产品线 20000135 的 data 形态可区分路由：user-certifications data:null，register data{user_id:0,is_new_user:0}。
+4) 结论：不存在 &gt;5 次无效码仍无锁的 6 位码校验端点；password-auth-login 的已注册账号锁语义需受控账号才能闭环。

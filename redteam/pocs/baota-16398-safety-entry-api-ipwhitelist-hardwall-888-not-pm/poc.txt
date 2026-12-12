@@ -1,0 +1,10 @@
+目标：43.199.166.233:16398（宝塔面板，TLS，Server nginx，technologies=BaoTa Panel/nginx）。
+真视角校准：IP_UNICAST_IF=14 + bind 192.168.1.233（默认路由访问该端口会 SSLError DECRYPTION_FAILED_OR_BAD_RECORD_MAC，必须真视角）；负控 192.0.2.123:443→TimeoutError/0B；正控 GET /→404/146B/md5 8eec510e57f5f732fd2cce73df7b73ef + Set-Cookie 551284e855db6e662050ae4b715dfd83_ssl=（Max-Age=0）。
+判型矩阵（发间 3.6s）：
+1) GET /、GET /login、POST /login(username=admin&password=123123)、GET /plugins?action=get_list → 全部 404/146B（nginx 404 页）。带 Set-Cookie <hash>_ssl 的 404 出现在 /、/api、/files、/site、/database、/ajax（=被反代进面板），/login 无 cookie（未放行）→ 面板「安全入口」随机化，/login 不是入口，匿名无登录表单可打。
+2) 只要请求同时带 request_time + request_token，任意路径/任意签名都返回 200/103B/md5 9f9f3e6a52a6b1aa0ce4efcd5ed5ccd4 {"status":false,"msg":"IP校验失败,您的访问IP为[<真实出口>]"}：实测 /files?action=GetFileBody(path=/www/server/panel/data/api.json)、/system?action=GetSystemTotal、/site?action=GetSiteList、/download?filename=... 全部同 md5；正确签名 md5(rt+md5(key)) / 32 个 0 的坏签名 / 不带 token 三形态同样同形 → IP 白名单校验先于签名校验与路由分发，签名/token 根本未被评估。
+3) 源 IP 伪造 9 头组合（X-Forwarded-For、X-Real-IP、X-Client-IP、Client-IP、True-Client-IP、CF-Connecting-IP、X-Originating-IP、X-Cluster-Client-IP、Forwarded: for=127.0.0.1）→ 回显仍真实出口，md5 与基线逐字节相同；前置 nginx 覆写客户端 IP，头伪造无效（前 4 种在 finding 42027 已证否）。
+4) 888：GET http://43.199.166.233:888/ 与 /index.php 均 403/548B/md5 4b074b0b59693fa9f94fb71b175fb187（stock nginx deny，与 202.95.11.240/.235:888 同页）→ 宝塔 2020 phpMyAdmin 未授权面不成立。
+5) 3306：MySQL 8.0.45 greeting 4a0000000a38；20 组口令（含 root/123456、root/admin、root/123123、admin/admin、mysql/mysql、各 .env 库名=口令）全部 1045 Access denied @'真实出口'，零 1130 → 无源 IP ACL、认证可达、只差口令（与 130.99:3306 的 1130 ACL 相反）。22=SSH-2.0-OpenSSH_8.7。
+6) TLS 叶证书 subject CN=43.199.161.124,O=43.199.161.124,C=CN / issuer CN=宝塔面板（自签 2026-06-21→2036-06-18，serial 0x37206311）→ 面板镜像/证书按 43.199.161.124 生成，同镜像可能共享 config/api.json(token/key/limit_addr) 与口令，值得对 43.199.161.124 判型。
+证伪/翻案条件：取得 /www/server/panel/data/api.json（含 limit_addr）或面板版本号命中适用 CVE；或取得任一 limit_addr 内源 IP 的出口 → API 立即可用（GetFileBody 直读 api.json/.env → 文件管理器写马 → shell）；或拿到 MySQL 口令。

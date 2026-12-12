@@ -1,0 +1,25 @@
+## 请求
+POST /api/license?k=<tk> HTTP/1.1
+Host: jnd28.online
+Cookie: tk=MJkSlDZq-KUPKGTv
+Content-Type: application/json
+
+{"action":"gen","n":50}
+
+## 回显
+{"ok":true,"codes":["TGFT-4AlI-9HTI-YGTr-wSJl", ...]}（n=50 实测一次返回 50 张）
+
+## 参数面（实测）
+- n：批量数量，实测 50 生效；count/num 静默忽略
+- plan/days/free/code/prefix：均被忽略，产物一律为正式随机码卡
+- tk 获取：GET https://jnd28.online/ 响应 Set-Cookie: tk=MJkSlDZq-KUPKGTv（全站共享静态值）
+
+## 后续利用链
+1. {"action":"local_activate","code":"<生成的卡>"} -> secs=2592000/bound:true，全局授权变 month/30 天
+2. POST /api/user {"action":"captcha"} -> {svg(明文字符), id}；SVG 里 >X< 提取 4 位码
+3. POST /api/user {"action":"register","username":"<自拟>","password":"<强口令>","card":"<生成的卡>","captcha":"<码>","cid":"<id>"} -> 200 token+user
+4. Cookie: us=<token> -> POST /api/user {"action":"me"} 验证登录态；GET /api/overview 可见引擎 state.uid=<新uid>
+
+## 负面情报
+- 付费卡密为随机码（TGFT-XXXX-XXXX-XXXX-XXXX），构词法字典 200 探测 0 命中，别爆破
+- /api/license 其它 12 个 action 名全部「未知动作」，只有 gen/local_activate 有效

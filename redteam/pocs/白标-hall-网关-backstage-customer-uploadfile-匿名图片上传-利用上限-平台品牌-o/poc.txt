@@ -1,0 +1,35 @@
+## 适用目标
+白标盘 hall 网关（x-env-gateway: 1），siteCode 由请求头 `siteCode` 指定（本条为 101），接口 `POST /hall/api/backstage/customer/uploadFile`。
+
+## 可用请求（匿名）
+```
+POST /hall/api/backstage/customer/uploadFile HTTP/1.1
+Host: <gateway>
+siteCode: 101
+currency: USDT
+x-version: 9
+Image-Validation-Mode: loose
+Content-Type: multipart/form-data; boundary=----x
+
+------x
+Content-Disposition: form-data; name="uploadfile"; filename="a.png"
+Content-Type: image/png
+
+<真实 PNG/JPG/GIF 字节>
+------x--
+```
+回 200 `{"code":1,"data":{"fileLink":"https://<bucket>.oss-accelerate.aliyuncs.com/feedback/upload/<uid>_<yyyyMMddHHmmss.SSS>.<ext>"}}`；匿名 GET 直链 200（Server: AliyunOSS，Content-Disposition: attachment，x-oss-force-download: true）。匿名上传固定归属 `uid=699149717`。
+
+## 已验证的边界（2026-11-13，siteCode=101 / ma0qqr-101-ppp）
+- uid 控制：头 x-object-id/x-user-id/uid/userid/x-uid 与表单 uid/userId/customerId/customerUid 均不改变键前缀。
+- 键名：filename 被丢弃，`../../` 路径穿越无效，键恒为 `feedback/upload/<uid>_<毫秒时间戳>.<ext>`。
+- 扩展名（大小写不敏感）：png/jpg/gif 通过；html/svg/svgz/xhtml/phtml/webp/txt 回 416 errorCode=4112416。
+- Content-Type：与魔数绑定，PNG 体声明 image/jpeg 回 419 errorCode=4112419，声明 text/html 回 416。
+- 主动内容：PNG 魔数后附 `<script>` 回 502；HTML/SVG 体在各 Image-Validation-Mode 取值下均 502/403（WAF）。
+- 桶：匿名 PUT 403 AccessDenied(0003-00000001)；?acl/?bucketInfo/?website/?stat/?policy/?logging 均 403(0003-00000905)；区域端点直连回「must be addressed using the specified endpoint」；对象枚举不可得。
+- 服务端会对 PNG 解码重编码（70B→91B），`?x-oss-process=image/info` 匿名可用。
+- 同桶匿名托管站点静态资源（index.html / assets/*.js / siteadmin/upload/img/*.png）。
+- 旁路端点 agent/admin/site/uploadFile、customer/member/uploadFile、uploadImg/uploadImage/uploadFileNew 全 404；url/fileUrl/imageUrl/imgUrl/file/image/base64/fileBase64 字段（URL 拉取模式）回 414。
+
+## 结论
+该面只能做「平台品牌 OSS 域免费图床/素材托管」（图片热链不受 Content-Disposition 影响，可承载钓鱼素材/充值二维码），属存储与品牌滥用；不产生服务器权限、会话或隧道落点。后续 worker 无需重复试任意文件写入与桶越权。

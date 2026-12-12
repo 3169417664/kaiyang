@@ -1,0 +1,6 @@
+实测矩阵（2026-11-11，源站直连绕 WAF 后）：
+1) 动词矩阵：GET/POST/PUT/DELETE/PATCH/OPTIONS/HEAD × /earth/user,/earth/user/export,/earth/order/list,/earth/order/export,/earth/customer/list → 全部 200 {"message":"permission_session timeout.","code":10105}。无动词级绕过。
+2) 路径变体矩阵（--path-as-is）：大小写(User/export、USER/EXPORT、Earth/user)→路由大小写敏感直接 502；双斜杠 //user、//export、尾分号 export;、;jsessionid=、尾点、尾斜杠、后缀 .json/.do/.action/.html、%75ser/%73er/%2f/%20/%3b 编码、./、/./ → 全部仍 10105（变体被归一化后拦截照旧）。%00 → nginx 400。
+3) 会话参数位置 fuzz：30+ header 名（permission_session/大小写变体/X-Permission-Session/session/token/Authorization/JSESSIONID/agentId 等）+ 6 个 cookie 名 + query 参数 → 响应零差异（恒 10105），无"无效 vs 缺失"分叉 oracle。
+4) 结论：earth 的会话拦截层在 BrWeb 后端内部、按 controller 前缀宽松匹配，路由归一化后无法用路径/动词/参数名变体绕过——与 pluto WAF（大小写/双斜杠/尾分号可绕）不同，earth 这层不是 nginx 前置 WAF。
+5) 附带：GET 未知 /earth 子路径→502（nginx 风格页）；POST 未知子路径→回落「系统升级中」维护 SPA；Server: BrWeb 头确认后端品牌。

@@ -1,0 +1,19 @@
+## 契约（160002 = 缺参 oracle 实测）
+- POST https://appapi.fameex.com/app-auth/user/hand_login：仅 handPwd 必填；{}→160002，{"handPwd":AES}→10001 系统异常。无客户端账号字段，身份取自服务端会话。
+- POST /auth/app/user/open_hand：仅 handPwd 必填，匿名→10001。
+- POST /auth/app/user/open_hand_one：仅 loginPwd 必填，匿名→10008 "Please turn on Google or phone authentication"；token(header/body) 被完全忽略。
+- POST /auth/app/user/close_hand：仅 loginPwd 必填，匿名→10008（同 open_hand_one）。
+- POST /auth/app/user/open_hand_two：handPwd+loginPwd+token 三者缺一→160002；随机/明文 token→10002 会话过期（会话校验在位）。
+
+## 判定
+- 不存在"只凭手机号/邮箱(AES)+device-id 签发 token"的无口令路径；无 token 下发（data:null）。
+- 对随机账号/support@fameex.com/admin@fameex.com/13800138000 响应一致（10001），无账号存在性 oracle。
+- device-id 随机/清空/删头、Exchange-Client=pc/删除、删 timezone、appVersion/appChannel/platform、device-token/quick-token/Authorization 全部不改变响应。
+- 坏 X-Sign → HTTP 401 {"code":"100155"}（签名强制）。
+- 路径：尾斜杠/双斜杠仍路由；/APP-AUTH/ 与 /v1/app-auth/ → 403；www/webapi 同名路径 404。
+
+## 错误码
+10001=系统异常, 10002=会话过期, 10016=用户不存在, 10019=用户名或密码错误(带剩余次数), 100155=签名/鉴权失败(401), 160002=请求参数非法。
+
+## 复用建议
+要真正打通需先有合法会话+账号已开启 Google/手机 2FA（open_hand 家族被 10008 前置挡住）；拿到账号后优先复测 open_hand_one/close_hand（匿名不校验 token）与 hand_login 的 device-id 换绑。

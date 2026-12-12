@@ -1,0 +1,23 @@
+# 判型记录：Spring Boot 仅 health 暴露 + 平台错误信封掩盖状态码
+
+## 现象
+sbrd.jdb199.info（Cloudflare 前置）：
+- GET / → 200 {"code":"00000"}（平台统一业务信封）
+- GET /actuator/health → 200/15B {"status":"UP"}；OPTIONS /actuator/health → 200，Allow: GET,HEAD,OPTIONS
+- GET /<任意随机路径>（Accept: */*）→ HTTP 500 + 60B {"error":"INTERNAL_ERROR","message":"Internal server error"}
+- 所有 /actuator/*（env/configprops/mappings/beans/metrics/loggers/threaddump/heapdump/gateway/routes/gateway/globalfilters/jolokia/list/httptrace/scheduledtasks/caches/refresh、health/liveness、health/readiness）→ 同一 500 信封
+
+## 破局
+把 Accept 改成 text/html 再请求：
+- 随机路径 → 404 + 642B 真 Spring Boot Whitelabel Error Page（"This application has no explicit mapping for /error"）
+- 全部非 health 的 /actuator/* → 同样 404 Whitelabel → 说明是 NoHandlerFound（端点未暴露），不是 401/403、更不是 500
+- 结论：management.endpoints.web.exposure 仅 health；CVE-2022-22947（Spring Cloud Gateway SpEL 建路由）与 heapdump 凭据提取均无落点
+
+## 复用判据
+1) 目标为 Spring Boot 且带统一 {"error":"INTERNAL_ERROR"} 信封时，**任何非 200 都必须换 Accept: text/html 复测**，否则会把 404 误判为 500 报错、把未暴露误判为存在但报错。
+2) 判断 actuator 是否只放行 health：OPTIONS /actuator/health 有 Allow 头 + 子路径 health/liveness 404 → 只有单条精确映射。
+3) CDN（CloudFront）前置时，非 200 的 0 字节响应 + `x-cache: Error from cloudfront` 表示边缘未回源（白名单），不是源站结论。
+
+## 同批资产
+- bplayerapi247.jdb199.com：CloudFront 只放行 /actuator/health（其余 500/0B + Error from cloudfront）
+- player.jdb199.com：桶根 403 AccessDenied XML + 全路径 Nuxt 404 页（4086B）→ 对象存储上的静态 Nuxt 站，无 Spring 面

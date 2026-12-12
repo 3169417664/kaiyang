@@ -1,0 +1,1 @@
+GET /trpc/file.getFile?input={"assetUri":"notes/production/Q1i1AJx/f192c07fa28a769859df21538dfcd29d.png"} → 200 {"publicUrl":"https://gc1-s3-static-production.s3.amazonaws.com/…&AWSAccessKeyId=AKIAS2UN3ZJPZT5RTU52&Signature=…"}；该 URL 与 https://static1.giftcash.com/<同 key> 均无会话 200 image/png 67B；不存在 key 预签名 GET→404 NoSuchKey；bucket/?list-type=2→403 AccessDenied。

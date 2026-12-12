@@ -1,0 +1,15 @@
+## 症状识别（与「断流形态」的差别）
+- 同源突发请求后不再返回 200/301，而是返回 HTTP/1.1 456（无 Status Text）+ Content-Type: text/html + Transfer-Encoding: chunked + Server: nginx
+- body 极短（47 字节左右）：`<script src="/_guard/html.js?js=p456"></script>`——挑战页，p456 对应状态码
+- 触发前正常请求完全正常（200/19091B + 完整安全头），触发后整站所有 vhost（主站/api/tj/www）443 全部 456；80 端口直连同样 456
+- 直连 fake-IP 未带正确 Host 的请求也直接 456（与突发限流共享同一挑战页）
+
+## 定量（2026-11-03 实测）
+- 桶容量与已有「断流」条目同级：约 3-4 个突发请求即触发（本次连续探测解析+响应头约 10 发内触发）
+- 冷却 75s+ 不足以恢复（触发后 6 分钟仍 456）
+- **换出口 IP 立即重置**：rotate 到 US Los Angeles 后冷却 75s 单发即恢复 200/19091B
+
+## 打法
+1. 与断流形态共用配给制：稳态 1 请求/75s，或每出口 ≤3 请求就换节点
+2. 健康检查：`curl -sk -o /dev/null -w '%{http_code} %{size_download}' https://hk652.com/` —— 456+47B=仍在封锁，200+19091B=通道恢复
+3. 看到任何 vhost 返回 456+/_guard/html.js 时，立刻停止该出口一切请求，先 rotate 出口再继续

@@ -1,0 +1,14 @@
+# 判据（curl 全程 -sk --noproxy '*' --http1.1 + 桌面 Chrome UA，零 cookie）
+
+1. 基线证明 challenge 在位：`GET /` → 403 + XML/HTML 挑战页（425B）；`GET /v1/auth/state` → 403 `{"error":"request_denied"}`。
+2. 同 handler 换前缀：`GET /api/v1/auth/state?email=x` → 200 `{"state":"SIGN_UP"}`（直达后端）。
+3. 方法级差异：`POST /api/v1/auth/login` 空 body → 400 `method_argument_not_valid`（Spring 回显控制器签名）；假凭据 → 401 `user_not_found_error`（存在性 oracle）。
+4. 提现链路：`POST /fiat/v1/players/self/withdrawals` + `Authorization: Bearer <任意串>` → 403 `{"errorCode":"invalid_user_error"}`（应用层鉴权，非边缘）。
+5. WS 主机：`GET https://wsN.thrill1111.com/connection/websocket` + Upgrade 头 → `101 Switching Protocols`；不带 Upgrade → 400；其他路径 → Go 默 404 `404 page not`(19B)。
+6. 静态次域：banners./games-state. → Fastly→S3 origin（NoSuchKey / index.html 报错带 RequestId/HostId）。
+
+# 排查清单（换目标照抄）
+- 先列 crt.sh 全子域（%25.<域>）+ 逐个 `curl /` 对比 status/size：被挑战路径返回 403+挑战页，未覆盖路径直接给后端特征（Spring RFC7807 / Go 19B 404 / nginx 548B 404 / S3 NoSuchKey）。
+- 路径矩阵打同 handler 的兄弟前缀（/v1/ vs /api/v1/ vs /fiat/v1/），429/403 request_denied vs 应用层 JSON 即分界。
+- WS Upgrade 握手单独测（challenge 通常不挂 WS 路由，101 即旁路）。
+- 后端校验错误细节本身是情报：NotNull 列表=必填字段字典；控制器签名=包名/类名/框架；user_not_found vs invalid_password=存在性 oracle。

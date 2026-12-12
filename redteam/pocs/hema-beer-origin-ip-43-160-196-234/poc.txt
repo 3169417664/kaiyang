@@ -1,0 +1,47 @@
+## 前置条件
+- 能直连目标源站 IP 的 443/80（公网开放）；
+- 已知域名挂 Cloudflare（如 104.21.x/172.67.x 段），需绕 CF 找源站。
+
+## 复现步骤
+
+### 1) FOFA 历史测绘找非 CF 源站 IP
+FOFA 查询 `domain="目标域"`，若历史记录落在非 CF 段（本例 4 条全落在 43.160.196.234:80/443，title "New API", nginx），即候选源站 IP。
+
+### 2) 证书坐实（源站持有该域证书）
+```
+echo | openssl s_client -connect 43.160.196.234:443 -servername hema.beer
+```
+判据：TLS 握手成功且 `subject=CN = hema.beer; issuer=Let's Encrypt` → 坐实源站。
+实测回显：`subject=CN = hema.beer; issuer=Let's Encrypt YE2; Verify return code: 0`
+
+### 3) Host 碰撞复验
+```
+curl http://43.160.196.234/ -H "Host: hema.beer"
+```
+判据：301 → https://hema.beer/，Server: nginx → 源站按该 Host 提供业务。
+
+### 4) 端口面
+naabu top1000 → 22(OpenSSH 10.2p1 Ubuntu)/80/443/123(NTP)。
+
+### 5) 默认 vhost（Host 用 IP）暴露运营后台
+```
+curl -k https://43.160.196.234/ -H "Host: 43.160.196.234"
+```
+判据：303 → /login → 200「后台登录」（蟒蛇·运营后台，单密码表单 POST /login）。
+**实测无验证码、无登录限速：连打 6 个错误口令全部 200 重渲染登录页，无锁定/限速迹象 → 可无限速爆破。**
+
+### 6) 同机旁站
+Host: asong.pro → 302 /mumu/ → 303 /mumu/login → 200「168群发 · 登录」——同机还挂其他业务系统，可扩大攻击面。
+
+### 7) Host 级防直连过滤（重要负面判据）
+对源站 443 发 `Host: hema.beer` → 请求发出即 TCP RST（OpenSSL SSL_read: Connection reset by peer, errno 104）。
+已证否 7 种变体全 RST/空：Host: IP / 无 Host / 大写 HEMA.BEER / hema.beer.（尾点）/ hema.beer:443 / 绝对 URI / XFF 伪造 CF IP——过滤按 Host 头匹配域名，只放行 CF 回源流量。
+**结论：业务应用只能经 CF 访问，CF 边缘拦掉的面（如 ..%2f 单编码穿越）无法用直连源站绕过**（对应 CVE-2026-73079 直连源站路线被 Host 过滤挡死）。
+
+## 失败常见原因
+- 若 Host: 域名 直连源站不 RST（正常返回业务），则"Host 级防直连"不成立，可直连绕 CF——本案例 7 变体全 RST 已证否；
+- curl 走了本地代理会按 Host 分流制造假象，复现前 `--noproxy '*'` 或 unset 代理；
+- openssl s_client 不带 -servername 拿不到 vhost 证书。
+
+## 证伪条件
+hema.beer vhost 在源站可从任意 IP 直连（不 RST）→ 本条结论不成立。

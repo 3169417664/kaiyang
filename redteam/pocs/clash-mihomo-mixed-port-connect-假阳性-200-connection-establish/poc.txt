@@ -1,0 +1,10 @@
+实测命令与回显（2026-11-10，ARTEX 本机）：
+1) CONNECT 到不可达 RFC1918：
+   python3 probe_connect.py 10.255.255.1 80 4
+   → connect_status="HTTP/1.1 200 Connection established", connect_ms=4（4ms 内就回 200，显然未拨号）
+2) 同一 mixed-port 对目标 157.90.13.113:3000 的 CONNECT 也回 200，但 absolute-form：
+   curl -x http://127.0.0.1:17890 http://157.90.13.113:3000/ → HTTP 502（上游拨号失败）
+3) 节点级判定（唯一可信）：
+   curl "http://127.0.0.1:17891/proxies/GW-01/delay?url=http%3A%2F%2F157.90.13.113%3A3000%2F&timeout=5000"
+   → Timeout；同节点 url=example.com → {"delay":...} 200，证明节点本身健康。
+结论：CONNECT 的 200 不能作为可达性证据；必须用 absolute-form HTTP 的 502/200 或 delay API 的 delay/Timeout 二分。

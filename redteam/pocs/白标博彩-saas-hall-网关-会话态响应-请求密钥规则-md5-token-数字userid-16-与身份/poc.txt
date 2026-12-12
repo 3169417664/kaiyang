@@ -1,0 +1,16 @@
+# 密钥规则（实测）
+- 静态公开 token：key = md5(token + md5(token))[2:18]，IV=5421698523412578，AES-128-CBC ZeroPadding，整体包成 {"encryptString": b64}
+- 会话 token（登录/注册/WebAuthn 换出的 session_key）：key = md5(token + <数字 userId/userIdx 字符串>)[0:16]
+  * 关键陷阱：很多笔记写成 md5(token+username)[0:16]。共享游客账号的 userInfos.username 恰好等于其 userIdx 字符串（如 "897658697"），两种写法等价，所以在游客会话上验证不出差异；一旦换成真实会员（username=zz4846f1593169、userId=893792129）就分叉，username 派生解出乱码。
+  * 解密后要容忍尾部 0x00 与 0x07 填充，json.loads 前截到最后一个 }/]。
+- 公开配置路由（如 /api/finance/pay/payTypeSetting）不随 token 换密钥，会话 token 下仍用静态密钥加密。
+
+# 身份解析差异判别器（比 410099 更细）
+- loginOnly 财务路由 POST /api/finance/certify/withdrawRecord 与 /withdrawAccountInfo：游客 static token → {code:0,msg:"您的账号无权限，请联系客服"} 95B；真实会员会话 → {code:1} 193B/129B。可用它判定任何新拿到的会话是否被下游真当真实账号。
+- 自我身份核对：POST /api/member/user/userDeviceList 的 data[].Useridx、GET /api/agent/promote/reportPc/agentInfo 的 data.userIdx/userName，两 token 各打一次即可看出锚定的是游客还是真实账号。
+
+# 不要误读
+- agent/promote 报表类（report/myPeriodData、myCommissionV2、indexInfo、memberInfo 等）返回 userIdx=0 / 全 0，不代表身份解析失败：那是「非代理账号无代理上下文」分支，真实会员（isAgent=false）同样全 0。判身份要看 userDeviceList/agentInfo。
+- 身份注入无效：把 userIdx/promoterUserIdx/agentId/userName 注入 query、AES 内层、明文体三处共数十组均逐条同构，无横向（本栈报表与财务查询都只按 token 派生身份）。
+- 体形态不统一：agent/promote/report 系 POST 接受裸 JSON（x-data-mode 仍 json_cipher），finance/certify 系对裸 JSON 回 {code:0,"解析包异常"}。阿里云内容级规则只解析明文 body，故这套明文/密文可用性地图可用来绕边缘规则。
+- 内容级 WAF 会被字符串化的数字 ID 组合触发（返回 ~5.7KB「Доступ обмежено」页），纯数字不触发。

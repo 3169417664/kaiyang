@@ -1,0 +1,7 @@
+2026-11-11 intent 2095 复测（curl 直连 https://103.41.0.227 + Host: coocapi.shurongdai.cn，无 cookie）：
+
+1) 裸路径 /user/addChannelUser.do、/channelAuthority/addChannelNameAuth.do、/channelId/getChannelIdList.do（GET/POST）→ 全部 404 + 4208B SPA 维护页（未部署，须加 /channelManager 前缀）。
+2) 真实部署路径 /channelManager/user/addChannelUser.do、/channelManager/channelAuthority/addChannelNameAuth.do、/channelManager/channelId/getChannelIdList.do、/channelManager/channelIdMapping/downloadChannelIdMappingListFile.do 无会话调用 → 全部 200 {"code":10201,"message":"登录状态异常"}。
+3) JSON body + 伪造 Authorization Bearer + uid 头 → 同 10201。
+
+结论：无 fail-open；「无会话自建渠道账号/导出渠道映射」路线死路，与 intent 2093 全矩阵结论一致（/channelManager/* 上下文级会话过滤器，仅 login.do/getCaptcha.do 豁免）。取数唯一路径 = login.do 拿合法 Bearer token（见弹药 coocapi-login-do-full-auto-protocol-captcha-ddddocr-account）。

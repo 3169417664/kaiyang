@@ -1,0 +1,19 @@
+# 阴性情报：onboarding 的 GET legajo/enrolamientos 读面被边缘按 URL×方法拦
+
+## 实测（2026-11-09T15:18–15:19Z，i22587）
+
+| 请求（均带有效 session-id） | 结果 |
+|---|---|
+| GET /onboarding/api/v1.0/aceptacion/13000011 | 200 / 9819B text/html「Solicitud Rechazada」（F5） |
+| GET /onboarding/api/v1.0/aceptacion/13000011/legajo | 200 / 9819B 同上 |
+| GET /onboarding/api/v1.0/biometria/13000011/enrolamientos | 200 / 9819B 同上 |
+| GET /onboarding/api/v1.0/zzq/../biometria/13000011/enrolamientos（--path-as-is） | 200 / 9819B，未绕过 |
+| GET /onboarding/api/v1.0/zzq/../aceptacion/13000011/legajo（--path-as-is） | 200 / 9819B，未绕过 |
+| GET /onboarding/api/v1.0/biometria/13000011（对照，无末端路由） | 404 / 120B 真 Spring 404 |
+
+## 判读与边界
+
+- 9819B 是 F5 的「Solicitud Rechazada」，**不代表后端没有该路由**；不要据此写"接口不存在"。
+- F5 对 `/onboarding/` 前缀做了 URI 归一化，因此 Edge/Exchange 上有效的 `路径/../` 字面匹配绕过在这里**不成立**（与 finding 5822/fact 17870 的原语不同前缀）。
+- 已知会话归属可通过 `GET /onboarding/api/v1.0/personas/{id}` 静默改绑（finding 746 / fact 22620），但改绑只打开 BFF 的第一级 persona 校验，穿不过 F5 的 URL×方法 ACL。要继续读 legajo/enrolamientos，应换「POST + 畸形 multipart 体签名 fail-open」（hint 18052 原语）或换边缘绕过信道，而不是在 GET 上继续加 `../`。
+- 同 host 上 GET /biometria/{id}/documentos/sufa 不在拦截名单内（可正常到后端），它属于白名单内的 GET 路由。

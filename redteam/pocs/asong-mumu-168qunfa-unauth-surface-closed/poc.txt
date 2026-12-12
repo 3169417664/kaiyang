@@ -1,0 +1,8 @@
+指纹：GET /mumu/login → 200 单密码表单（POST password 字段，无 action 自提交），自包含 HTML 无 JS/框架资源；响应 text/plain UTF-8、自定义头 x-mumu-login-required: 1、server: nginx，无版本/产品指纹——判定为自研小面板（Go 风格），非已知公开产品，无公开 CVE（kb/cve 语料均无命中）。
+
+未授权面实测（2026-11-10/11，curl 直连）：
+- 页面路由 /mumu/{dashboard,keys,orders,stats,admin,robots.txt,favicon.ico,静态资源名...} 全部 303 → /mumu/login（14B）。
+- API 面 /mumu/api/{users,tasks,accounts,login,config,channels,keys,health,...} GET/POST 全部 401 + x-mumu-login-required:1 + "网页登录已过期"（21B）。Cookie/Authorization/X-Api-Key/X-Mumu-Login-Required/XFF 伪造头均不绕过。
+- 登录口令参数无注入证据：布尔 payload（' OR '1'='1 / admin'-- / ") OR ("1"="1）与基线响应完全一致（401 "网页访问密码错误" 24B）；时间盲 SLEEP(5) 交错 A/B 三轮仅 +0.7~1.2s（基线 3.7-4.3s，payload 5.0s），非线性 +5s，判为无时间注入；JSON body 同样被同一 handler 接受。
+- 登录有 3-5s 人为延迟 + 短窗 ~8 次后 429 限速。
+结论：该面板未登录可达面完全收敛（仅登录表单），无 CVE/无注入/无绕过。后续若要突破只能走口令（本任务被禁）或换面（同机其他服务）。

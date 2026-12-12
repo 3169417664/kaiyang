@@ -1,0 +1,18 @@
+用途：在 JeecgBoot 上拿到可改 origin_url 的 /openapi/call 代发通道后，判「应用主机本机（127.0.0.1）侧还有哪些 HTTP/管理面」，避免把内网管理面弱口令当成待打轴。
+
+步骤：
+1) 建自有 AK/行/权限：POST /openapi/auth/add（ak/sk/id）→ POST /openapi/add（requestUrl、requestMethod=GET、originUrl、headersJson="[]"、paramsJson="[]"）→ POST /openapi/permission/add（apiId 必须填 open_api 行主键 id，填 request_url 会 500）。
+2) 正控：originUrl 指向已知 HTTP 目标（如 http://<app-host>:8080/），期望回带完整上游响应体的 200。
+3) 每换一个目标：PUT /openapi/edit 改 originUrl → GET /openapi/call/<requestUrl>（自签 md5(ak+sk+ts)），串行 ≥2.9s。
+
+三态判据（实测）：
+- 188~189B「I/O error ... Connection refused (connect failed)」+ 0.25-0.3s ⇒ 端口无监听（即时 RST）。
+- 153B「Status code '-1' should be a three-digit positive integer」⇒ TCP 已连上但非 HTTP。
+- 200 且 message 内嵌上游正文（Tomcat 404 页等）⇒ 真 HTTP；按上游状态码/体长区分。
+
+关键判据（JeecgBoot Pro 3.9.3 典型部署）：
+- 127.0.0.1:8080/manager/html 回「Tomcat 默认 404 页」而非 401+WWW-Authenticate ⇒ 该 Tomcat 是 Spring Boot fat jar 内嵌容器，manager/host-manager/docs/examples 都不存在，「默认口令→manager deploy→RCE」整条轴结构性不成立（不必再试 tomcat/tomcat 等口令）。
+- 若 127.0.0.1:8080 与网卡 IP:8080 的 404 页同构，可推断应用主机就是该网卡 IP（loopback 与网卡 IP 同机），别把它当成另一台内网机。
+- 本机端口 3008/3306/6379/9200 全 refused 时，SQL 注入 @@port 所指的 MySQL 必在远端/RDS，直连前先确认归属主机。
+
+负面情报：本部署本机侧只有 8080 一个 HTTP 面（内嵌 Tomcat），无 MySQL/Redis/ES/Memcached/Mongo/第二个 app/JDWP 监听；Tomcat 管理台不存在。

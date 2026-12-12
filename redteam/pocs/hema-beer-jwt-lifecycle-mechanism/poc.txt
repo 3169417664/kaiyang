@@ -1,0 +1,16 @@
+# hema.beer JWT 生命周期机制实测（2026-11-11, intent#1937）
+
+## 结构
+- access_token: JWT HS256, claims: user_id, email, role, token_version(64bit随机数,每用户恒定,非全站计数器), sid(每次登录新32hex), bnd(每次token新32hex,疑为服务端设备/会话绑定), exp=iat+86400
+- refresh_token: 不透明 rt_<64hex>, 服务端查表, POST /api/v1/auth/refresh {"refresh_token":...} 换新
+
+## 行为判据
+- refresh 严格轮换: 用过的 rt 再用 → 401 REFRESH_TOKEN_INVALID
+- 新登录吊销旧 rt（同账号第二次 login 后旧 rt 失效）
+- 旧/新 access_token 可并存（多端登录互不影响，token_version 不变）
+- POST /auth/revoke-all-sessions: rt 立即死, 但存量 access_token 不吊销（24h 内 200）→ 已报 finding #168
+- 跨账号 rt 未完成对拍（rt 无 user_id 字段，判为服务端归属查表）
+- token_version 每用户随机常量，非全局计数器 → 无法靠注册他人触发失效
+
+## #1936 疑似解释
+register 的 AT "数分钟内 401" 复现失败：A/B 两账号 AT 静置 5.5 分钟均 200。可疑诱因：并发 worker 对同账号再次 login（吊销 rt）、调用 revoke-all-sessions、或 password reset。

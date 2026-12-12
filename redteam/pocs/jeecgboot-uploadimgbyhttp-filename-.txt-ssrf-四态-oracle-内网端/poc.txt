@@ -1,0 +1,6 @@
+口径（实测）：
+1) 请求：POST {BASE}/jeecgboot/sys/common/uploadImgByHttp，头 X-Access-Token（zzorph6266b 会话），体 {"fileUrl": URL, "filename": "qa.txt"}；返回 result=OSS URL，匿名 GET 得正文（Content-Type: text/plain）。
+2) 四态：①2xx→正文完整回读（业务正文/落地页/JSON）；②非2xx→{"code":500,"message":"HTTP请求失败，响应码: N"}（只有状态码，无正文，无法读错误页正文）；③端口关闭→"Connection refused (connect failed)"（~0.2s RST）；④不可达/被过滤→"Connect timed out"（~5s，与 10.255.255.1 同签名）。
+3) 云元数据：http://100.100.100.200/latest/meta-data/** 可读（200），能取 vswitch-cidr-block / vpc-cidr-block / instance-identity/document；169.254.169.254 被守卫拦（链路本地）；ram/security-credentials/<Role> 对未挂角色的实例回 404。
+4) 边界：https:// URL 会做证书校验（报 No subject alternative names matching IP），故读不到仅以私网 IP 访问的 TLS 端口；http://172.27.72.34:443/ 回 400 即 nginx TLS 端口签名。默认 vhost 上 /jeecgboot/* 冒烟回 406/404，说明 nginx 反代链路存在但匿名请求被后端过滤。
+5) 横向判读：refused=RST 可达主机；timeout=无路由/安全组过滤（Aliyun VPC 内网段常见：网关 .1 与相邻主机也 timeout），因此"同 vswitch 邻机全 timeout"是可用的阴性结论，但只能说明该安全组不放行。

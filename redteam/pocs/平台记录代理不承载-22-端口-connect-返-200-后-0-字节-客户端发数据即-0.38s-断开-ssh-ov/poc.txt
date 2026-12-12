@@ -1,0 +1,20 @@
+import socket,base64,urllib.parse,os,time
+u=urllib.parse.urlparse(os.environ['HTTP_PROXY'])
+def probe(host,port,payload=b''):
+    s=socket.create_connection((u.hostname,u.port),timeout=8)
+    cred="%s:%s"%(urllib.parse.unquote(u.username),urllib.parse.unquote(u.password or ''))
+    s.sendall(("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\nProxy-Authorization: Basic %s\r\n\r\n"%(host,port,host,port,base64.b64encode(cred.encode()).decode())).encode())
+    buf=b''
+    while b'\r\n\r\n' not in buf: buf+=s.recv(4096)
+    head,_,rest=buf.partition(b'\r\n\r\n'); print(head.split(b'\r\n')[0])
+    if payload: s.sendall(payload)
+    s.settimeout(10); data=rest; t0=time.time()
+    try:
+        while time.time()-t0<10:
+            d=s.recv(1024)
+            if not d: print('CLOSED %.2fs'%(time.time()-t0)); break
+            data+=d
+    except socket.timeout: print('timeout 10s, %dB'%len(data))
+    print(repr(data[:200]))
+probe('161.97.160.59',22,b'SSH-2.0-OpenSSH_9.6p1\r\n')  # expected: CLOSED ~0.38s, 0B
+probe('161.97.160.59',443)  # control: upstream ok (wrap TLS or send ClientHello to see data)

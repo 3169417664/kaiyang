@@ -1,0 +1,22 @@
+## 结论
+1) `/api/usuarios/migracion/{usuarioId}/alias`（body `{cuit,fiid}`）确实按 body.cuit 真实查询且不校验归属（fact4819 成立）。
+2) 但查询域受 `fiid` 限定：`fiid:"0903"` 只返回该租户（Banco Masventas）内的客户别名；Supervielle 客户不在其中。
+3) 真实客户 CUIT 前缀要全试：20/23/24/27。实测校准客户 DNI 11081621 只有 23 前缀（23110816219）返回 `["cedk1034"]`，20/24/27 全空。
+
+## 实测数据（2026-11-08）
+```
+POST /api/usuarios/migracion/4076918/alias   {"cuit":"23110816219","fiid":"0903"}
+→ 200 {"alias":["cedk1034"]}
+POST ... {"cuit":"20110816219","fiid":"0903"} → 200 {"alias":[]}
+POST ... {"cuit":"24110816215","fiid":"0903"} → 200 {"alias":[]}
+POST ... {"cuit":"27110816214","fiid":"0903"} → 200 {"alias":[]}
+正控 27217021834 → ["fercita70","cataleya70"]；27216349666 → ["corraless","corralessm","corrales19"]
+负控 20999999999 → []
+18 个 Supervielle 客户（bio_enrol_confirmed_targets.csv 带 COMB 口令者）48 次 → 全 []
+已知 Supervielle 客户 DNI 28014058（usuario Wab2-ya28）四前缀 → 全 []
+```
+
+## 用法
+- 要出量：先拿到 fiid=0903 租户（Mascentas）真实客户名单，再 1 请求/人。
+- 下一步值得单独验：body.fiid 换成其它机构号是否即切换到对应银行租户（≤5 个变体即可判定，负控=随机 fiid 应回空）。
+- CUIT 生成务必四前缀全试，仅 20/27 会漏。

@@ -1,0 +1,15 @@
+## ⚠️ 2026-11-10 修正（task#13 / finding 820）
+本条原判「confirm-email token 仅 App 深链消费、HTTP 侧不可升级」**只对 `/startup/confirm-email` 一类路径成立**。
+token 在 HTTP 上是可用的：`POST /startup/dni?token=<邮件里的 UUID>` 会接受它并返回 `next_step=RECOVER|ONBOARDING`，
+再串 `POST /startup/recover/start?token=<RECOVER token>&deviceToken=<任意>` 可拿到 `status=ALLOWED` + `user_id`/`customer_id`。
+
+因此本条的适用范围收敛为：
+- 仍然成立：不能用于**账号接管**（终端落在 INCODE 人脸闸前）；Host/X-Forwarded-Host 改链、CRLF 注入邮件正文均无效；单地址轰炸按收件人 429 code52。
+- 需要更正/扩展：**可以升级**为「客户 DNI 存在性 oracle + 匿名创建找回会话 + 内部标识泄露」，
+  且 429 code52 可通过伪 `X-Forwarded-For` 绕过。
+- 详见新条目 `brubank-endpoint1-startup-dni-unauth-customer-existence-oracle-recover-start-pii-leak`（id=1062）。
+
+## 原证否记录（保留）
+① Host/X-Forwarded-Host 改链（实证无效，且 Host 被 FD 421）② email 参数 CRLF（400 code18）
+③ HTTP 侧 confirm 接口（`/startup/confirm-email` 全 404，token 走 brubank:// App 深链）
+④ 单地址轰炸（按收件人 429 code52，窗口 >11min）。

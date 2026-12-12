@@ -1,0 +1,26 @@
+# 负情报：RuoYi-pankou 代理号 childUsers 恒空
+
+## 结论
+- b.cc /ruoyi-pankou 的 `/pkuser/childUsers` 对 **会员号** 正常返回其直接下线（含 `xpwd` bcrypt 哈希、`ye` 余额、`puserid` 等）。
+- 对 **代理号**（`/betting/dllisttj` 回 `wjtj[].dljb="1"` 且 `yhs>=1`）恒返回 `data:[]`，即使：
+  - 该账号确实有下线（yhs=1）；
+  - 以该账号 userid 大小写两种写法注册新下线成功（code=200）；
+  - dllisttj 的 yhs 已由 1 增至 3。
+- 6 种参数变体全部为空：pageNum/pageSize 为数字与字符串、body 带 userid/puserid（大小写两种）、带 dljb。
+- 因此「接管代理号 → childUsers 读下线哈希」这条链在本实例不成立；会员号关系仍然可读。
+
+## 实测（2026-11-13，task#22）
+```
+登录 AA10010/aa1001000 → JWT sub=aa10010
+POST /betting/dllisttj → wjtj:[{yhs:1,dljb:"1"}]
+POST /pkuser/childUsers {"pageNum":1,"pageSize":100000} → data:[]
+注册 FL08148 puserid=AA10010 → 200
+注册 JJ72610 puserid=aa10010 → 200
+POST /betting/dllisttj → wjtj:[{yhs:3,...}]
+POST /pkuser/childUsers → data:[]   # 仍为空
+对照：会员号 JA77139 的 childUsers → data:[{userid:"ZB10978",puserid:"JA77139",xpwd:"$2a$10$1jWw..."}]
+```
+
+## 单 token 顶号（同一实例操作要点）
+- JWT 严格 last-write-wins：登录后隔约 2 秒再调用即 `{"code":"401","msg":"登录失败"}`。
+- 正确姿势：登录成功后**立即**调用目标接口；遇 401 立即重登再重试。未按此时序会误判为「登录失败/凭据失效」。

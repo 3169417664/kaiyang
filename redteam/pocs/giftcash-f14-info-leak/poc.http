@@ -1,0 +1,1 @@
+GET /trpc/schema.getResourceData?input={"modelName":"UserSettingsSecurity","fields":["*"],...} → 200 {"data":[{"id":1355,"email":"thesilentune@gmail.com","password":"$2a$10$XYnOl7TnwvU58ZPHQvg0eODFkqaFlQbbXbkIbOIbmEfGlEhwyY3IG","sigAuthEncryptionKey":"8711b01563d94bee82d37cc44204f552","dataEncryptionKey":"c28bf87dbd3d4b119132e59fb91a0e4b","logtoUid":"kzb1a1urjbkf"}],"count":316}

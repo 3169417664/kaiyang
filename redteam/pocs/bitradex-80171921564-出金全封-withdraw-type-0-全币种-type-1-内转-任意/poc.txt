@@ -1,0 +1,6 @@
+type=1 内转实测 body（WithdrawDTO，api-docs /v1/spot/wallet/v3/api-docs 明确 currencyId 为内部转账必填）：
+POST /v1/spot/wallet/withdraw
+{"type":1,"transactionType":"INTERNAL_TRANSFER","currencyId":11,"amount":1,"address":"<目标uid>","accountType":3,"memo":"x","faResultId":"<101-fa>"}  -> {"code":1,"msg":"WITHDRAW_008","msgInfo":[],"data":null}
+变体矩阵（全 008）：cid11@mobi / cid73@mobi / cid11@app.bitradex.ai / 无 accountType+amt0.5。
+反例（通道本身可用）：kb 14203 里 76471189630、79878122535 用同 body 实测 code:0、status=3。
+同账号旁证：801 的 SPOT↔FUTURES_U 划转 = TRANSFER_005，现货下单 = ORDER_004。

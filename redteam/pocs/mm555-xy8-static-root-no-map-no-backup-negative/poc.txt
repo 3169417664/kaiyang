@@ -1,0 +1,17 @@
+## 结论（negative / 已实测）
+静态根真实存在但只承载具体文件，无源码映射、无 App_Data、无备份口令配置，alias 不可穿越。
+
+## 逐发证据（落盘 /opt/artex/data/tasks/23/i3615b/results.tsv）
+Baseline host1 (9299967204-xy8)：/zzqnosuch_8f3a1d 404/0B；/Member/Login 200/7024B「用户登录」；/default/css/login.css 200/8518B；/default/js/login.js 200/2831B（历史 1780B，前端已更新）。
+Baseline host2 (30107071-xy8)：/zzqnosuch_71c9d2 404/0B；/Member/Login 200/7747B「管理员登录」+textarea#pubkey；/default/adminscript.min.js 200/60596B md5 f33c86b995986a3a0d7fdd1449aeb78e，grep sourceMappingURL = 0。
+两 Host × 8 名（全 404/0B，md5 d41d8cd98f00b204e9800998ecf8427e）：
+/default/adminscript.min.js.map、/default/js/site.js、/App_Data/、/secrets.json、/web.config.bak、/default/js/site.js.map、/default/js/login.js.map、/default/adminscript.min.js.bak
+（host2 的 /web.config.bak 首两发 000 属出口抖动，第 3 发 404/0；/default/adminscript.min.js.bak 首发即 404/0。）
+归一化（--path-as-is，Host1）：
+/default/../web.config → 404/0B
+/default/%2e%2e/web.config → 404/0B
+/default/css/../../web.config → 404/0B
+点段路径偶发 25-30s 超时（rc=28），重试 1-2 次即回 404，不构成阴性依据。
+
+## 出口情报
+#3610 的 4 条出口本次只有 socks4://202.178.114.61:4145 存活；socks5 203.189.135.105:1080 / 203.189.152.79:1080 / 124.248.177.44:1080 对 ip-api 与源站全 000。规划者另报 socks4://202.84.76.190:5678 可用。

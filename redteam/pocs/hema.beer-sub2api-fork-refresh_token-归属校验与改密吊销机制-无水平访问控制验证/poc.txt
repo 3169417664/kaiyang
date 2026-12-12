@@ -1,0 +1,6 @@
+实验矩阵（账号 C=1258 / D=1259 全新注册，rt 均未消费）：
+1) POST /api/v1/auth/refresh 无 Authorization 头 + body {refresh_token} → 200，rt 即凭证。
+2) Bearer D_at + body C_rt → 200，返回 C(user_id=1258) 的新 at/rt；新 at 打 /auth/me 确认身份 1258 —— bearer 的 access_token 不参与 refresh 归属校验，但 rt 本身就是凭证，属正常设计而非水平越权。
+3) rt 一次性轮换：任一 rt 用过一次后再提交（无论带不带 bearer）→ 401 REFRESH_TOKEN_INVALID。注意：curl 超时不代表请求未达服务器，rt 可能已被轮换消费，复测前必须用全新 rt。
+4) PUT /api/v1/user/password {"old_password","new_password"} → 200；随后旧 access_token → 401 TOKEN_REVOKED "Token has been revoked (password changed)"；旧 refresh_token → 401 TOKEN_REVOKED。改密正确吊销全部存量 token，token_version/吊销机制有效，无法与 finding#168 叠加。
+5) login 端点 429 rate_limit 窗口极长（>5 分钟未解禁），复验改密生效建议走 register 新号而非 login。

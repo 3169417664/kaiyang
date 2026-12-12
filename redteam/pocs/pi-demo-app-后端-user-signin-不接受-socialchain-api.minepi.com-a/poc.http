@@ -1,0 +1,17 @@
+POST /user/signin HTTP/1.1
+Host: backend.demo-app.minepi.com
+Content-Type: application/json
+Origin: https://frontend.demo-app.minepi.com
+
+{"authResult":{"accessToken":"<SocialChain full_access token>"}}
+
+HTTP/1.1 401
+{"error":"invalid_token","message":"Invalid access token"}
+
+对照：
+GET https://api.minepi.com/api/me   Authorization: Bearer <token>  -> 200
+GET https://api.minepi.com/v2/me    Authorization: Bearer <token>  -> 403 (空体)
+GET https://api.minepi.com/v2/me    Authorization: Bearer garbage  -> 401 invalid_token
+GET https://api.minepi.com/oauth/token/info?access_token=<token> -> application.uid=42aa4b21b7aed1fea4ae80a68f0e17a73c3f379fde0c72b1211fd38014a2f56c, scope=full_access
+
+前端 bundle（https://frontend.demo-app.minepi.com/assets/index-BQuiCc_z.js）仅有 7 个 axios 路由：/user/signin、/user/signout、/payments/approve、/payments/complete、/payments/incomplete、/payments/cancelled_payment、/notifications/send；react-router 仅 "/" 与 "/engagement-tasks"。

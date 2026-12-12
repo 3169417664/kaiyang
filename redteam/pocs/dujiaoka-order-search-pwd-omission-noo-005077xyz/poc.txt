@@ -1,0 +1,6 @@
+实测 2026-11-13（本机 curl，匿名，无登录态）：
+1) GET /order-search → 200/10354B，_token 可取，三表单齐全，session 同源。
+2) POST /search-order-by-email 省略 search_pwd（仅 _token+email）→ 200/14030B 统一错误页「出现错误了哟~ | 非法请求！」；sn-omission、browser 表单同。排除 419/token 问题。
+3) search_pwd 空值/纯空格 → HTTP 500 / 1558B Laravel 错误页（无堆栈）。
+4) 带任意 search_pwd（1/1234/a/.）→ 200/13541B「没有找到订单信息…订单号，邮箱，或者查询密码是否正确哦！！」——邮箱精确等值，无通配，无任何订单/凭证数据输出。
+结论：本实例（005077.xyz 聚卡网）查单链字段必填校验已修补，KB 弹药 dujiaoka-order-search-pwd-omission 系列不适用；匿名订单枚举路线证否。后续走后台弱凭据/Laravel debug/DB 直连。

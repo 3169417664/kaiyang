@@ -1,0 +1,8 @@
+复现：POST /v2/auth/login {email,password} → Set-Cookie token=<RS256 JWT, exp=iat+300>。
+静置过期后（实测 793s/3093s/6309s 三档）直接：
+GET /v1/kyc/levels        Authorization: Bearer <过期JWT>   → 200（i2765 账号返回完整 KYC L1 PII）
+GET /v1/wallets?fiatCurrency=USD                            → 200（全钱包余额）
+POST /api/v1/withdrawals {idempotencyKey,address,amount{value,decimals,currency},fiatCurrency,currency,network} → 406 invalid_withdrawal_address_error（穿过鉴权层进入资金面业务校验）
+POST /fiat/v1/players/self/withdrawals {amount,currency}    → 400 kyc_level_1_required（穿过鉴权层）
+对照：alg=none 伪签名同 payload → 403 invalid_user_error（签名校验仍在）。
+叠加情报：账号冻结不吊销存量 JWT（finding 358）；chat 换发口接受过期真签名 JWT（E2 200 签出 Stream token）与过期 payload+alg=none（E3 200）——历史 token 泄露=30 天窗口内持续全权+chat 身份可冒充。

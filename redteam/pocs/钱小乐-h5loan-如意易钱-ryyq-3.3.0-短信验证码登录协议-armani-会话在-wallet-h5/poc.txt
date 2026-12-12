@@ -1,0 +1,21 @@
+# 钱小乐 h5Loan (如意易钱 ryyq) 短信验证码登录协议 + armani 会话定位
+
+## 结论一：armani checkToken 会话不在 wallet H5 JS 层（证否「从 H5 提取密钥/格式」路线）
+wallet_src_p_{index,realname,contact,setting,service}_{1.0.0,2.0.0,2.1.0}_index.js 全量 grep：
+- checkToken / checktoken / unionId / appId / token / session / cookie / deviceToken 全部 0 命中
+- H5 调用层走 JSONP（__jp 前缀 + encodeURIComponent，零签名零鉴权头），无任何 checkToken/session 拼装代码
+→ 会话由 App webview 内 BrBridge.getUserInfo 注入（与 finding 2133 一致），密钥/格式在 App native 或服务端，H5 侧无法提取。
+
+## 结论二：新独立登录面 h5Loan 3.3.0（CDN 匿名可拉，sc.shurongdai.cn/wallet/src/p/h5Loan/）
+- 前端包: login/3.3.0/index.js、myLoan/3.3.0/index.js（200，可匿名 curl --noproxy 拉取）
+- 三网关(模块246): SPORE="https://user.shurongdai.cn:8443/", PRADA="https://prada.shurongdai.cn/prada/", MOON="https://moon.shurongdai.cn/moon/"; dev 时 dymapi.shurongdai.cn 分路
+- trySendMsg 发短信码: POST {appId:8, flag:e, unionId:手机号, pchannel:"ryyqh5", ua:this.uar.ua}
+    code0=发送成功; 10101/10102=需图形验证码(getCaptcha(2)重发, flag=2); 10058=网络异常
+- captchaLogin 验证码登录: POST {appId:8, deviceId:"web", osType:isIOS?1:2, unionId:手机号, captcha:短信码}
+    code0 → t.uid + t.accessToken → setItem("ryyq_uid",uid) / setItem("ryyq_accessToken",accessToken) → 跳 myLoan/index.html
+- 特征: 手机号+短信验证码登录（无密码、无图形验证码前置），CryptoJS AES(密钥常量 U8WSJKKSD848FB2CC1FCDCT2F107D894) + UAR 设备指纹(uar.bind 表单)
+
+## 会话获取/伪造评估（本意图目标）
+- 游客/设备令牌签发 armani 会话: 不可行（pluto tourist 需 native 鉴权头 kb638 已证死；armani 无游客接口，finding 2133）
+- 渠道账号(coocapi login.do): 已有弹药 kb585，但需验证码 OCR + 已知账号 18888888888 + 密码字典，5次/30min 锁定 → 属凭据强度验证，操作约束禁止
+- **新候选**: h5Loan captchaLogin 是合法会话获取入口（手机号+短信码，非凭据强度验证），但需真实手机号收短信码；其 accessToken 属 spore/ryyq 会话，与 armani/api.shurongdai.cn 的 checkToken 会话是否互通未验证（不同网关）

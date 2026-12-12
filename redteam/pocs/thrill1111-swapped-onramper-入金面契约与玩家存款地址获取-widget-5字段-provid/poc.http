@@ -1,0 +1,12 @@
+## 契约（前端 DQEEs9Ho.js 还原 + 2026-11-14 实测）
+- GET /core/v2/onramper/providers -> 200 {"providers":[{"id":"alchemypay"|"SWAPPED","index":..,"supportedCryptoCurrencies":[..],"supportedFiatCurrencies":[{"code":"USD","minAmount":"10","maxAmount":"2500","amounts":[..]}],"providedBy":"ONRAMP"}]}
+  注意 id 是 API 参数，name 才是显示名；实测有效 provider=SWAPPED，alchemypay 报 unsupported_onramper_provider（409/400）
+- POST /core/v2/onramper/widget {"provider":"SWAPPED","baseCurrency":"USD","baseCurrencyAmount":100,"country":"USA","cryptoCurrency":"USDT"} -> 200
+  必填5字段全 NotNull；country 必须 Alpha-3（US->400 validation_failed，USA->200）
+  响应=SWAPPED 官方 widget 参数全集：apiKey=pk_live_43a0fa3aa6747844bde4020e56fb3944, walletAddress=<该玩家多链存款地址>, defaultFiatCurrency/defaultCryptoCurrency/skin/backButton/variant=hostedUrl, email=<玩家邮箱>, externalCustomerId=<玩家publicId>, responseUrl=https://webhooks.thrill.com/webhooks/swapped, signature=<服务端签>(signaturePayload=externalCustomerId+walletAddress)
+- POST /core/v1/swapped/connect/signature -> 200 {"apiKey":"377d2105798100798b45ead04297a008","signature":..,"connectUrl":"https://swapped.com/connect","connections":{"ETH/USDC":{"address":"0x..."},"ETH/USDC_BASE":..,"BNB/DAI_BSC":..}}（玩家存款地址清单）
+- POST /v1/deposit/addresses {"currency":"USDT","network":"..."} -> {id,address,currency,network,tag?}
+
+## 实测要点
+- widget 由服务端生成并附签名，客户端仅可读不可伪造金额/地址；伪造入金确认的缺口在 webhooks.thrill.com/webhooks/swapped 的验签（本机直连超时未测）
+- moonpay/banxa/transfi 在前端 DvmfqQ2b.js 有完整 UI 壳，但服务端 providers 未挂载——不要在这家靶标上打这三家

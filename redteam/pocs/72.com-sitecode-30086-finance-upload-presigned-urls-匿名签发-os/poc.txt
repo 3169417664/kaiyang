@@ -1,0 +1,15 @@
+## 现象
+POST /hall/api/finance/upload/presigned/urls（无 token 头；siteCode:30086/currency:USDT/domain:72vip1.com/platformType:5，x-data-mode:chipher，AES-128-CBC IV=5421698523412578，k1=md5(token+md5hex(token))[2:18]，token 来自匿名 getSysInfo）→ code:1，返回 OSS4 预签名 PUT。
+objectKey = external-upload/finance/upload/user-889862416/ + md5(声明fileMD5串) + .<ext>；signed headers: Content-MD5=声明fileMD5、Content-Type、x-oss-forbid-overwrite:true、x-oss-object-acl:private、x-oss-meta-oss3-content-md5=md5(body)。
+PUT 到 o323f3-30086-ppp.oss-cn-hongkong.aliyuncs.com<path>?<sig> → 200，ETag=md5(body) 大写；同键重投 409 FileAlreadyExists。
+
+## 已证否的升级路径（2026-11-17 复测）
+- 读回：直连 cn-hongkong / oss-accelerate / 140.150.9.218:18090 同路径均 403 AccessDenied(x-oss-ec=0003-00000005)；网关路径 openresty 404。对照公开对象 /claim/upload/...png 经 accelerate=200（桶默认 public-read，私有化来自对象 ACL）。
+- ACL：fileInfo 加 acl/objectAcl/isPublic/public/private 均被忽略，头仍 private。
+- 扩展名：fileType=text/plain、application/xhtml+xml、空值 → 4105100「仅支持上传图片或视频」；image/png→.png、image/gif→.gif。文件名恒为 md5 32hex，无目录段，无法穿越或落 .html/.js。
+- 签名：PUT 签名 query 发 GET → SignatureDoesNotMatch(0002-00000201)；同签名 PUT 到 /claim/upload/ → SignatureDoesNotMatch。方法+路径均绑定。
+- STS secret：/finance/upload/{sts,credentials,oss/sts,presigned/sts}、/gohal/{ossSts,getOssSts}、/backstage/oss/sts 全 404；getSysInfo 无 oss/secret/ak/sk 字段。
+- 跨租户：siteCode=1565 → 41000 关闭。
+
+## 结论
+仅构成生产桶私有前缀的匿名盲写（可无限次、Content-Length 由 fileSize 声明 → 存储/费用 DoS 面）。不构成前端劫持、RCE、后台或库读写。若目标是 goal3/2/12，此子路径封死，换其它面。

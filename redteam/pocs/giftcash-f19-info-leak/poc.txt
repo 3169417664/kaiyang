@@ -1,0 +1,1 @@
+boto3 create_function(FunctionName=gc-egress-canary-3600, Role=arn:aws:iam::044341746788:role/service-role/feedbackRequest, Runtime=python3.12) → State=Active；invoke → 200 且返回 egress IP 3.91.7.253。策略见 group GC1-Developer → GC1-Developer-Legacy: {"Effect":"Allow","Action":["lambda:*","iam:PassRole",...],"Resource":"*"}

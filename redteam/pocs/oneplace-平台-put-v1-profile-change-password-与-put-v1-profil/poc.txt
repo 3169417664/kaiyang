@@ -1,0 +1,29 @@
+# OnePlace 账号接管写面：三条轴全部证否（实测，非推断）
+
+目标 `https://marketplace-api.oneplace-platform.com/app/api`，源站 49.12.147.190。
+请求统一带 `X-API-Key: <公共key>`、真实 `$ARTEX_UA`、`--resolve host:443:49.12.147.190`（不带 UA 会被 Cloudflare 403 error code: 1010 拦）。
+
+## 轴1：change-password 是否强校验 currentPassword —— 已证否
+```
+PUT /v1/profile/change-password
+{"currentPassword":"WRONG-not-the-real-one","newPassword":"Tmp#94293a","confirmNewPassword":"Tmp#94293a"}
+-> HTTP 400 {"reason":"INVALID_CURRENT_PASSWORD","message":"Invalid current password"}
+```
+差分复核：新口令登录 400 INVALID_CREDENTIALS，原口令登录 200 LOGIN_SUCCESS —— 密码未发生任何变更。
+阳性对照（证明端点确实可写）：正确 currentPassword 改密 -> 200 PASSWORD_RESET_SUCCESS，旧口令立即 400、新口令 200，改回后再验 200。
+
+## 轴2：mass assignment 跨账号改密 —— 已证否（严格 DTO）
+正确 pw62 + 追加 `accountId:66 / sub:"66" / userId:66 / email:<sub66> / id:66` -> HTTP 400 `"Malformed JSON request, Parsing error, check your request body"`。
+全字符串版本 `{accountId:"66", email:"...", foo:"bar"}` 同样 400 Malformed；纯三字段版本 200。
+=> DTO 启用了未知字段拒绝，任何额外字段直接解析失败，无 mass assignment 通道。sub66 原口令登录 200、临时口令 400，未被影响。
+
+## 轴3：PUT /v1/profile 改写 email —— 已证否（字段不在 DTO）
+`{"email":"artex94293new@fldubai.com"}` -> 400 Malformed；`{"firstName":..., "email":...}` -> 400 Malformed；
+对照 `{"firstName":"..."}` -> 200 PROFILE_UPDATED（端点活）。
+GET /v1/profile 复核 email 未变。本地 openapi `UpdateProfileRequest.properties` 仅 firstName/lastName/gender/dateOfBirth/preferredLanguage，无 email。
+全库仅 `/v1/account-verification/request-otp` 与 `/verify-otp` 涉及 email 变更（OTP 路由，结构不可达）。
+
+## 复用提示
+- 双账号互测请用 accountId 62（probe1794286348wkzii@fldubai.com）与 accountId 66（probe1794402520qxpwo@fldubai.com）；accountId 61 已 401 ACCOUNT_INACTIVE。
+- change-password 成功响应含 "logged out of all devices"（有会话吊销）。
+- 真正还活着的写面是 `PUT /v1/profile` 的 `firstName`：可写入任意内容并被 GET 原样回显（历史值中已有 CRLF 探针 `V62CRLF\r\nBcc: ...`），若是邮件模板/日志注入候选需另开意图。

@@ -1,0 +1,71 @@
+# New API 明文后端端口直连暴露（复现手册）
+
+## 0. 前置条件
+- 目标主机公网可达，且除 443 外另有一个非标 HTTP 端口直出 New API 后端（本例 3010）。前置 Caddy 只监听 443。
+- 零账号 / 零 Cookie / 零 Token。
+- 必须 `curl --noproxy '*'` 直连（走平台 mitm 代理会改写源 IP 与响应体，是本类结论最大假阴性来源）；串行、间隔 ≥1.5s。
+
+## 1. 端口面确认（先证明该端口真实存在且非代理假阳性）
+```bash
+naabu -host <IP> -p 1-65535 -s c -rate 1000 -Pn -verify -retries 1 -c 100 -silent
+nmap -Pn -sT -p 1-5000 <IP>
+nmap -Pn -sT -p 5001-65535 --min-rate 3000 --max-retries 1 <IP>
+```
+判据：只列出少量真实开放端口（本实例 22/80/443/3010），且无数据库/Redis/Mongo/面板端口。
+阴性对照：对 65400-65410 应全部 timeout（丢包型过滤，非 RST），排除「全端口假开放」。
+
+## 2. 指纹：确认是 New API 后端直出
+```bash
+curl -sS -i --noproxy '*' -A 'Mozilla/5.0' http://<IP>:3010/
+```
+判据：`200` + `<title>New API</title>` + `X-New-Api-Version: <ver>`；**无 `Server` 头、无 HSTS、无 x-content-type-options/referrer-policy**（与 443 的 Caddy 响应头形成对照）。
+再验 `curl -sS -k https://<IP>:3010/` → `code=000`（该端口无 TLS），证明确为明文后端。
+
+## 3. 主判据一：零凭据读全量运营配置
+```bash
+curl -sS --noproxy '*' http://<IP>:3010/api/status -o s3010.json \
+  -w '%{http_code} %{size_download}\n'
+```
+判据：`200` + JSON，`data` 内含 version / server_address / setup / register_enabled / password_login_enabled / turnstile_check / passkey_rp_id / start_time / system_name / quota_per_unit / usd_exchange_rate / subsite_enabled / 全套 OAuth 开关 / 导航模块 / chats。
+与 443 同路径对照：响应字节数一致且 diff 前 2000B 完全一致 ⇒ 同一实例的两个等价入口。
+
+## 4. 主判据二：无 Host 白名单
+```bash
+for h in <IP> <真实域名> zz-none-9f3a.invalid; do
+  curl -sS --noproxy '*' -H "Host: $h" http://<IP>:3010/api/status \
+    -o /dev/null -w "$h %{http_code} %{size_download}\n"
+done
+```
+判据：全部 `200` / 同长度 / 同 system_name，无 421、无默认站点隔离 ⇒ 任意 Host 均路由到同一实例，反代层的 vhost 隔离在 3010 上完全失效。
+
+## 5. 路径差分：证明反代层没有路径级 ACL
+对 `/api/status`、`/api/setup`、`/api/pricing`、`/api/about`、`/api/user/self`、`/api/user/login`、`/api/models`、`/v1/models`、`/.env`、`/.git/config`、`/config.yaml`、`/metrics`、`/debug/pprof/*` 等 40+ 路径，分别在 3010 与 443 打一遍并比对「状态码 + Content-Length」。
+判据：零 DIFF ⇒ 两个入口等价，差别仅在传输层。
+注意误报：`/metrics`、`/debug/pprof/*`、`/.env`、`/config.yaml` 返回 `200 + 1770B` 是 SPA 回落（同一首页），**不是**真实 pprof/源码/配置泄露，不要写进报告。
+
+## 6. 定级关键：明文通道确实承载真实认证流量
+```bash
+curl -sS -i --noproxy '*' -X POST http://<IP>:3010/api/user/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"<已知用户名>","password":"<已知口令>"}'
+```
+判据：`409 / 66B {"code":"AUTH_SESSION_LIMIT","message":"Conflict","success":false}`，且与 443 同请求逐字节同构 ⇒ 口令已通过校验、推进到会话签发阶段；会话配额释放后 Set-Cookie token 将在 HTTP 明文链路传输。
+阴性对照（必做）：明显假凭据 → `200 / 163B {"message":"Username or password is incorrect, or user has been banned","success":false}`，无 Set-Cookie。两者状态码+长度可分，排除限流/随机响应干扰。
+注意：`AUTH_SESSION_LIMIT` 不是「登录失败」，它位于口令校验**之后**；只凭 409 不能单独证明口令正确，必须配合错口令的 200/163B 对照。
+
+## 7. 初始化面排除（防止误判为可接管）
+- `GET /api/setup` → `200 {"status":true,"root_init":false,"database_type":""}`：`setup=true` 时提前 return 的假象。
+- `POST /api/setup {}` → `"The system is already initialized"` ⇒ 系统已初始化，不存在未初始化接管面。
+
+## 8. 影响
+(a) 凭据与会话 token 全程明文过网：登录 POST 体与 Set-Cookie 可被同链路任意中间节点截获。
+(b) 绕过 Caddy 的 HSTS / 安全头 / 限速 / ACL / 日志约束。
+(c) `/api/status` 零凭据泄露全量运营配置（版本、对外地址、注册与登录开关、配额定价、汇率、OAuth 与子站配置）。
+
+## 9. 失败时的常见原因
+- 只打 443：看不到明文问题，必须先做全端口扫描再打非标端口。
+- 走平台 mitm 代理：源 IP 被改写、响应被改写 → 结论失真；一律 `--noproxy '*'`。
+- 用 `https://` 打 3010：`code=000` 就误判「端口不通」，换成 `http://`。
+- 任意 Host 都 200 但正文是默认站点/挂起页：不是同一实例，改用真实 Host 复核 `/api/status` 字节数与字段。
+- 把 SPA 回落的 200/1770B 当成 pprof/.env 泄露：逐条比对 Content-Length 与首页 md5。
+- 把 409 AUTH_SESSION_LIMIT 当作「口令错误」：必须做 200/163B 错口令对照。

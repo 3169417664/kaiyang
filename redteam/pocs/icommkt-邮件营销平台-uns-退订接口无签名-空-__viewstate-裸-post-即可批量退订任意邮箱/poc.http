@@ -1,0 +1,15 @@
+POST /Uns/MTg3Ng==/cmVndWxhcg==/MTkxMjUxMA==/MzY4MzkwOQ==/dmljdGltQGV4YW1wbGUuaW52YWxpZA==/RVNQ HTTP/2
+Host: www.em.brubank.com
+Content-Type: application/x-www-form-urlencoded
+
+__VIEWSTATE=&bAceptar=CANCELAR+SUSCRIPCI%C3%93N
+
+--- 响应（200，7200B 片段）---
+<title>Removido</title>
+<b>Confirmamos que a partir de este momento su dirección de correo electrónico ha sido removida de nuestras listas y Ud dejara de recibir nuestras comunicaciones!</b>
+Muchas Gracias, BRUBANK
+
+--- 对照 ---
+仅 bAceptar（不带 __VIEWSTATE 字段）              -> 200 6217B，无成功文案
+__VIEWSTATE=<非空伪造> + bAceptar                  -> 302 /errorpage.aspx?aspxerrorpath=/unsubscribe.aspx
+GET 同路径（任何邮箱）                              -> 200 6560B，仅确认表单，不反射邮箱

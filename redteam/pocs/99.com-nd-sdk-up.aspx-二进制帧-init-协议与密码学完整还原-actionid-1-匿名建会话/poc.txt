@@ -1,0 +1,9 @@
+请求：POST https://hwapisdk.99.com/UP.aspx，头 sdk-type: mini-game、Content-Type: application/octet-stream，body 为二进制帧。
+帧格式：64B 头 + payload。offset0..31=SessionId(UTF-8)；32..35=LE32(version=1)；byte34=encryptType(0 明文/2 3DES)；35..38=LE32(actionId)，byte37 覆写为随机 d(0..27)，byte38..41=md5hex(payload)[d:d+4] 的 ASCII；42..45=LE32(productId)；64..=payload。
+响应：byte0=status(0 明文/2 3DES)，offset3 起 LE32=code，offset32 起 JSON；头 X-Md-Ec=4321000+code。
+Init(actionId=1) payload 字段：Platform(="256")、PubKey(ND_PUB_KEY)、IMSI/IMEI(=deviceKey 每2字符后插2位随机数字)、Sign、SignAppKey、PlatformVersion(="1.1.0.25011002")、MAC("")、PhoneType("mpp")、ScreenWidth/Height("101")。
+Sign = RSA PKCS#1 v1.5 type2：模数=ND_PUB_KEY(512bit,128 hex)，e=0x10001，data=hex_decode(nonce+salt)。nonce=48 个 charset "ABCDEF012345678" 字符，salt=4 个 base36 字符；JS 把整个 52 字符串按**十六进制**解析成 26 字节（非法字符=0）。输出 hex。
+SignAppKey = 3DES-EDE3-CBC：key=hex_decode(nonce)=24B，iv=nonce 前 8 字节，明文=ndSdkAppKey(UTF-8 ASCII)，PKCS7，输出 hex。
+注意：SDK 内嵌 RSA 库 u(20) 位模板过小（对 512bit 模数会 T() 截断→Barrett 除死循环），执行时扩成 u(200) 即可，块布局为标准 PKCS#1。
+实测常量：NDSDK_API_HOST=https://hwapisdk.99.com；可用 app=600011 + ndSdkAppKey=124e2dca72b84ed6b0a53600b5922876（来自公开 update9.eudemons.com/bak/DominoHub/WebNDSdkConfig.json）；600020+7e247ebcab62496ea7b62eed240f2b8b 验签通过但 code4（app 级拒绝）；错误码：4321010=验签失败、4321004 code4=签名后应用级拒绝、4321013=app 未注册、4321007=参数错、4321011=协议错。
+actionId 全表仅 1(Init)/47/105/134(第三方登录,encryptType=2,req3des=nonce 作 3DES 会话密钥)/10005/10008(支付下单)。无只读查询 action。响应 status=2 时用 req3des 作 key/iv 3DES 解 body。

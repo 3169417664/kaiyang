@@ -1,0 +1,10 @@
+请求模板（无需任何凭据）：
+GET {base}/api/eventTracking/exportSettlementDetail?channelCode={CODE}&startTime=2026-05-01&endTime=2026-11-12&event=user_register
+- eqqm/dqyuz 两个业务镜像前缀为 /dcserv/api/...；其余根上下文 /api/...
+- event 仅 user_register 产出数据行（recharge/order 类返回 0 行）
+- 响应 application/octet-stream = ZIP(XLSX)；判行数：解压 xl/worksheets/sheet1.xml 读 dimension="A1:K{N}" → N-1 行
+- 行内容 inline string：eventTime(Excel 序列)/event/eventId(md5)/channel/appId/uid/ip/deduction/currency/amount/coinAmount
+- Host 头无关（Spring 按 URI 路由），CDN 域与其源站直连 IP 同结果
+- 0 行响应形态：3641B dimension A1:K1（=码无效或该码无注册量，需阴性对照区分）
+渠道码来源：finding 254 泄露 Google Sheets 运营表（API key 硬编码于 76.13.219.9:8080 看板），8,083 个真实码已落盘 /opt/artex/data/tasks/13/i7489/channel_codes.txt
+归因：APK 分发链接 ?channel=JL001 与报表渠道码同源（同码导出命中真实注册记录）

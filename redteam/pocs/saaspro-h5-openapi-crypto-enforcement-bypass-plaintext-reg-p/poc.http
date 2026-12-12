@@ -1,0 +1,59 @@
+# =====================================================================
+# saas-pro-client-account-openapi H5 /cash/h5/reg/player
+# 客户端 AES+RSA 加密封装非服务端强制 —— 明文 JSON 直达业务层 + 注册字段契约枚举
+# finding_id=448 / task#158 / 验证日期 2026-11-08
+# =====================================================================
+
+## 0) 前置条件
+- 无需账号、无需 cookie，匿名可打。
+- Basic 凭据：从 /js/6_2_9_1/W566LcgZ.js 的 $p() 明文取得（返回形如 h5:<REDACTED> 的
+  Basic 对，base64 后作 Authorization）；服务端接受该凭据（无 401，直接进业务校验）。
+- 强制 TLS1.2：边缘节点会间歇掐断 TLS1.3 握手（SSL: UNEXPECTED_EOF_WHILE_READING），
+  必须强制 TLS1.2 + 失败重试，否则误判为接口不可达。
+- 头口径：Identity-Type: player、saas-version: 6.2.8、h5v: 6.2.9.1、
+  Origin-Domain: <SITE>、Origin: https://<SITE>、Content-Type: application/json;charset=UTF-8。
+
+## 1) 加密封装（自 W566LcgZ.js 完整逆向，实测双向打通；仅作对照用，打点不需要它）
+- 每请求随机生成 32 字符 y（验证时随机值示例：XpknPANPfe5h7pWjzK8kPJaEXQy65YKf）；
+- GlobalSecretKey: base64( RSA-PKCS1v15(服务端公钥, y) )    # 长度 172
+- hashStr: y（32 字符明文）
+- body: base64( AES-256-CBC(PKCS7, key=y, iv=y[0:16]) )
+- 响应为 text/plain base64 密文，用同一 y 解密即业务 JSON。
+- 本地自检：y=XpknPANPfe5h7pWjzK8kPJaEXQy65YKf → AES({"a":1}) = H3AqSDbrm8kg1sUNP9WF4A==，RSA 段 172 字符。
+
+## 2) 核心判据：明文体与加密体业务响应逐字节等价（加密层不构成任何门槛）
+POST /api/saas-pro-client-account-openapi/cash/h5/reg/player HTTP/1.1
+Host: <SITE>
+Authorization: Basic <REDACTED>
+Identity-Type: player
+saas-version: 6.2.8
+h5v: 6.2.9.1
+Origin-Domain: <SITE>
+Origin: https://<SITE>
+Content-Type: application/json;charset=UTF-8
+
+{}
+→ 200 (len=75) {"code":400,"success":false,"data":{},"msg":"参数regType不能为空！"}
+
+同一端点改发正确加密体（带 GlobalSecretKey/hashStr）：
+→ 200 (len=110, text/plain) "WP9laRfEDMxi8wqXjqKTrnzkg9JpszESZJdcOABxk3Tej2+lj2az8afIOqHqq0Opl+J7UlwjcxP0+R1eycxT+JN0bj/UpTME+sKPDRCT44g="
+→ 用同一 y 解密 = {"code":400,"success":false,"data":{},"msg":"参数regType不能为空！"}
+两条 msg 完全相同 ⇒ 明文即可调试/构造全部业务参数。
+
+## 3) 沿服务端逐字段报错枚举注册契约（每步均为实测回显，直接证明字段被服务端消费）
+{}                                                        → 参数regType不能为空！
+{"regType":"1"}                                           → 会员账号不能为空！
+{"regType":"2"}                                           → 会员密码不能为空！
+{"regType":"1","username":"tst98231"}                     → 会员密码不能为空！      ← 账号字段=username
+{"regType":"1","username":"tst98231","password":"Test1234"} → advicePage参数为必填参数,参数值为0或者1！  ← 密码字段=password，下一必填=advicePage(0/1)
+注：传候选名 account/phone/mobile 时仍报「账号为空」⇒ 真实字段名就是 username。
+
+## 4) 失败时的常见原因
+- SSL: UNEXPECTED_EOF_WHILE_READING → 边缘掐 TLS1.3；强制 TLS1.2 + 重试。
+- 401 → Basic 凭据缺失/错误；必须取自 W566LcgZ.js $p()。
+- 返回 HTML/5xx 而非业务 JSON → 缺 Identity-Type / Origin / Origin-Domain 头，或 Host 不对。
+- 响应密文解密失败 → 必须用本次请求自己的 y 做 key，IV=y[0:16]，PKCS7。
+
+## 5) 验证 provenance
+本机 Linux 容器 python3 requests + cryptography，2026-11-08；
+脚本：/root/artex/data/tasks/158/i21876/{crypto_client.py,probe_reg.py,pclient.py,probe_fields.py}

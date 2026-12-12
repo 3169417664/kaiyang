@@ -1,0 +1,16 @@
+POST /common/public/app/v1/oss/public/upload HTTP/1.1
+Host: app.bittap.com
+User-Agent: okhttp/4.9.0
+Content-Type: multipart/form-data; boundary=X
+
+--X
+Content-Disposition: form-data; name="file"; filename="p1.png"
+Content-Type: image/png
+
+<1x1 PNG>
+--X--
+
+=> 200 {"code":"0","data":"https://s01.btnstatic.com/public/front/20261110/45b16c418522961c9f19f4c11883317a.png","msg":"Request successful","success":true}
+=> 匿名 GET 该 URL: 200, application/octet-stream, 响应头 via ...cloudfront.net, x-amz-server-side-encryption: AES256
+=> txt: {"code":"400026","msg":"file.suffix.not.support"}（后缀白名单）
+=> 对照 JSON 空体: {"code":"400028","msg":"file.empty"}

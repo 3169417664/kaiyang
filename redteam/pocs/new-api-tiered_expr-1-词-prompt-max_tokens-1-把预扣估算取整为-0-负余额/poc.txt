@@ -1,0 +1,12 @@
+## 原理
+tiered_expr 预扣估算 = f(prompt_tokens, max_tokens) 后按整数配额四舍五入。客户端用 1 token prompt + max_tokens=1 让估算 <0.5 → round 0 → 通过预扣；上游（gemini-2.5-flash-lite）不遵守 max_tokens，实际产出数百~上千 token；响应后按真实 usage 结算，仅把余额打成负数，不阻断后续请求。
+
+## 实测数据（infistar.cc, 2026-11-19）
+- 基线 quota=-1, request_count=3
+- "Essay" max_tokens=1 → 200, ct=360, log quota=40
+- 8 连发 0.6s 间隔 → 8/8 200, ct=277/169/854/274/1012/730/997/933, quota -72→-657, req 6→14
+- 余额 -657 时 "Story" → 200, ct=1024, quota→-774
+- 同模型长 prompt / max_tokens=50 → 403；23 模型扫描仅 gemini-2.5-flash-lite、glm-4.5-flash 通过
+
+## 边界
+不增余额、不提现、不读他人数据、无管理面；金额极小（774 quota≈¥0.00155/11 次），价值在"无限免费推理通道"与计费完整性，可按成本滥用上报，不要按权限绕过定级。

@@ -1,0 +1,7 @@
+探针实测（i2997/probe.py，CliProxy TW 网关出口 218.173.193.6，2026-11-15 07:50Z）：
+oracle 200/7974B clean → 带 TOTP seed 推导 mfacode=068839 单发 POST /Member/AjaxLogin → {"State":1,"Msg":"登录成功!","ValidType":1}。
+currentPk 响应原文（GET /PlaceBet/Index?lotteryType=NMCHK6&page=zx 页内 JS 变量）：
+{"Installments":"2026318","State":3,"CloseTimeStamp":0,"OpenTimeStamp":0,"PreLotteryResult":"10,36,02,09,26,37,38","PreInstallments":"2026318","PreShengXiaoYear":"马","TemplateCode":"HK6","PreResultExt":"","ResultExtType":0}
+解读：2026318 期已开奖，当前休市；OpenTimeStamp=0 服务端未下发下期开盘时间戳，页面倒计时 cdClose/cdDraw 仅 00:00 占位。下期 2026319 售注窗口按 HK6 惯例约 21:30 UTC+8 开奖结算后开启（距探针时刻约 5.5h）。
+i2950 watcher（pid 653172）存活，内置 mfacode 自愈 + currentPk.State==1 自动开火 kb 7223 篡改链（ZENGX13 Odds=9.9 Amount=2 → Odds/betNum 篡改重放）。2978 遗留 IDOR 依赖自造注单，同样等开盘。
+证据落盘：/opt/artex/data/tasks/23/i2997/{probe.py,probe_result.json,placebet_index.html}。

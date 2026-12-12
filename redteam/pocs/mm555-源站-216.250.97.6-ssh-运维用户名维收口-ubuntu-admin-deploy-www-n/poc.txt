@@ -1,0 +1,16 @@
+target: 216.250.97.6:22
+banner: SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18 (password 认证开放)
+
+已投（11 发，全 miss）:
+ubuntu  × As123123, As123123q1, Aa5555
+admin   × As123123, Aa5555
+deploy  × As123123, Aa5555
+www     × As123123, Aa5555
+nginx   × As123123, Aa5555
+
+每发: rc=255, pwd_layer=1, stderr "Permission denied (publickey,password)."
+节奏: 12s/发，ConnectTimeout=12，NumberOfPasswordPrompts=1，零重试
+
+历史同机已投并 miss: root/bitop/booan × 品牌口令（#3330/#3503/#3527）
+=> 该机 SSH 口令凭据维在已知口令集合下收口；root 只剩管理后台 /System/SysConfig 的 MSSQL 串、
+   配置泄露、或管理会话三条路。

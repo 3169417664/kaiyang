@@ -1,0 +1,21 @@
+# 负向结论：aivora operations 配置读面
+目标：https://api.aivora.com/operations/api/common/getConfigkvStore 与 /common/get_image_token
+前置：持普通用户 exchange-token（非管理员）；载体 ws+XFH=api、不带 XFF、≥3.8s/枪。
+
+## 实测矩阵（43 枪，逐字节复现）
+对象根（24 形态）→ 200 / 80B / sha1 f1b15c98 / {"code":"10020","msg":"Parameter error"}
+  含：{} / {"key":..} / {"configKey":..} / {"configKeys":[..]} / {"keys":[..]} / {"storeKey":..}
+      / {"type":0|1} / {"keyList":[..]} / {"names":[..]} / {"kvKey":..} / {"configName":..}
+      / {"params":{..}} / {"<realKey>":null} / {"<realKey>":""}
+非对象根（全部）→ 200 / 118B / sha1 8b81d07f / {"code":"10001","msg":"An abnormal system, please contact the administrator."}
+  text/plain 裸键名 / text/plain JSON 串 / application/json 引号串 / JSON 数组 / 数字 / form-urlencoded / GET ?key=
+
+## 判读
+- 零内容相关分叉 ⇒ 假设「@RequestBody String + 裸键名查 store」被证伪；
+- 匿名 → 10002（登录门），故 10001/10020 都在登录门之后；
+- 同前缀 update_optional_symbol {"zzq60860":true} → code=0，证明该服务 Map DTO 为 free-form，10020 来自 handler 自身前置判断。
+
+## 离线情报（下一维入口）
+obs.aivora.com/operate-web/backstage/zh_CN.json（匿名 200/175603B）含「系统配置 - 基础配置 - KV配置 - notify_admin_user_list」原文；
+字段：configKey / configVal / meta / langKey；另有 systemAddress / minCollectionAmount。
+=> 真实 KV 面在后台管理端 config 路由，不在 public-act common/getConfigkvStore。

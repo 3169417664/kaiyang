@@ -1,0 +1,77 @@
+### GoFrame PProf 匿名暴露
+
+```http
+GET /debug/pprof/ HTTP/1.1
+Host: <host>:8300
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Length: 1274
+
+<title>GoFrame PProf</title>
+... profile / cmdline / goroutine / heap / threadcreate / block / mutex ...
+```
+
+栈帧取证：
+
+```http
+GET /debug/pprof/goroutine?debug=2 HTTP/1.1
+Host: <host>:8300
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Length: 15450
+
+goroutine 1 [running]:
+main.main()
+    /home/build/<project>/main.go:23 +0x...
+github.com/gogf/gf/v2/...
+github.com/cool-admin/go@v1.5.13/...
+github.com/go-sql-driver/mysql@v1.8.1/...
+github.com/redis/go-redis/v9@v9.12.1/...
+```
+
+堆快照：
+
+```http
+GET /debug/pprof/heap?debug=1 HTTP/1.1
+Host: <host>:8300
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Length: 442729
+```
+
+阴性对照（同机另一端口）：
+
+```http
+GET /debug/pprof/ HTTP/1.1
+Host: <host>:38300
+```
+
+```http
+HTTP/1.1 404 Not Found
+Content-Length: 9
+```
+
+判据：
+
+| 观测 | 结论 |
+|---|---|
+| 200 + `GoFrame PProf` 标题 | 调试面开启且匿名可达 |
+| `goroutine?debug=2` 含栈帧 + 绝对路径 | 源码目录与依赖版本交底 |
+| `heap?debug=1` 数百 KB | 堆快照可读 |
+| 对照端口 404/9B | 排除扫描器/代理假阳性 |
+| 401/403 | 该实例有鉴权，不成立 |
+
+可提取的情报：
+- 编译期绝对路径（部署目录、构建机用户名）
+- 依赖精确版本 → 直接对已知 CVE
+- goroutine 调用链 → 内部模块划分与 RPC 路径
+
+红线：**不要**请求 `profile?seconds=N`（CPU 采样会阻塞/影响生产）、不要打 `symbol`；
+只读 `/debug/pprof/`、`goroutine?debug=2`、`heap?debug=1` 这三类静态文本。

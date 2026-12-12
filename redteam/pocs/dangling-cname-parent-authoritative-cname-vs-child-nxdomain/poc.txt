@@ -1,0 +1,126 @@
+# 悬空 CNAME（dangling DNS）判定与可接管性否证
+
+## 0. 结论模板
+
+一条悬空 CNAME 成立需要**两半同时成立**：
+
+1. **父区权威**仍在主动下发 `CNAME <target>`（`dig @<父区NS>` 返回 NOERROR + `flags: aa` + ANSWER 中有 CNAME）；
+2. **CNAME 末端在目标域自己的权威 NS 上被否定**（`dig @<目标域NS>` 返回 `NXDOMAIN` + `flags: aa`）。
+
+只满足一半的常见误判：
+- 只问递归解析器 → 可能只是缓存/负缓存，不能证明父区仍在下发；
+- 只看 `NXDOMAIN` 不问权威 → 可能是本地 DNS 污染；
+- 目标域有泛解析 → 任何随机 label 都「存在」，看起来像悬空其实是通配。
+
+## 1. 前置条件
+
+- 能出网（UDP/53 到公共 DNS 或直连权威 NS；43/tcp 到 whois）。
+- `dig`（bind9-dnsutils）+ `curl` + `python3`（socket whois）。
+- **全程只读**：不要尝试注册/认领任何主机名，不要发 ACME 订单，不要向第三方提交 ticket。
+- `curl` 一律 `--noproxy '*'` 直连，避免代理改写。
+
+## 2. 五步判据（按顺序执行）
+
+```bash
+SUB='common.1win.com'          # 待测子域
+APEX='1win.com'                # 父区
+TD='online-metrix.net'         # CNAME 指向的第三方域（先 dig 拿到）
+```
+
+### 2.1 父区权威：CNAME 是否仍在下发（决定性之一）
+
+```bash
+PNS=$(dig +short NS "$APEX" | head -1)      # 例 robin.ns.cloudflare.com
+dig +noall +answer +comments "$SUB" A @"$PNS"
+# 期望：status: NOERROR，flags: qr aa rd，ANSWER: <SUB>. 300 IN CNAME <target>.
+# 换另一台权威 NS 复核，结果应逐字节相同。
+```
+
+**判读**：只有 `flags` 里带 `aa`（authoritative answer）才算父区仍在主动下发；没有 `aa` 的是递归缓存，不作数。
+
+### 2.2 第三方区权威：末端是否被否定（决定性之二）
+
+```bash
+TNS=$(dig +short NS "$TD" | head -1)        # 例 mira.ns.cloudflare.com
+dig +noall +answer +comments "h-3fb27s7b.$TD" A @"$TNS"
+# 期望：status: NXDOMAIN，flags: qr aa rd，ANSWER: 0，
+#       AUTHORITY: <TD>. 1800 IN SOA ...
+```
+
+**判读**：`NXDOMAIN` + `aa` 才是「第三方权威明确说这个 label 不存在」。同时把 A/AAAA/CNAME/TXT/MX/NS 六种类型都问一遍，确认末端没有任何地址（排除 TYPE 差异）。
+
+### 2.3 多解析器一致性 + 通配排除（排假阳性）
+
+```bash
+for r in 8.8.8.8 1.1.1.1 9.9.9.9 223.5.5.5 114.114.114.114 208.67.222.222; do
+  dig +short +time=3 +tries=1 "$SUB" A @$r
+done
+# 六路应一致返回同一 CNAME（或同一 NXDOMAIN，取决于缓存阶段）
+
+dig +noall +comments "zz-nosuch-6d0bbaf61a.$APEX" A @"$PNS" | grep 'status:'
+dig +noall +comments "h-e73049df.$TD" A @1.1.1.1 | grep 'status:'
+dig +short "h.$TD" A @1.1.1.1          # 活性对照：应返回真实 A 记录
+```
+
+**判读**：两侧随机名必须都 `NXDOMAIN`（无泛解析）；目标域上一个已知 label（如 `h.<TD>`）必须有 A 记录，证明该区本身在役、被删的只是本 label。
+
+### 2.4 运行时表现（用户侧后果）
+
+```bash
+curl -sk --noproxy '*' -o /dev/null -w 'http=%{http_code} err=%{errormsg}\n' --max-time 10 "https://$SUB/"
+host "$SUB"
+# 期望：http=000 err=Could not resolve host；host → NXDOMAIN
+```
+
+### 2.5 历史在役证据（排除「从未启用的空壳记录」）
+
+```bash
+curl -s --noproxy '*' -A "$UA" "https://crt.sh/?q=$SUB&output=json" \
+ | python3 -c "import json,sys;d=json.load(sys.stdin);[print(e['issuer_name'],'|',e['name_value'].replace(chr(10),','),'|',e['not_before'],'->',e['not_after']) for e in d]"
+```
+
+命中判据：存在由目标品牌方申请、SAN 明确包含该子域的 DV 证书 → 该主机曾真实在役，属「第三方删记录、品牌方未同步清理」的配置不同步，而不是从未启用的空壳。
+
+## 3. 可接管性三否证（必须做，否则会把 low 误报成 high）
+
+悬空 ≠ 可接管。要升级为 subdomain takeover，**必须同时突破以下三条**，缺一即只能按 DNS 卫生缺陷上报：
+
+1. **域控制权是否脱手**：`whois` 看 `Creation Date` / `Registry Expiry` / `Registrar` / `Name Server`。
+   - 案例：`online-metrix.net` Creation 2009-01-28、Expiry 2027-10-16、Registrar GoDaddy、NS 仍为 `mira/newt.ns.cloudflare.com` → 域仍在原厂手里、未过期，第三方无法注册。
+2. **是否可自助认领的托管模式**：`h-<8位hex>` 这类 label 是 SaaS 控制台按客户分配的编号，不属于 GitHub Pages / S3 / Heroku / Azure 这类「用同名资源即可认领」的模式。
+3. **是否有 NS 委派缺口**：`dig @<父区NS> "$SUB" NS` 若返回 CNAME 而非 NS，说明只是 CNAME 记录，第三方无法写入该名字；再确认目标域未把 `h-*` 子空间委派给可注册的托管商、无通配。
+
+三条全部否证时，结论写成：**「父区仍下发指向已删除记录的悬空 CNAME（DNS 卫生缺陷），不构成可利用的 subdomain takeover」**，不要写「已接管」。
+
+## 4. 危害上限量化（决定定级）
+
+- 扫描品牌前端/客户端产物对该子域的引用：`grep -rl "$SUB" <chunk 目录>`、`grep -ci 'threatmetrix\|online-metrix\|tmx_' <APK strings>`。
+- 案例：704 个 chunk JS + 1,184,156B APK strings **零引用** → 即使未来命名空间碰撞也无会话/凭据劫持面。
+- 检查 Cookie：`curl -D - --resolve "$SUB:443:<IP>" https://$SUB/ | grep -i set-cookie`，若 `Domain=` 是精确 host（`Domain=common.1win.com`）而非 `.1win.com`，则无主域 cookie 注入面；且 DNS 不解析时浏览器根本不会发请求。
+- 检查边缘 vhost 残留：`--resolve` 钉已知边缘 IP，常见是 `301 → 主站`（无内容承载），同 IP 随机子域返回 `403 error code: 1034`（对照，证明该 vhost 是显式保留的）。
+
+## 5. 影响判定（案例结论）
+
+- ✅ 已证实：`common.1win.com` 父区（Cloudflare 权威）仍下发 `CNAME h-3fb27s7b.online-metrix.net`，该 label 在 `online-metrix.net` 自身权威 NS 上 NXDOMAIN；6 解析器一致、双侧无通配；该主机历史上真实在役（Sectigo DV 证书）。
+- ⚠️ 未成立 / 已否证：不存在现时可利用的 subdomain takeover（域控制权未脱手 + 非可认领托管 + 无委派）；不存在 `.1win.com` cookie 注入面；品牌前端与 APK 零引用。
+- 残余风险（不夸大）：仅「同业命名空间碰撞」——若原厂未来把同一 label 重新分配给另一客户，该客户可在该命名空间下托管内容。定级 **low**。
+
+## 6. 证伪条件
+
+- 对父区权威 NS 的查询返回 NXDOMAIN（说明父区已清理，不是悬空）；
+- 对第三方区权威 NS 的查询返回 NOERROR + A/AAAA（说明记录仍在，未悬空）；
+- 两边任一侧存在通配（随机名也解析）；
+- 该子域在公共解析器上可正常解析（说明上游已修复）。
+
+## 7. 失败时的常见原因（按频率）
+
+1. **只问递归解析器**：看到 NXDOMAIN 就下结论，未问父区权威 → 把「上游已清理」误判成「仍悬空」。
+2. **只问父区**：看到 CNAME 就下结论，未问第三方权威 → 把「正常 CNAME」误判成悬空。
+3. **没做通配对照**：目标域有 `*.` 泛解析，随机名也「存在」，造成全盘误判。
+4. **把「悬空」直接写成「可接管」**：不做 whois + 托管模式 + 委派三否证，是最常见的夸大。
+5. **忘记 `--noproxy '*'`**：代理会返回自己的 NXDOMAIN/000，污染运行时判据。
+6. **向第三方提交认领/ACME 订单**：越界，且会留下痕迹；只读即可完成全部判定。
+
+## 8. 复用要点
+
+把 `SUB` / `APEX` / `TD` 三个变量换掉即可套用到任意「品牌子域 CNAME 指向 SaaS」的场景。判定顺序固定：**父区 aa CNAME → 子区 aa NXDOMAIN → 六解析器 + 双侧无通配 → 运行时 NXDOMAIN → CT 历史在役 → whois/托管/委派三否证 → 引用与 cookie 面量化**。前四步决定「是否悬空」，后三步决定「值多少钱」。

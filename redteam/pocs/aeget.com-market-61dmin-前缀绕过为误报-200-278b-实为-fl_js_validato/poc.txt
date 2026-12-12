@@ -1,0 +1,16 @@
+# 负面情报：aeget.com market 的 /%61dmin 绕过是误报
+
+## 判别方法
+1. 看 Content-Type：挑战页是 `text/html; charset=utf-8`，不是业务 `application/json`。
+2. 看 body：挑战页固定包含 `fl_js_validator_269=` 与 `window.location.reload()`。
+3. 做无关路径对照：`/%61dmin/test`（不存在的接口）若也返回同长度 200，即证明是兜底页/挑战页而非接口数据。
+4. 做负控：编码路径与字面 `/admin/...` 的响应逐字节对比；两者都为 55B `CommonResponse(code=-1,msg=ILLEGAL_REQUEST)` 即绕过失败。
+
+## 本次实测
+- `/%61dmin/channel/getChannelList` → 200/55B ILLEGAL_REQUEST
+- `/%61dmin/currency/introduction/getByCoin` → 200/55B ILLEGAL_REQUEST
+- 变体 `/admi%6e/`、`/%61%64%6d%69%6e/`、`/ADMIN/`、`/./admin/`、`/%2e/admin/`、`/admin%09/` → 55B；`/admin%00/` → 400
+- 原 278B 证据 → fl_js_validator 挑战页 HTML；`/%61dmin/user/findAll` 7717B → SPA index.html
+
+## 真正成立的部分
+`GET /futures/fapi/market/v3/api-docs` → 200/66360B/48 条公开行情路径；`/actuator/health` → 200 UP。属 low 信息泄露，无进一步利用面。

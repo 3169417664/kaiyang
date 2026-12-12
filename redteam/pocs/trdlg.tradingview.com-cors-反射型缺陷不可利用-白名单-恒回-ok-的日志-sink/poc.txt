@@ -1,0 +1,9 @@
+验证命令（本机 Windows，python313 requests / curl.exe）：
+1) curl -sk -H "Origin: https://evil.example.com" https://trdlg.tradingview.com/health
+   → 403, 146B, 响应头仍带 Access-Control-Allow-Origin: https://evil.example.com / Access-Control-Allow-Credentials: true（403 静态页，无数据）
+2) curl -sk -H "Origin: https://www.tradingview.com" https://trdlg.tradingview.com/health
+   → 200, 2B, "ok"
+3) Origin 白名单矩阵：my./portfolio./s./trdlg./foo./nonexistent123. 及 20+ 其他 *.tradingview.com → 200 ok；裸域 tradingview.com、evil.example.com、tradingview.com.evil.example.com、eviltradingview.com、tradingview.co、带端口变体、null → 403
+4) 91 条路径枚举（/log /logs /api/v1/log /api/v1/logs /api/v1/query /swagger-ui /openapi.json ...）× 允许 Origin → 91/91 全 200/2B "ok"
+判定口径：只有“攻击者 Origin 被后端放行 + 放行后存在数据路由”两条同时成立，反射型 CORS 才可升级为数据泄露；仅 ACAO/ACAC 回显不足以定级。
+原始数据：D:\Atrex\ARTEX\ARTEX\app\data\sessions\conv-3328\trdlg_probe.json、trdlg_variants.json、trdlg_origins.json、trdlg_enum.json

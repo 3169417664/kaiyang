@@ -1,0 +1,15 @@
+X-Os: Windows
+X-Os-Version: 10
+X-Browser: Chrome
+X-Fiid: 0903
+X-Channel-Id: HB3DE      # 或 HB3RE
+X-App-Version: 0.26.1    # 部分端点接受 0.2.2
+X-Device-Fingerprint: <32位hex, 任意>
+X-Tracking-Id: <任意字符串，默认 hb>
+X-Request-Id: <uuid4>
+X-Timestamp: <毫秒时间戳>
+X-Client-Ip: 1.1.1.1
+Origin: https://hb3.redlink.com.ar
+Referer: https://hb3.redlink.com.ar/bancomasventas/hb/auth/login
+
+顺序: X-Device-Fingerprint → X-Tracking-Id → X-Request-Id → X-Channel-Id → X-FIID

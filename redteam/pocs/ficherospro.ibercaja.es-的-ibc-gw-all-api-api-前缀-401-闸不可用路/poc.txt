@@ -1,0 +1,17 @@
+## 结论
+ficherospro.ibercaja.es 的 `/ibc-gw-all-api/api/*` 401（1293B，IIS「401 - Unauthorized: Access is denied due to invalid credentials」详细页，无 WWW-Authenticate）是 **IIS 层整段鉴权，且在 URL 归一化之后判定**：
+- `..` / `%2e%2e` / `.` 段会被 IIS 先归一化，故 `/api/demo-x/../user-authorities`、`/api/./user-authorities` 仍 401（=核心判据）。
+- `%5C`（编码反斜杠）在本 vhost 被 IIS 请求过滤直接拒：400 / 11B 正文 `Bad Request`。**与 identidad.ibercaja.es 上 %5C 可穿越（KB imperva-iis-backslash-normalization…）不同，勿把这套手法直接搬到本主机。**
+- `%2F` 不被 IIS 解码为分隔符：404 / 1245B，不匹配鉴权也不匹配路由。
+- 分号族（`;`、`%3B`，任意段或末尾）绕过 401 判定但死在 IIS：500 / 1208B 通用错误页，未进入 handler，不可利用。
+- 头变形 X-Original-URL / X-Rewrite-URL / X-Forwarded-Prefix / X-Forwarded-Host 零差异；Host: localhost → 503 边缘页。
+- `/ibc-gw-all-api/resources/` 不受该 401 闸遮蔽（404 IIS 页），即静态资源面独立。
+
+## 判别要点（可复用）
+1. 阳性对照必须存在：本目标 `/api/demo-argus-benpags/find/` 匿名 200 JSON（recordsTotal），证明通道与 WAF 正常。
+2. 阴性对照：随机 `/api/zzznotexist17785/` 也 401 → 401 是前缀闸不是逐路由。
+3. 看谁产生响应：`Server: Microsoft-IIS/10.0` + IIS 详细错误页（401/404/500 三种固定长度 1293/1245/1208）说明所有变体都停在 IIS，没有一次进入应用 handler。
+4. 出现 500/1208（分号）或 404/1245（%2F）时不要误判为"绕过成功"——那只是 IIS 路由失败的证据。
+
+## 复用建议
+要打这类 IIS 前缀鉴权，优先换维（找真实业务 handler 的匿名豁免前缀、配置泄露、静态资源），而不是继续堆路径变体；%5C 手法只适用于未开启反斜杠请求过滤的 vhost（先在基线用一次 `%5C` 判 400 与否）。

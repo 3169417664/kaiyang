@@ -1,0 +1,41 @@
+# 易支付 V2 网关「路由面 × 验签覆盖」收口法（含 pay.clygen.com 实例阴性结论与路由地图）
+
+## 一句话结论
+本实例 V2 `/api/*` 的验签中间件**在路由、方法、Content-Type、路径归一化四个维度上均无漏挂**：8 条 JSON 信封路由全部走「缺sign → 商户查库 → 时间戳 → 验签」同一前置链，零 sign 与假 sign 下零条返回 `code=0` 或业务字段。该面可封账，不必再投入。但路由地图（含 SDK 未声明的 `/api/merchant/orders`）与三档长度指纹对同族实例可直接复用。
+
+## 三档长度指纹（先钉基线，判据全靠它）
+| 观测 | 结论 |
+|---|---|
+| `200 / 28B / {"code":-4,"msg":"No Route"}` md5 `2820deb66c2bbc2a0954d7e79144316e` | **路由未注册** |
+| `200 / 41B / {"code":-4,"msg":"未传入任何参数"}` md5 `d2324544ae8e2a4b15388ed24eccdd58` | 路由存在，空体基线（参数齐全性门） |
+| `200 / 38B / {"code":-3,"msg":"缺少签名参数"}` md5 `4a6eadbe7de6987fe47e7e3a0eb6f4e1` | 路由存在，过了参数门，卡在 sign 存在性 |
+| `200 / 59B / {"code":-3,"msg":"签名校验失败，商户公钥错误"}` md5 `770171a467a390f7b4597d4bcc259ba1` | 路由存在，**已进入验签分支并失败**（需 pid 为真实商户） |
+| `200 / 38B / {"code":-1,"msg":"商户不存在！"}` md5 `b21445149a4d6b12a312c9488a555dde` | 商户查库拒绝（sign 未被消费） |
+| `200 / 71B / {"code":-3,"msg":"时间戳字段不正确，请检查服务器时间"}` | 时间戳门（同样不消费 sign，在验签之前） |
+
+关键点：38B 有两档（缺少签名参数 / 商户不存在），长度相同必须比 msg 或 md5，只看长度会误判。
+**注意**：若目标挂了 CDN/边缘层，先确认拿到的不是统一拦截页；本实例直连源站后三档稳定可复现。
+
+## 实例路由地图（pay.clygen.com，POST）
+**存在且挂公共参数门（JSON 信封）**：`/api/merchant/info`、`/api/merchant/orders`（SDK 未声明，本轮回测新确认）、`/api/transfer/balance`、`/api/transfer/query`、`/api/transfer/submit`、`/api/pay/create`、`/api/pay/query`、`/api/pay/refund`
+**存在但另一实现栈**：`/api/pay/submit`（空体 200/1842B HTML「你还未配置支付接口商户！」，非 JSON 信封）
+**不存在（No Route）**：`/api/merchant/balance`、`/api/merchant/key`、`/api/merchant/config`、`/api/merchant/list`、`/api/order/query`、`/api/order/list`、`/api/settle/list`、`/api/channel/list`
+
+> 商户余额只能走 `/api/transfer/balance`，merchant 族只有 `info` 与 `orders` 两条——不要把「merchant/balance」当入口去找。
+
+## 四维漏挂检查（照这个顺序做，别只测一遍空体）
+1. **路由维度**：先空体建立 41B/28B 分档，再对每条存在的路由补「零 sign」38B 与「假 sign」59B 两发。只有 59B 才能证明它真的进了验签分支；38B 只证明它检查了 sign 字段存在性。
+2. **方法维度**：对同一批路由发 GET。本实例全 `28B No Route` → 路由仅注册 POST，不存在「POST 挂了中间件、GET 没挂」。
+3. **Content-Type 维度**：`application/json` 请求体。本实例仍回 38B「缺少签名参数」→ 参数解析层统一，无免校验旁路。
+4. **路径归一化**：`/api/merchant/info/`（尾斜杠）与 `/API/merchant/info`（大写）。本实例均归一化到同一路由并给出与规范路径逐字节相同的 41B/38B 响应。
+
+## 与商户 ID oracle（kb#28286 同族判据）的关系
+本实例的 V2 判定顺序为「缺sign → 商户存在性 → 时间戳 → 验签」，因此存在性与时间戳两段都不消费 sign，构成零凭据 pid 存在性 oracle（随机 RSA 私钥即可判 pid 是否为本平台真实商户，38B「商户不存在」vs 59B「签名校验失败」）。`/api/merchant/orders` 与 `/api/merchant/info` 同构，是该 oracle 的第二通道。
+**但 oracle 不等于验签绕过**：59B 那档就是验签失败，响应体零业务字段。价值只在「pid → 商户密钥」这条组合路径的目标筛选。
+
+## 证伪条件
+任一路由在零 sign 或假 sign 下返回 `code=0` 或含 `available_money` / 订单 / 密钥字段 → 「无漏挂」结论即错。本实例 39 发零出现。
+
+## 上手指令
+见 usage 字段（含三档指纹命令与四维检查顺序）。
+铁律：必须 `--noproxy '*'` 直连源站（该族走平台 mitm 代理会 TLS EOF，得全阴性假结论）；串行 ≥3.2s；不构造有效签名；不传金额/订单号等业务参数；写类路由每路只发 1 发空体仅判错误码。

@@ -1,0 +1,14 @@
+签名算法（app.2fe61f5.js）：
+- appKey="bb_demo_app"  appSecret="bb_demo_secret_2026_01"
+- ts=Date.now().toString()  nonce=16位base62随机
+- m: GET 时 = 按 key 排序的 "k=v&..."（无参为""）；非GET时 = MD5(JSON.stringify(body))（无body为""）
+- msg = METHOD.upper()+"|"+path+"|"+ts+"|"+nonce+"|"+m
+- headers: X-App-Key=appKey, X-Timestamp=ts, X-Nonce=nonce, X-Signature=HMAC_SHA256(msg,appSecret).hex(), X-Encrypt="true"
+- path 用完整路径 /v2/...（/user/userInfo 会 404，须 /v2/user/userInfo）
+
+python 复现要点：
+  m = "&".join(f"{k}={q[k]}" for k in sorted(q)) if GET else ...
+  sig = hmac.new(SECRET.encode(), f"{method}|{path}|{ts}|{nc}|{m}".encode(), sha256).hexdigest()
+请求头再加 token: <从 Cookie 'token' 取到的值>。
+
+注意：api/appapi.blockbeats.cn 经平台记录代理常 TLS unexpected_eof，需 --noproxy 直连（只读验证时）。

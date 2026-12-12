@@ -1,0 +1,24 @@
+# Fastly request_denied 旁路：thrill-visitor-id cookie 存在性检查
+
+## 判据（三步坐实）
+1. 无 cookie 基线：`POST https://api.thrill.com/v2/auth/login` → 403 {"error":"request_denied"}（边缘拒绝，无 set-cookie）。
+2. 拿 cookie 的最小路径：任意无 cookie 请求（如 `GET /v1/auth/state`）→ 403 + `Set-Cookie: thrill-visitor-id=<uuid>.0.U.<unixts>.0x<hmac>; Domain=<对应域>`。
+3. 带该 cookie 重发 → 直达后端（应用层 JSON 错误信封），不再 request_denied。
+
+## 关键性质
+- cookie 的 `.0.U.` 段是「未验证」状态（challenge 未完成照样放行）——边缘只查存在性，不查验证位。
+- cookie 可跨域携带：用 thrill1111.com 域下发的值打 api.thrill.com 同样放行（手动 Cookie 头即可，curl 不做域校验）。
+- 429 rate_limit_exceeded 与 request_denied 是两层：前者按出口 IP 计，串行 ≥5s 可避开；后者靠上述 cookie 旁路。
+- 无需 x-thrill-challenge-verified 头、无需过 /api/_fastly/challenge/verify、无需浏览器。
+
+## 复用模板（ thrill 系任意 API 域）
+```bash
+UA="$ARTEX_UA"; B=https://api.thrill.com   # 或 api.thrill1111.com
+# ① 拿 visitor cookie
+curl -sk --noproxy '*' -A "$UA" -D - -o /dev/null "$B/v1/auth/state" | grep -i set-cookie
+# ② 带 cookie 直打任意 API（含 POST 登录/提现等）
+curl -sk --noproxy '*' -A "$UA" -H "Cookie: thrill-visitor-id=<①的值>" \
+  -H 'Content-Type: application/json' -H "Origin: https://<主域>" \
+  --data '<json>' "$B/<path>"
+```
+注意：全程 --noproxy '*' 直连；两个 API 域同一后端账号库（锁定态同步）。

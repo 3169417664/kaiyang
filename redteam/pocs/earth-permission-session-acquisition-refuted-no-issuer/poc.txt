@@ -1,0 +1,17 @@
+实测矩阵（2026-11-11，本机 curl --noproxy '*' --resolve earth.shurongdai.cn:443:103.41.0.227，Chrome UA）：
+
+1) controller 全量枚举（/earth/<name>/x，10105=存在 / 502=不存在）：
+   新命中唯一：account（GET/POST /earth/account/login 及任意子路径全 10105）
+   证否 60+ 名：auth/login/logout/admin/index/main/home/portal/sso/permission/token/validate/check/captcha(作前缀)/applyCode/sendSms/smsCode/getCode/pwdLogin/passwordLogin/userLogin/phoneLogin/quickLogin/register/signUp/accountLogin/captchaLogin/accountSession/accountToken/getPermissionSession/permissionSession/applyPermission/init/device/oss/file/upload/img/backsys/manage/manageSys/managerSystem/manageback/backstage/adminback/backadmin/ops/operate/operation/manageSystem/sysmanage/sysAdmin/permissionSys/authSys/backPortal/accountPwd → 全部 502。
+   即 earth 后端不存在任何独立于六 controller（user/order/customer/sms/api/config/account）之外的 login/token/session 颁发 controller。
+
+2) POST form → 维护 SPA 的行为规律：对 /earth/captcha/apply 用 POST + Content-Type:application/json（任意 body）→ 回 4208B「系统升级中」维护页 HTML；POST + form-urlencoded（appId=17&agentId=1000）→ 200 {"code":10001,"message":"服务异常"}。判据：JSON POST 落到维护 SPA 路由、form POST 落到真 controller。/earth/captcha/apply 无参数也能进 controller（10001），但全参数形态均服务异常，无会话签发迹象。
+
+3) URL query 传会话全灭：/earth/user/export?permission_session=x&session=x&token=x&permissionSession=x&sessionId=x&agentId=1000&channelId=1 → 恒 10105；;jsessionid= 同。
+4) 头/Cookie 组合注入（含 X-E4M-With、Origin/Referer 伪造）→ 恒 10105。
+5) 匿名响应无 Set-Cookie：/earth/app/get/version 与 /earth/captcha/apply 的响应头均无 Set-Cookie（无会话种子下发）。
+6) OPTIONS /earth/user/export → 200 + Allow: GET,HEAD,POST,PUT,DELETE,OPTIONS,PATCH，Access-Control-Allow-Private-Network:true（Spring CORS 全开但无鉴权旁路价值）。
+7) 客户端材料全量排除：qxl APK v2.19.4 的 assets/index.android.bundle (2.5MB) 无 earth host 引用；classes.dex（11.5MB strings 6+）permission_session/earth 域名 0 命中（host 清单仅 pluto/spore/orion/eris 类+dymapi/checkapp/marketapi/victoria/openapi/prada/hunter 等）；earth 无自有前端（根路径 4208B 维护 SPA，唯一 JS 为 sc.shuqudata.com repair bundle，无 permission_session 字样）⇒ earth 的客户端不在 APP 里，会话机制调用方未知（疑似内部管理前端，非公网暴露）。
+8) 加密 dex assets/A3AEECD8.dex（65KB，cf77 4cc7 魔数，通付盾壳）未脱壳，为剩余唯一客户端材料盲区（需模拟器/脱壳，参考 intent 2085 的 frida 环境可复用）。
+
+结论：earth permission_session 的获取机制在公网面上不存在入口（无颁发端点+客户端无引用+响应无 Set-Cookie），与会话被拦是同一层闭合问题；此路判定为「此路不通（服务端无颁发面）」而非「被墙」。证伪条件：若 /earth/account/<某具体子路径> 在特定 form 参数下返回非 10105/非 10001 响应（如带 Set-Cookie 或 token 字段），则「无颁发面」结论作废。

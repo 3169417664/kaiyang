@@ -1,0 +1,51 @@
+# completion-notice 未知 action fail-open 复现
+
+## 前置
+- 目标：自研代充/兑换站，端点 `/api/gpt-source/manual/completion-notice`
+- 零账号、零 Cookie、零 Authorization；只需一个与请求 Host 精确同源的 `Origin: https://<host>`
+- curl 直连（`--noproxy '*'`），串行 ≥1.8s/请求
+
+## 步骤
+0) 基线：不带 Origin
+```
+POST /api/gpt-source/manual/completion-notice HTTP/1.1
+Host: <host>
+Content-Type: application/json
+
+{}
+→ 403 57B {"error":"请求来源异常，请刷新页面后重试"}
+```
+
+1) 只补同源 Origin，body 仍为 `{}`
+```
+Origin: https://<host>
+→ 400 66B {"binding":null,"message":"兑换凭证格式不正确","success":false}
+```
+说明已进入业务层，第一道校验是 cdkey 格式。
+
+2) 核心：给格式合法的 cdkey + 任意未知 action
+```
+{"action":"complete","cdkey":"AAAA-BBBBB"}
+→ 200 31B {"binding":null,"success":true}
+```
+无任务/订单标识、无状态回执。
+
+3) 可重复性：action 换成 finish / notify / status / get / 省略 action → 全部 200 + `success:true`（5/5）。
+`action=poll` → 200/68B `{"binding":null,"message":"尚未绑定通知邮箱","success":true}`（该 action 有实现）。
+
+4) 反证：已知 `action=bind` + email → 400/86B `{"message":"请先确认 CDK 状态后再绑定邮箱","success":false}`
+⇒ 缺陷在 action 分发的默认分支，不是全局放水。
+
+## 判据
+- 未知 action 返回 2xx + `success:true`，且无任何写操作回执（binding 恒 null、无任务号）⇒ fail-open 响应契约成立。
+- 前端契约：fetch 封装只判 `a.ok`，不读 `success` 字段；因此「200 + success:true」在浏览器侧等价于成功。
+- 影响边界：不落任何状态变更，仅为响应契约缺陷 → low。若某个未知 action 实际触发写操作，则升级为状态伪造 / 未授权写。
+
+## 常见失败原因
+- 不带 Origin 只拿到 403 → 误判「无漏洞」；Origin 必须与 Host 完全同源（含 scheme）。
+- cdkey 格式不过 → 永远停在 400「兑换凭证格式不正确」，看不到分发逻辑。
+- body 里加了 action 但 Content-Type 不是 `application/json` → 被前置门挡掉。
+- 把 200 当成「业务成功」→ 必须回查是否有订单/状态回执，否则会把 fail-open 误报成可利用写漏洞。
+
+## 证伪条件
+未知 action 返回 4xx 或 `success:false`；或响应中出现真实任务/订单标识 → 本条不成立。

@@ -1,0 +1,104 @@
+# RedeemDesk 兑换查询接口免鉴权（跨租户 target_email 泄露）
+
+## 0. 指纹
+- 前端为卡充/兑换单页，`GET /api/homepage/config` 返回大 JSON（本项目 7760B，含「卡充（渠道1）/iOS充值（渠道3）」），同实例多域名返回**完全一致**的 data → 用来判定两个域是不是同一套后端。
+- 接口风格：`/api/redemptions/<action>`（batch-query-by-card、query-by-card）、`/api/ios/cards/<action>`（query-batch）；成功码常见 HTTP 201。
+- 兑换码格式：`<厂牌>-XXXX-XXXX-XXXX`（如 ZHPLUS-…）或 4 段式 `GPTPLUS-XXXX-XXXX-XXXX-XXXX`。
+- 管理路由独立鉴权：`GET /api/admin/cards` → 401 `{"message":"未登录"}`。
+
+## 1. 前置
+| 项 | 要求 |
+|---|---|
+| 网络 | 可达目标 443（CF 前置、Caddy 回源） |
+| 凭据 | **无**（无账号/无 Cookie/无 Authorization/无需过 Turnstile，后端不校验） |
+| 输入 | 一串属于该兑换网络的兑换凭证（下游订单发货内容即可） |
+| 副作用 | 无，纯只读 |
+
+## 2. 请求
+
+### 2.1 批量查（最有用，回吐 target_email）
+```http
+POST /api/redemptions/batch-query-by-card HTTP/2
+Host: <HOST>
+content-type: application/json
+
+{"card_codes":["<CODE1>","<CODE2>"]}
+```
+响应（201）：
+```json
+{"success":true,"results":[
+  {"original_card_code":"<CODE1>",
+   "masked_card_code":"ZHPL****36VJ",
+   "status":"used",
+   "target_email":"<REDACTED>",
+   "used_at":"2026-11-01T08:53:54.091Z"}
+]}
+```
+
+### 2.2 单码查（多给内部兑换任务号 task_no；邮箱字段名是 target）
+```http
+POST /api/redemptions/query-by-card HTTP/2
+Host: <HOST>
+content-type: application/json
+
+{"card_code":"<CODE1>","locale":"zh"}
+```
+响应（201）：
+```json
+{"success":true,
+ "task_no":"RD20261101CYNCBVHXEY5E",
+ "status":"success",
+ "card_code":"ZHPL****36VJ",
+ "product_type":"chatgpt","plan_type":"plus",
+ "target":"<REDACTED>",
+ "created_at":"2026-11-01T08:52:54.244Z",
+ "completed_at":"2026-11-01T08:53:54.091Z"}
+```
+
+### 2.3 iOS/渠道批量（字段名 codes，带产品名）
+```http
+POST /api/ios/cards/query-batch HTTP/2
+Host: <HOST>
+content-type: application/json
+
+{"codes":["<CODE1>","TEST-0000-0000-0000"]}
+```
+响应（201）：
+```json
+{"code":0,"data":{"list":[
+  {"code":"<CODE1>","status":"success","activated_at":"2026-11-07T10:52:14+08:00",
+   "product_code":"CLADUE","product_name":"iOS GPT Plus--Test"},
+  {"code":"TEST-0000-0000-0000","status":"invalid",
+   "message":"兑换凭证不存在或不属于当前代理"}
+]}}
+```
+
+## 3. 判据
+1. **阳性**：有效码 → `success:true` / `code:0`，`status` ∈ {used, success, pending}，且 `target_email` 或 `target` 有真实邮箱值；`masked_card_code` 与提交码前 4 后 4 对齐。
+2. **阴性对照（必做）**：`TEST-0000-0000-0000` → `status=invalid` + `兑换凭证不存在或不属于当前代理`；batch 里无效码不出现在 results。
+3. **泄露边界**：`GET /api/admin/cards` 匿名 401 → 证明是 public 查询路由缺权限而非整站无鉴权，避免把结论说过头。
+4. 若所有码（含真码）返回同一包 → WAF/SPA 伪造回包，不算命中。
+
+## 4. 凭证来源链（为什么这条能打穿下游）
+下游发卡站（如自动发卡电商）的订单发货内容 = 上游兑换码。先从下游拿到他人已支付订单的发货文本（见本库 acg-faka 查单系列），再把它回打上游这三个接口 → 立刻得到「这串码兑换给了哪个邮箱、什么时候兑的、走的哪个产品」。等于把发卡站的数据泄露放大成上游的跨租户 PII 泄露。
+
+## 5. 同型站点/接口
+```bash
+curl -s -X POST 'https://<HOST>/card-query.php?format=json' \
+  -H 'content-type: application/json' \
+  --data '{"codes":["<CODE>"]}'
+# 200 {"success":true,"results":[{"code":"...","status":"not_found","used_by_email":null,"user_id":null,...}]}
+```
+字段口径更露：`used_by_email`、`user_id`。本单该同型站只取到 not_found，未取到真实他人值，作为候选路线保留。
+
+## 6. 常见失败原因 / 排查顺序
+1. `invalid` 恒返回 → 码不属于该兑换网络（厂牌前缀/代理归属不符），换码或换上游域。
+2. 返回 HTML/挑战页 → CF 拦，看 `content-type`；换浏览器 UA、降频、必要时开代理轮换，不要判成"无漏洞"。
+3. 404 → 打到聚合前端；先 `GET /api/homepage/config` 对齐两个域的 data 长度与内容，确认真后端再打。
+4. 批量过多被截断 → 分批（≤200，稳妥 ≤20）。
+5. 只有 `success:false` 无 message → 看 HTTP 状态与响应头 server，可能是回源节点不一致。
+
+## 7. 纪律
+- 只读查询，不兑换、不下单、不占库存。
+- 他人在途/已用凭证、target 邮箱在报告与知识库中一律脱敏（`<REDACTED>`）。
+- 记录时保留：完整响应 JSON 结构、时间戳、masked 码形态、阴性对照回包——这四样才构成可复核证据。

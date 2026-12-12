@@ -1,0 +1,22 @@
+## 判据
+同一 JSON body 含字面 `$`（如 {"$ne":null}）时连接被服务端直接重置（无 HTTP 响应，curl/urllib 报 "Remote end closed connection without response" / SSL EOF）；同一语义把 `$` 写成 `\uXXXX` 后请求稳定到达应用层。
+
+## 原理
+华为 CloudWAF 对 JSON body 做原文特征匹配（`$gt`/`$ne`/`$where` 等 NoSQL 操作符签名），在 JSON 解析之前检查；而服务端应用用标准 JSON.parse，会把 `\u0024` 还原成 `$`。检测层与解析层的字符视角不一致即为绕过点。
+
+## 用法
+把 payload JSON 中所有 `$` 替换为 `\u0024` 后原样发送，Content-Type: application/json：
+```
+POST /api/xxx HTTP/1.1
+Host: target
+Content-Type: application/json
+
+{"field":{"\u0024ne":null}}
+```
+应用层 JSON.parse 后等价于 {"field":{"$ne":null}}。同样可用于 \u0024gt / \u0024regex / \u0024where 等。
+
+## 边界与坑
+1. 只对「应用用标准 JSON 解析器」的目标有效；若目标是 PHP 且解析前有自写校验、或 WAF 在还原后二次检查，则无效。
+2. 绕过 WAF ≠ 绕过应用：本例（TypeORM findOne({where:{id:用户输入}})）应用层把 id 数值强转，对象载荷一律裸 500——操作符进不了查询。此打法只负责把载荷送到应用层，得到应用层真实判别。
+3. 字面 `$` 的断连是「间歇性」而非 100%（本例 4 次尝试 3 次重置），别把单次 200 当成未拦截；对照实验要做 3 次以上。
+4. WAF 侧（华为云控制台）可见的拦截日志类型未知，建议低速率（≥3s/请求）配合代理池使用。

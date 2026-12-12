@@ -1,0 +1,26 @@
+# 结论（已证否）
+"webroot 存在后期写入的跳转马" ≠ "存在可利用的服务器入口"。在静态导出/镜像站上，这类文件通常是纯客户端 cloaking，本身不含服务端组件，不能转成 WebShell/命令执行。
+
+# 适用条件
+- 目标为 nginx 静态导出镜像（首页/JS 大量 .rst/.do/.htm 引用但均为死链）
+- webroot 出现 mtime 晚于整站快照的 .html/.js 文件，且同族多台逐字节相同
+
+# 判定步骤（每步都要真实回显）
+1. 全端口扫描补齐写通道缺口：
+   naabu -host <IP> -p - -rate 600 -timeout 600 -warm-up-time 1
+   - 只有 80/443/面板/SSH 说明无 FTP(21)/rsync(873)/DB(3306/6379)/SMB 旁路写通道。
+2. HTTP 写面：
+   - OPTIONS / ; PUT /poc_test_<rand>.txt ; POST / multipart
+   - 期望判死：405 157B（nginx 静态模块）
+   - /upload/ 返回 403 9B 只是"存在目录"，PUT 仍 405 则不可写。
+3. 执行面（PHP/Java）：
+   - 直连 .php/.jsp/.asp/.do 常被边缘 WAF RST(000)，不能据此判定"无执行面"；
+   - 用路径信息形态 /<name>.php/robots.txt 或 /x.do/x.txt 绕过扩展名黑名单；
+   - 与"随机不存在路径"的 404 基线逐字节比对：完全一致 → 无上游；出现 PHP "File not found"/Tomcat 报错 → 有上游，继续。
+4. 载荷全文解包：base64/atob、packer 解压后检查是否含服务端 callback、上传、凭据、命令执行；纯 UA/Referer 分流+iframe 跳转 = 客户端劫持。
+5. 若以上全否，写通道只能来自面板/SSH，转对应技能（宝塔 CVE/安全入口、SSH 喷洒），不要在后门文件上继续硬打。
+
+# 坑
+- 202.4 上的 vhost 可能有 2 套以上模板（WebPlus 静态导出 + 大学站克隆 .do 模板）；不要因为一个模板判死就停止，逐 vhost 抓首页引用。
+- .do 的 000 是 WAF RST，不是"服务不存在"；必须用路径信息变体取真实响应。
+- 只有拿到 panel 安全入口/私钥/命令回显才算成果；后门文件可访问性只是证据。

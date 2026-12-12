@@ -1,0 +1,30 @@
+# 宝塔面板随机端口 + SSL + 安全入口的非破坏性检测签名
+
+## 场景
+宝塔面板改默认口(8888→随机 5 位端口)+面板 SSL+安全入口三重加固后的端口级识别。此时端口扫描只会看到 TCP accept，明文 HTTP 探针一律被 RST（面板只接受 TLS），纯端口扫描与应用层指纹都判不出来。
+
+## 判据（零爆破，1 次 TLS 握手 + 1 个 GET）
+1. TCP connect 成功但明文 HTTP GET → RST/零字节（面板 nginx 只听 TLS）
+2. TLS 握手成功（宝塔用自签证书，DER ~1297B）
+3. TLS 内 `GET / HTTP/1.1`（不带安全入口路径）→ 决定性签名三件套：
+   - `HTTP/1.1 404 Not Found` + `Server: nginx` + nginx **默认** 404 页（146B：`<center><h1>404 Not Found</h1></center>`）
+   - `Set-Cookie: <32位hex>_ssl=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/` —— `<md5>_ssl` 命名是宝塔面板会话 cookie 词法，访问不带安全入口时主动清 cookie 藏面板
+   - 无跳转、无宝塔字样页面（安全入口门生效的表现）
+
+## 实测样本（166.75.91.5:10573，2026-11-03）
+```
+HTTP/1.1 404 Not Found
+Content-Type: text/html
+Content-Length: 146
+Server: nginx
+Set-Cookie: 6b173205b65a919c9f1f15b8d33d0ce2_ssl=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/
+```
+同机 8888(RST 关)、888(nginx 全局 403 deny)——面板已迁移随机口。
+
+## 与 1Panel 判据的差异
+1Panel 安全入口拦截页是固定字节数的 200.html 且 API 路由（/api/v1|v2/core/auth/*）免入口可达；宝塔则整站 404、无免费 API 面——入口字典是几乎唯一突破口（登录面带验证码+失败限速）。
+
+## 证伪条件
+- TLS 握手失败 → 纯明文服务，非本形态
+- 404 页非 nginx 默认 146B / 无 `<hex>_ssl` cookie → 非 7.x+ 面板形态（旧版直接回面板登录页）
+- 某路径返回非 404（302→登录页）= 安全入口命中，面板面正式打开

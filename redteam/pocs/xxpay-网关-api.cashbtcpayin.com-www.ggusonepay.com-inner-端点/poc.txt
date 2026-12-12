@@ -1,0 +1,20 @@
+适用：XXPay/Jeepay 系代付网关的 inner 端点（/api/pay/inner/query、/subQuery、/create、/api/transfer/inner/create、/api/order/inner/check）与公开端点 /api/cashier/state。
+
+【判据结论】外层 JSON 绑定是 Spring MVC 默认严格 Jackson，不是 Fastjson；无 Jackson default typing。所有 inner 业务处理（含 wayParam 的下游解析）都在 code12 SIGNATURE ERROR 之后，未持有 inner 签名时无法触达 → Fastjson autoType/JNDI RCE（如 CVE-2025-70974 类链）在这条路径上不成立。
+
+【可直接复用的探针（同一服务/同类网关）】
+1) 响应二分（最关键，不需要 OOB）：
+   body 带齐必填字段 + 假 sign → 期望 {"code":12,"msg":"SIGNATURE ERROR"}
+   同 body 加 "zz":NaN（或改单引号/无引号键/尾逗号）→ Fastjson 会照常解析进 code12；严格 Jackson 返回
+   {"code":11,"msg":"PARAMETER ERROR[Verify the uploaded parameters, Please check if wayParam is formatted correctly as a JSON object.]"}
+2) @type 静默判否：根级/wayParam 内发 {"@type":"java.lang.Class","val":"com.sun.rowset.JdbcRowSetImpl"}，
+   Fastjson（即使 autoType 关闭）会抛 "autoType is not support. <class>" 并被业务异常处理器回显；目标无任何 fastjson 痕迹。
+3) Jackson typing：wayParam 传 ["java.net.Inet4Address","x"] 应被拒（数组绑不进 JSONObject）；
+   {"@class":"java.net.Inet4Address","val":"x"} 应被当普通属性忽略。
+4) OOB：必须先用 DoH 正控验证 dnslog 通道（本机 nslookup 常被 fake-IP 198.18.x 劫持，直接 nslookup 不能做正控），再发 Inet4Address/InetSocketAddress/JdbcRowSetImpl 链。
+
+【端点解析差异（有用于判断 where 可注入/可伪造）】
+- /api/order/inner/check 不绑定 JSON body：任意 body/Content-Type 恒 code10 SYSTEM ERROR，只有 ?orderNo=<合法格式单号> 才进 code12。
+- /api/cashier/state 公网无签名，DTO{token,orderNo}，缺字段回显 "订单号不能为空;orderNo;Token"。
+- 异常处理器会回显参数校验原文（"wayParam can not be empty"、"Content type 'text/plain' not supported"），可当字段枚举 oracle。
+- /api/pay/notify/{channel}/{channelNo}[/{tag}]、/api/repair/notify/... 在 OpenAPI 里声明但用 ecashapp+随机 channelNo 全 404，可能是绕过 inner 签名的回调入口（需真实 channel 标识）。

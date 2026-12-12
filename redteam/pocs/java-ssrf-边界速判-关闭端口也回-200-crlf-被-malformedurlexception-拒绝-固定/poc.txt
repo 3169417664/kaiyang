@@ -1,0 +1,14 @@
+## 判据与命令（实测样例，2026-11-03 优获云 47.101.41.163:8080/KbBmb/downloadUrl）
+
+接口形如：`GET ?dataComnyydownload={"url":"<URL>","contentType":"text/plain","fileName":"p.txt"}` → 服务端 `URL.openConnection()` 拉取并把 body 原样回写。
+
+1) **非盲判据**：body 与目标逐字节一致（比对 md5），且响应 `Content-Disposition` 由参数 fileName 控制 → 非盲 SSRF，可直接读内网 HTTP。
+2) **不能当端口扫描器**：
+   - 关闭端口（127.0.0.1:9 / :81 / :3306）返回 `200` + `0B` + ~0.27s；
+   - 开放端口（127.0.0.1:9080 HelloWorld）返回 `200` + 53B；
+   - 只能靠 body 内容判断，跨网段的主机则一律「3.27s + 0B」（连接超时被吞）——**既不能定 UP 也不能定 DOWN**。
+3) **绕过前端 LB 的用法**（最有价值）：若公网 VIP 直连返回 404/空壳，而 SSRF 打 `http://127.0.0.1:<port>/<path>` 返回真实业务页，说明 VIP 按 Host 分流、host 真实回源只在回环侧；此时所有内网路径都用 `127.0.0.1` 而非公网 IP。
+4) **CRLF / 请求走私**：URL 里放 `\r\n` 或整条 `GET / HTTP/1.1\r\nHost: x\r\n\r\n` → `500 java.net.MalformedURLException: Illegal character in URL`（栈 `sun.net.www.protocol.http.HttpURLConnection.checkURL`）。即 java.net.URL 会先校验，**不能**借 SSRF 改 Host 去打 127.0.0.1 上其它 vhost，也不能走私。
+5) **协议白名单**：`gopher/dict/ftp/file/jar/ldap` → 500（URL 协议不支持）。所以打不了 Redis/MySQL，也没有本地文件读。
+6) **方法/体**：外层接口固定 GET → 无法向目标投 POST（返回 405），故不能借深调用打登录 RPC、上传、GraphQL 之类只收 POST 的入口。
+7) **元数据**：`100.100.100.200/latest/meta-data/`（阿里云）；重点看 `ram/security-credentials/`（空=无 STS）、`user-data/`、`public-keys/`，以及 `network/interfaces/macs/<mac>/vpc-cidr-block|vswitch-cidr-block|gateway|private-ipv4s` 拿内网坐标。

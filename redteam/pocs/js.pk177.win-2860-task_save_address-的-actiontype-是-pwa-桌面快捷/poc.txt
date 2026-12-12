@@ -1,0 +1,52 @@
+## 静态根因（决定性定性）
+
+公开前端 chunk `chunk-closure-startup.CWQewjn7.js` 中 `checkPWATask` 原文：
+
+```js
+checkPWATask: async () => {
+  try {
+    if ($.package.isApp || !p.value || (Pe && F) || $.package?.isWebClip) return;
+    if ((Pe || Fe) && !Me.value) {
+      let { apiTaskSaveAddress } = await L(...);
+      await e({ address: Ne, actionType: 1 });
+      await e({ address: Ne, actionType: 2 });
+      Me.value = true;
+    }
+  } catch (e) { console.log('checkPWATask error', e); }
+}
+```
+
+同文件同 setup 作用域内：`Me = P(!1)`、`{uuid: Ne} = xw()`、`{isP2a: Pe, isAndroid: F, isH5Shortcut: Fe} = JC()`。
+
+⇒ 三个硬事实：
+1. `Ne` 是前端本地生成的 **UUID**（`xw().uuid`），不是任何真实地址；服务端原样回显即证明零校验。
+2. 触发条件 `(Pe || Fe)` = **isP2a 或 isH5Shortcut**，即「已装成 PWA / 已创建桌面快捷方式」时才上报。
+3. 两次调用是固定连发，`actionType:1`=建记录、`actionType:2`=标记「快捷方式已安装」。
+
+对应任务为 `unreceiveAwardList` 中的 **ruleId=20 / activeName="Save desktop shortcut" / reward=2.72 PKR**，与「地址校验」无关。
+
+## 实测矩阵（i81912/raw/V1989_*）
+
+| 发次 | 请求（明文） | 响应 |
+|---|---|---|
+| V1989_1 | {address:"v1989-b5b8c4d01d86", actionType:1} | code:1，isVerify:1 / verifyTime:1794405165（沿用） / isComplete:1 |
+| V1989_2 | 同 address, actionType:2 | code:1，verifyTime→1794405830，isVerify:1 / isComplete:1 |
+| V1989_3 | 仅 actionType:2（不先建记录） | 41040 "Invalid address" |
+| V1989_4 | actionType:99 | code:1，data:null（未知枚举静默吞） |
+| V1989_5 | GET getDefaultAddress | code:1，data 空 |
+| V1989_7/8 | 换新 UUID 重放 t1→t2 | isVerify 保持 1、verifyTime 再次刷新 |
+| V1989_9 | unreceiveAwardList | 3 条记录 status=1 / receiveTime=0 全不变 |
+
+## 为什么不可利用（收口判据）
+
+- 三条待领记录（30283897458=1.94、30283897460=10、30264773910=2.72）的 `receiveCondition` 均为 `"condition":"17,10001,10002"` = **firstPay + IP限制 + 同设备限制**，且 ruleId=20 记录本身 `canGo=false`。
+- `/hall/api/active/tasks/createTaskInfo` 与 `/hall/api/active/tasks/task` 在本租户恒回 `41040 "Operaten Failed(error : <hex>)"`，任务链无可用承接叶。
+- 置位 isVerify 后 `finance/claim/userInfo`、`member/v2/user/info`、`yuebao/index` 全字段零变化，出金侧 `withdrawMin=400 PKR` 无可用余额。
+
+## 结论
+
+控制缺陷成立但**定性需纠正**：这是「PWA/快捷方式安装态」的客户端自证，不是地址验证绕过；其唯一后果是把一个展示态标记写成 1，不产生任务完成、不产生奖励、不影响提现资格。按信息类/配置类问题结束，不再投入预算。
+
+## 复用提示
+
+同族模板站（siteCode 2860/3120 系）若要判 `task_save_address`：先看 `checkPWATask` 的 `actionType` 语义，再看 `unreceiveAwardList` 里 ruleId=20 的 receiveCondition；只要 condition 含 17（firstPay），此路即为负向收口，勿重复硬打。

@@ -1,0 +1,47 @@
+# 复测陷阱：UPDATE_TOKEN_BY_RES 的种入时机决定真假
+
+## 机理（bundle 原文）
+
+```js
+yS('UPDATE_TOKEN_BY_RES', e => {
+  let { token: t, newjwt: n } = e;
+  let i = e => { let a = Object.assign({}, e, { ...(t?{session_key:t}:{}), ...(n?{jwt_token:n}:{}) });
+                 _w().updateToken(a); DJ().editFillArray({ session_key: a.session_key, ... }); };
+  if (t || n) {
+    let e = _w().tokenInfos;         // ← pinia store 当前值
+    e ? i(e) : j(() => _w().tokenInfos, e => { e && i(e) }, { once: true });
+  }
+});
+```
+
+`tokenInfos` 为空时走 `watch(..., {once:true})`，若之后没有任何业务把 tokenInfos 赋成非空，写回永不发生。
+
+## 正确做法
+
+```python
+ctx.add_init_script("""
+(()=>{ if (location.hostname !== 'TARGET') return;
+  var k='web__lobby__persisted__token';
+  if (!localStorage.getItem(k)) localStorage.setItem(k, JSON.stringify({
+    tokenInfos:{session_key:'SK',jwt_token:'JWT',userkey:'UK'}, expiredUrlToken:''}));
+})()""")
+# 先 add_init_script，再 new_page/goto；不要在 goto 之后 page.evaluate 种入
+```
+
+## 五组判据（同版构建实测）
+
+| 组 | 条件 | 结果 |
+|---|---|---|
+| A | 加载前种入 → 跨源 postMessage → 导航 game?keyType=html | 写入落地 + 同源脚本执行 + 回传全量 localStorage/cookie |
+| B | 不发消息直接导航 | 只渲染合法 JSON 文本，无执行 |
+| C | 合法纯文本键导航 | 文本渲染，无执行 |
+| D | 写回成功但 keyType=url | 键被 removeItem、不 document.write、不跳转（JSON 非合法 URL） |
+| E | 加载后才 setItem 再发消息 | **无写入**（假阴性，正是本陷阱） |
+
+## 连带影响
+
+任何「是否构造了携带种入 newjwt/token 的请求」类判据都会受同一时机影响——app 的请求头 newjwt 取自 pinia store，store 未水合时请求自然不带令牌。批量 type 矩阵若用加载后种入，这类阴性需复核。
+
+## 附加事实
+
+令牌键同时以非 HttpOnly Cookie 形式存在（persist 插件 cookie pathsPick tokenInfos）；game 页在 document.write 前已 removeItem，故注入脚本回读原始令牌走的是 `document.cookie`，不是 localStorage。

@@ -1,0 +1,1 @@
+M2M client_credentials 换 token 后 GET /api/connectors 200 返回 config.apiKey=SG.WXbc...、config.authToken=a1c014...、config.clientSecret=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；Google token 端点对伪造 code 返回 400 invalid_grant（证明 client_secret 有效）；SendGrid 读接口 401 revoked。

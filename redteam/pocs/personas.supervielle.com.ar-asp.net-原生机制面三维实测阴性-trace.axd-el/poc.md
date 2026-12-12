@@ -1,0 +1,8 @@
+personas.supervielle.com.ar（资产1245，legacy ASP.NET WebForms + F5 ASM，2026-11-09）实测：
+
+1) 诊断/处理器：GET /Trace.axd、/Pages/Trace.axd、/WebResource.axd、/ScriptResource.axd 全部 200 且带源站头（X-OneAgent/dtCookie/TS）——该主机 F5 不像 mdu 那样按路径签名拦 .axd——但正文是应用通用 ErrorPage（"An error occurred while performing operation. Details : Reference Number error: 0"），无 Application Trace/Request Details/ELMAH；/elmah.axd 404 IIS 静态。变体 `;/`、大小写、%20、尾随点均只得到 ErrorPage/IIS 404/ASP.NET 404，无 Trace 内容。
+2) d= oracle：从 /Pages/UsersRegistration/UserRegistrationByQuestions.aspx 取真实 WebResource/ScriptResource 引用；合法 ScriptResource d= -> 200/21615B application/x-javascript（Page_ValidationVer="125"，正控）；对 92 字符 WebResource d= 与 156 字符 ScriptResource d= 做 last/last2/first 字节翻转、截断、追加共 7 类失真 -> 全部 200/10277–10332B、归一化正文与 404 ErrorPage 完全相同（sha 33b085e5f76c6e00），无状态/长度/文案/耗时分叉 ⇒ 无 MS10-070 类 padding/完整性 oracle。合法 WebResource d= 返回 200/0B（成因未知，边缘 Cache-Control public/ETag）。
+3) ViewState MAC：POST /Pages/UsersRegistration/UserRegistrationByQuestions.aspx（畸形 multipart fail-open 帧，前 3 part 带 Content-Disposition 载 fresh __VIEWSTATE/__EVENTVALIDATION/__VIEWSTATEGENERATOR，末 part 仅裸 name=）：原样 ViewState -> 200/50271B 真实注册页（postback 正常执行）；单字节翻转 -> 200/10194B ErrorPage；__VIEWSTATE='AAAA' -> 200/10194B 同形 ErrorPage；全程无 "Validation of viewstate MAC failed"/"ViewStateException" 文案，也不像 mdu 那样静默回落空状态 ⇒ MAC 强制、异常被 custom error 吞成通用 ErrorPage，无错误 oracle。
+4) 附注：/Pages/Common/Login.aspx 匿名 GET 当前直接返回 ErrorPage（10175B，__VIEWSTATE=108）而非登录表单，用它取 fresh ViewState 前需先解决进入条件。
+
+证伪条件：任一诊断路径出现 Trace/ELMAH 列表、任一 d= 失真出现可重复非基线分叉、或 ViewState 失真出现 MAC/ViewState 应用层错误文案，即对应阴性作废。

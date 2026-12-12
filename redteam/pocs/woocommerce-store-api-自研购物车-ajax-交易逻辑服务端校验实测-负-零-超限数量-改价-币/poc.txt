@@ -1,0 +1,14 @@
+复核清单（按此顺序，全部为无副作用购物车级）：
+1) GET /wp-json/wc/store/v1/cart 取响应头 Nonce 与 Cart-Token；匿名即可 POST 购物车（Woo 默认能力）。
+2) POST /cart/add-item {"id":<product>,"variation":[{"attribute":"<attr>","value":"<val>"}],"quantity":N}：
+   - N=-1/0/-0/"-2" → 400 woocommerce_rest_product_invalid_quantity（不会出现负价/零价）
+   - N=0.5 → 按 1 计；N=99999/"1e3"/大整数 → 服务端夹到 quantity_limits.maximum
+   - 同 variation 先加满 maximum 再加 1/再加满 → 400 invalid_quantity（上限不可叠加绕过）
+   - body 带 price/prices/currency/currency_code → 全被忽略，按 variation 真实价与站点币种重算
+   - ?currency=EUR 对 cart/products 无效（非多币种插件场景）
+3) POST /cart/update-item quantity=-1/0/超max → 400 invalid_quantity。
+4) POST /cart/select-shipping-rate 伪造 rate_id → 关闭运费时 404 woocommerce_rest_shipping_disabled；total_tax 恒 0。
+5) POST /cart/apply-coupon：不存在券统一 400 woocommerce_rest_cart_coupon_error「does not exist」，券码服务端小写+trim；1.2s 间隔连发 12 次无应用层限速（可做匿名券码字典枚举，但真假券差异需真实券码才能证明）；code 传数组 → 400 rest_invalid_param。
+6) 自研主题 admin-ajax（从 general.min.js 反推）：?mgcs_action=variable_add_to_cart body action=mgcs_ajax_variable_add_to_cart&product_id&variation_id&quantity&security=<页面 mgcsVars.nonce>；quantity 负数/0/小数被服务端归一为 1；extra_params 传 price/amount 被忽略。
+7) ?mgcs_action=reward_points_redeem / mini_cart_quantity_update 匿名 → HTTP 400 正文 "0"（WordPress 未注册 wp_ajax_nopriv_* 的默认响应，即登录专属）；主题 JS 的 redeem 也只发 action+security，客户端无金额参数。
+8) 判据：只有响应中 items[].prices/totals 真的低于真实价、或数量为负、或优惠券被接受才算成功；本目标全部阴性。注意区分 Cloudflare：admin-ajax 连发约 8 次 POST 会 429 challenge（cf-mitigated: challenge），/wp-json 路径未触发。

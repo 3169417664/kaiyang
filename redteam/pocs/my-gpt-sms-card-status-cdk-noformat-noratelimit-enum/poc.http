@@ -1,0 +1,87 @@
+# 接码站兑换凭证校验接口：零格式校验 + 零频控 → 可在线枚举
+
+## 0. 适用面
+
+售卖接码/短信验证码服务的站点，凭证（CDK）校验走
+`POST /api/sms/card/status`，后续 `/api/sms/card/start`、`/api/sms/card/switch` 消费同一凭证。
+凭证价值：一次性 ¥10 / 长期 ¥20。命中一张即取得他人已付费的接码会话（号码 + 验证码读取）。
+
+## 1. 前置条件
+
+- 零账号、零 Cookie、零 Token。
+- 唯一访问门槛是 `Origin` 软校验：`Origin: https://<host>`，curl 直接设置即可，不构成安全屏障。
+- 客户端直连：`curl --noproxy '*'`。
+- 枚举须在授权范围内（≤50 次/入口、≤5 分钟），禁止字典式强度验证与 DoS。
+
+## 2. 格式门探测
+
+```http
+POST /api/sms/card/status HTTP/2
+Host: my-gpt.net
+Origin: https://my-gpt.net
+Content-Type: application/json
+
+{"cardCode":"A"}
+```
+
+```json
+HTTP/2 404
+{"error":{"code":"CARD_INVALID","message":"兑换凭证无效或不可用。"}}
+```
+
+实测长度 0/1/4/5/15/16/17/19 位、大小写、带横线，**全部返回同一 404 / 73B**，无格式、长度、字符集门。
+
+阴性对照：完全缺 `cardCode` 字段 → `400 VALIDATION_ERROR`（74B）。
+说明接口有参数存在性校验，但不校验内容。
+
+## 3. 频控探测
+
+20 发随机 16 位 hex，0.4s 间隔：
+
+- 20/20 全部 `404 CARD_INVALID` / 73B
+- **0 次 429**
+- **无 `Retry-After`、无 `ratelimit-*` 响应头**
+- 总耗时 0.98–1.28s，失败之间无递增延迟或失败计数反馈
+
+结论：可高速在线枚举。
+
+## 4. 命中后的利用面
+
+```http
+POST /api/sms/card/start HTTP/2
+Host: my-gpt.net
+Origin: https://my-gpt.net
+Content-Type: application/json
+
+{"cardCode":"<枚举命中的有效码>"}
+```
+
+```json
+HTTP/2 200
+{"...":"...","canStart":true,"canSwitch":true,"canReceiveAgain":true}
+```
+
+同一 cardCode 可直接驱动 `/api/sms/card/start` 与 `/api/sms/card/switch` 进入业务分支，
+证明验证通过即换取接码能力（读号码、读验证码、换号）。
+
+## 5. 判据清单（四条全绿才算成立）
+
+1. 任意长度/字符集的 cardCode 返回同一业务错误，无格式门；
+2. 仅缺字段才 400，证明是"内容不校验"而非"接口未实现"；
+3. 批量随机码无 429、无限流头、无递增延迟；
+4. 验证接口与消费接口（start/switch）共用同一凭证，验证通过即可用。
+
+## 6. 失败时的常见原因
+
+| 现象 | 原因 |
+|---|---|
+| 403 / 空响应 | 未带 `Origin`，或被记录代理改写（`--noproxy '*'`） |
+| 400 `VALIDATION_ERROR` | 漏了 `cardCode` 字段，与值无关 |
+| 全部 404 但响应体更大 | 可能已命中真实码，按字节数与错误码区分 |
+| 429 | 目标本轮已加频控，降低速率或换入口再确认 |
+
+## 7. 定级说明
+
+凭证即付费服务，枚举成功可直接取得他人接码会话（号码+验证码），故定 high。
+未做全量字典穷举（授权限制），实际命中率取决于凭证空间与码表格式；
+若目标是短码/数字码，命中概率显著上升。

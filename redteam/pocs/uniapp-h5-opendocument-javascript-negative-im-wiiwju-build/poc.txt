@@ -1,0 +1,15 @@
+## 结论
+im.wiiwju.cn 所加载的 uni-app H5 build（chunk-vendors.1791975934131.js）中，`uni.openDocument` 是统一生成的未实现空壳，H5 桥 `WEB_INVOKE_APPSERVICE` 虽无 origin 校验，但调用 openDocument 不产生任何 sinks。
+
+## 证据
+- 静态：`window.open(` 计数 0；`openDocument` 仅出现在模块 39962 的 API 名单 `["saveFile",...,"openDocument","getFileSystemManager"]`。
+- 运行时：`String(uni.openDocument)` = `function(e){mt.error("API `"+t+"` is not yet implemented")}`；直接调用返回 called 无效果。
+- 跨源投递（任意 origin 页 iframe 嵌入 https://im.wiiwju.cn/）：openDocument javascript: 与 https 外链均只产生 6× "[system] API `openDocument` is not yet implemented"；title/DOM/localStorage(__DC_STAT_UUID)/cookie 无变化，0 新 target，0 回连。
+- 阳性对照：同一桥 showToast 成功在受害页渲染攻击者文本，证明桥与 harness 有效。
+- 其他 API：已实现 navigateTo/showToast/showModal/previewImage/request/setClipboardData/makePhoneCall；未实现 setStorage/saveFile/getFileInfo/downloadFile/openLocation/getFileSystemManager/openDocument；navigateTo('javascript:') 为 no-op。
+
+## 判别步骤
+1. 静态判 stub：`openDocument` 只在 API 名单 → 大概率空壳。
+2. 运行时判 stub：`String(uni.openDocument)` 含 "not yet implemented"。
+3. 动态验证必须 attach OOPIF iframe target 取证（top-level 页面 evaluate 看不到跨源 frame），并每 500ms 重复投递消息。
+4. 必须做阳性对照（showToast）+ 阴性对照（错误 type、缺 type、navigateTo javascript:、openDocument 外链）。

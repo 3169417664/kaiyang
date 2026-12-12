@@ -1,0 +1,7 @@
+crt.sh ?q=%25.binlizf.com → SAN: admin/agent/merchant/pay/qr/shop/sanf + www（注意：本机 DNS 被 mihomo fake-ip 劫持，A 记录不可信，一律 --resolve host:443:156.238.123.175 直打）。
+vhost 结果（80/443/888/8080/8081/8888）：
+- sanf.binlizf.com:443 = 真实独立站「码商管理后台」（302 index.php?c=Login）— 唯一活 vhost
+- admin/agent/merchant/pay/qr/shop/binlizf.com:443 = 917B 宝塔默认页（建站空壳），:80 = 138B 404
+- 888 = nginx 403 全部；8080/8081/8888 = 应用层 12s 空（SYN 代理）
+- 443 默认证书（SNI=IP）= TrustAsia CN=cdn.whzmhb.cn → Host 头 301 https://cdn.hongjing.chat/（out-of-scope 关联站）
+sanf 登录四要素：POST /?c=Login&a=loginAct，字段 phone/password/gcode(谷歌验证码,可空)/imgcode(4位PNG /?c=Login&a=varify_code)；开放注册 POST /?c=Login&a=registerAct（phone/pwd/icode选填/realname）；静态目录 /public/mashang/。

@@ -1,0 +1,53 @@
+## 链路还原（会员站 → 第三方聚合支付）
+1. 会员站前端选通道：POST `/tools/_ajax/getThirdPayInfo` body `{"onlinePayType":5,"isOnline":true}` → `thirdPayInfoMap.thirdPayId`、`thirdPayBusinessId`（如 `templateplatformN517alipay`）、`canUsingPay`。
+2. 下单：POST `/tools/_ajax/addOnlinePayOrder` body 含 `depositMoney / onlinePayType / thirdPayId / thirdPayBusinessId / depositId ...` → 200 `code=success`，`payResult` 含：
+ - `paymentMerchantKey`（支付商签名密钥，**明文**）
+ - `paymentAppid`
+ - `merchantNo`（= mchKey，本例 1010）
+ - `paymentOrderNumber`（= mchOrderNo，形如 OPE...）
+ - `queryUrl`（如 `https://tsapi-huangguan.target162.example.com/api/v1/payment/query`）
+3. 调起支付：站点再 POST 支付商下单域（postData 含 sign，签名域 amount/mchKey/mchOrderNo/nonce/notifyUrl/product/timestamp）。
+4. 支付状态：GET 支付商 `queryUrl`（**无会话/无来源校验**）。
+5. 回调：支付商 → 站点回调域 `.../payment_platform/pay/base/templateplatformN517/callback`，**有 IP 白名单**（外部源 HTTP 999 `Access Denied: IP`）。
+
+## 签名算法
+```
+sign = md5( "&".join(f"{k}={v}" for k in sorted(keys)) + merchantKey )
+```
+- keys 字母升序，无尾随 `&`，排除 sign。
+- 查询域签名域仅：`mchKey, mchOrderNo, nonce, timestamp`（nonce 长度 8~32）。
+- 签名缺失/错误：`code=103`，msg 直接回显「您的参数正确的签名字符串为: mchKey=...&mchOrderNo=...&nonce=...&timestamp=...[您的秘钥]」——把待签串构造教给验证者。
+
+## 参考脚本
+```python
+import hashlib, time, random, string, urllib.parse, urllib.request
+
+def sign(fields, merchant_key):
+ base = "&".join(f"{k}={fields[k]}" for k in sorted(fields) if k != "sign" and fields[k] is not None)
+ return hashlib.md5((base + merchant_key).encode).hexdigest
+
+def query(qurl, mch_key, merchant_key, mch_order_no):
+ f = {"mchKey": mch_key, "mchOrderNo": mch_order_no,
+ "nonce": "".join(random.choices(string.ascii_lowercase + string.digits, k=12)),
+ "timestamp": str(int(time.time * 1000))}
+ f["sign"] = sign(f, merchant_key)
+ return urllib.request.urlopen(qurl + "?" + urllib.parse.urlencode(f), timeout=20).read.decode
+
+# demo：qurl / mch_key / merchant_key 从 addOnlinePayOrder 响应里取
+# print(query("https://tsapi-xxx.target165.example.com/api/v1/payment/query", "1010", "kys3h...", "OPE..."))
+```
+
+## 判据
+- 成功：`{"code":"200","msg":"请求成功","data":{mchKey,mchOrderNo,serialOrderNo,amount,realAmount,payStatus,payTime,createTime}}`。amount 单位分（80000 = 800 元）。
+- 签名侧证：`code=103` 并回显待签串 → 说明服务端无鉴权、纯签名校验。
+- 负控：删 sign 参数看是否 `code` 变体（本例缺失参数按 code:102 逐项点名）。
+
+## 卡点 / 失败原因
+- 回调域 IP 白名单（HTTP 999 `Access Denied: IP`）→ 无法从外部伪造回调置单，入账仍依赖真实付款。
+- 查询接口只解决「读」，不解决「下发」；要真正打到资金下发需拿到商户侧提现/代付出口或支付商后台。
+- 密钥在同一 merchantKey 下跨商户复用，可扩散面（接入同一支付商的其它站点同样可查）。
+
+## 修复视角
+- 支付商 query 接口加来源 IP 白名单 + 会话/商户绑定。
+- 会员站不得把 paymentMerchantKey/appid 下发到前端。
+- 错误响应不得回显待签串。

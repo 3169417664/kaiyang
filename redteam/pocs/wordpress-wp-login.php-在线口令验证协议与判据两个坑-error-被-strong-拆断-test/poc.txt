@@ -1,0 +1,12 @@
+# 判据校准样本（实测，www.itmo.com WP 7.1.4）
+# 失败（真评估，6850B）:
+#   <div id="login_error" class="notice notice-error"><p><strong>ERROR</strong>: The username or password you entered is incorrect. <a href="/wp-login.php?action=lostpassword">Lost your password</a>?</p></div>
+# 带 testcookie=1 无 cookie（6792B，认证已执行但文案被覆盖）:
+#   <strong>Error:</strong> Cookies are blocked or not supported by your browser.
+# 源码顺序（WP 7.1.4 wp-login.php）:
+#   1316: $user = wp_signon( array(), $secure_cookie );
+#   1329: if ( isset($_POST['testcookie']) && empty($_COOKIE[TEST_COOKIE]) ) { $errors->add('test_cookie', ...); }
+# 结论：
+#  - 判真评估必须匹配 "The username or password you entered is incorrect"（不含 "ERROR:"）
+#  - POST 不要带 testcookie；若要带，必须先带 cookie jar GET /wp-login.php
+#  - 6792B（cookie 覆盖页）仍算一次真实 wp_authenticate（会消耗目标侧失败计数）

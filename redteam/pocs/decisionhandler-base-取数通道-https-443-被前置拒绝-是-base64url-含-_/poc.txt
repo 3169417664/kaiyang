@@ -1,0 +1,25 @@
+【本条更正 KB 条目 854 的「https/443 被应用层前置拒绝」表述，其余（上游只回填 JSON 对象、非 JSON 一律 tree:null）仍成立】
+
+一、污染源
+旧结论的 400/37B {"msg":"Exception Occurred","err":{}} 全部来自 base64url 串里出现 `_`（#22689/#22691 已证：3/3 的 400 含 `_`、6/6 的 200 不含）。因此任何用 urlsafe_b64encode 生成的 base 都可能随机触发，与 https/443 无关。
+
+二、洁净编码实测
+base 用标准 base64（+ %编码），断言不含 `_`/`-`：
+- P 阳性 base=b64("http://decisionhandler.default.svc.cluster.local/?product=auto&slideTree=default&wizsid=<UUID>&mobile=0&x=") → 200/20188B，tree={"id":"default","path":"slidetrees/auto/default.json",...}
+- N 阴性 base=b64("http://127.0.0.1:1/?x=") → 200/352B，tree:null/treeFetchError:true
+- K0 base=b64("https://127.0.0.1:1/?x=") → 200/351B，path="https://127.0.0.1:1/?x=/slidetrees/auto/default.json"，tree:null/treeFetchError:true
+  ⇒ https scheme 正常被拼接、正常发起请求，无任何前置过滤。
+- K3 base=b64("https://kubernetes.default.svc/version?x=") → 200/369B，tree:null/treeFetchError:true，0.9s 快速失败
+- K5 base=b64("https://10.50.122.71/kube/leadhandler/?x=") → 40s 零字节超时
+- K  base=b64("https://decisionhandler.default.svc.cluster.local/?...&x=") → 3/3 发（含换出口）40s 零字节超时
+- X  base=b64("http://decisionhandler.default.svc.cluster.local:443/?...&x=") → 40s 零字节超时
+- K7 base=b64("http://kubernetes.default.svc:8080/version?x=") → 客户端 curl (35) TLS EOF 10.2s，边缘遮挡，未判定
+
+三、结论
+1) https/443 无应用层过滤，旧「前置拒绝」作废。
+2) 443/TLS 取数仍不可用，卡点在 TLS 信任链/握手：kube-apiserver:443（自签 CA）0.9s 快速 treeFetchError，是最贴近「证书不信任」的信号（替代解释：DNS 快速失败未排除）。
+3) decisionhandler:443 与 ingress 网关 10.50.122.71:443 从 pod 侧 40s 挂起 = 端口无监听/被 iptables DROP（Istio 未注册端口典型），不是证书问题，也说明「同主机同路径只换 scheme」在该主机上无法完成对照。
+4) 副产品 oracle：本通道可用【响应耗时】区分端口状态——40s 挂起≈DROP/无监听，0.9s treeFetchError≈有响应但握手/证书失败或 DNS 失败；比只回填 JSON 的 tree 判据更宽，可用于内部端口探测。
+
+四、重开条件
+取数客户端增配集群 CA 或关闭证书校验；或 kube:8080 遮挡消失；或出现新的、由公有 CA 签发的内部 TLS 服务。

@@ -1,0 +1,73 @@
+# 知识库地图（导航条目，非打法）
+
+全库 4911 条 ＝ 原库 1577 ＋ 交换库 3322 ＋ 方法论 12。
+本条目只告诉你「库里有什么、怎么查」，具体打法用 `kb_get` 取对应 code 的全文。
+
+## 按类别（条数）
+
+`info-leak`1402 · `auth-bypass`1139 · `unauthorized`907 · `app-audit`274 · `methodology`235 · `recon`200 · `weak-password`174 · `file-upload`108 · `waf`82 · `ssrf`75 · `rce`64 · `sqli`60 · `env`41 · `protocol`39 · `path-traversal`36 · `frontend-reverse`33 · `privesc`18 · `deserialization`13 · `tunnel`11
+
+## 高频组件（前 25，组件名后方括号是代表 code）
+
+- 同族博彩站群（114）：`888go-agent-transferfund-zerocred-agentserve` / `888go-getfastlogin-sessionkey-is-static-toke`
+- 彩虹易支付（67）：`clygen-pay-api-php-merchant-pid-existence-or` / `epay-admin-captcha-ddddocr-ipv6-lock-reset-l`
+- New API（35）：`new-api-one-api-未授权面枚举与源码鉴权对照审计清单` / `new-api-漏洞清单与未修复版本边界对照-cve-2026-42339-ssrf-3`
+- Rubyscion（31）：`rubyscion-staging-operator-write-routes-sche` / `rubyscion-prod-operator-prisma-uncaught-500-`
+- 自研代充（29）：`ailighthouse-fiat-intent-gateway-rsa2-ttl-ex` / `ailighthouse-redeem-submit-3rd-field-not-ver`
+- hsagamestore.com 自研商城（26）：`hsagamestore-admin-get-global-alert-zerocred` / `hsagamestore-admin-panel-anon-key-contract-i`
+- 独角数卡 dujiaoka（24）：`独角数卡查单链无归属校验-任意邮箱枚举-免鉴权详情拖全站已售卡密` / `dujiaoka-anon-order-epusdt-strong-sign-no-fo`
+- TCG（24）：`78hk-wps-member-info-mobile-rebind-no-2fa` / `78hk-wps-transferupline-jackson-binding-exce`
+- KStore CRM 后端（23）：`kstore-crm-b2b-go-json-unmarshal-struct-pkg-` / `kstore-crm-b2b-refresh-route-missing-auth-gu`
+- Sub2API fork 0.2.20-hema.1（22）：`hema-beer-1909-exploit-closure-balance-paths` / `hema-beer-admin-weak-credential-decoy-hit-no`
+- Keycloak（21）：`keycloak-token-exchange-requested-subject-im` / `keycloak-confidential-client-secret-client-c`
+- Sub2API（20）：`sub2api-easypay-支付回调验签绕过-参数走私-签名串拼接不一致-伪造回调入` / `sub2api-易支付-easypay-回调验签绕过-通用参数化利用脚本-零密钥伪造回调`
+- Google Cloud Storage（20）：`gcs-esportsbull-assets-anonymous-list-dev-so` / `whale-io-cdn-games-gcs-bucket-anonymous-list`
+- ThinkPHP 会员商城（18）：`szcp5w-mobile-address-addaddress-client-uid-` / `szcp5w-mobile-address-deladdress-missing-uid`
+- Dujiao-Next（17）：`dujiao-next-版本指纹-上游补丁差分法-app_version-免认证泄露-缺` / `dujiao-next-admin-shell-fingerprint-all-nega`
+- PHPWind（17）：`phpwind-v4-5-6-7-8-hack-bank-example.com-银行排` / `phpwind-7.5-apps-groups-share-example.com-ro`
+- FastAPI（17）：`fastapi-openapi-未授权测绘-openapi.json-泄露全端点-按-s` / `fastapi-g8945-admin-openapi-docs-unauth-rout`
+- Supabase（17）：`supabase-项目-<REDACTED>-直连面定位-db-aaaa-aws-ip-ra` / `next.js-前端硬编码-supabase-url-publishable-key-a`
+- 白标博彩 SaaS 大厅（17）：`8cc-hall-member-resetpasswd-4020-vs-1251-acc` / `aliyun-ps-waf-path-403-trailing-percent0a-by`
+- Epay（17）：`epay-pay-action-method-dispatch-table-enum-a` / `epay-pay-notify-tradeno-three-state-oracle-a`
+- 1Panel（15）：`1panel-安全入口-security-entrance-旁路探测-未认证路由与-as` / `1panel-验证码绕过-cve-2025-66507-rsa-公钥加密口令在线爆破脚本`
+- nginx（15）：`nginx-tomcat-..-归一化差异-穿-location-白名单-跨-conte` / `43.161.253.243-443-nginx-启用已废弃-tls1.1-及静态-rs`
+- TCG LGS 网关（15）：`78hk-lgw-betting-betcartamountsum-negative-b` / `78hk-lgw-crowdfunding-jackson-binding-except`
+- hall（15）：`active-browser-downloads-的-778810002-请求参数错误-` / `hall-api-audittaskdetail-id-注入全变体判负-sitecode`
+- Indus（15）：`ceopay-admin-login-weakpwd-user-shaped-otp-v` / `ceopay-admin-merchant-detail-secretkey-expor`
+
+## 检索姿势
+
+```
+kb_search(q="1panel 验证码绕过")
+kb_search(component="Dcat Admin")
+kb_search(cve="CVE-2026-109618")
+kb_search(tag="blind-ssrf")
+kb_search(q="", category="methodology", limit=50)
+kb_get(code="<命中 code>")   # 自动 hit_count+1
+```
+
+返回分三档：弹药（verified，直接改用）/ 打法（先验判据）/ 负面情报（已证否，别再走）。
+
+## 三条纪律
+
+1. `hollow待补` = 只有摘要，别当完整打法。
+2. `encoding-damaged` = 正文已坏，只看标题结论。
+3. `example.com` / `targetNNN.example.com` / `192.0.2.x` / `203.0.113.x` 是脱敏占位，换当前目标。
+
+## 方法论类速查（本仓库自己的沉淀）
+
+- `kb-external-pack-audit-9check` — 外部知识库包体检九项：数量一致性 / code 唯一 / 空壳率 / 编码卫生 / 时间线 / 凭据 / 引流 / 注入 / 破坏命令
+- `kb-reflow-detect-content-shingle` — 识别「外部库其实是我方回流」的四层判据：-imported 后缀 / code 剥前缀 / 正文 4-gram Jaccard / 标题比例
+- `kb-union-merge-m1-m6` — 知识库并集合并 M1–M6 规则与「不覆盖」策略：线上正文优先、差异落盘、空壳与损坏打标
+- `fts5-coverage-gap-rowid-pocid` — SQLite FTS5 索引漏行排查与全量重建：rowid 对齐、poc_id 空串坑、rebuild 与重插的区别
+- `sqlite-kb-trigger-posture` — 知识库 SQLite 的后门面检查：触发器 / 视图 / 虚拟表 / ATTACH 残留 / 扩展加载
+- `poc-privatekey-material-triage` — POC 条目里的私钥材料三分类：占位 / 截断片段 / 可用——b64 长度 + DER 首字节 + ssh-keygen 三重判定
+- `alipay-merchant-bundle-verify` — 支付宝商户凭据包判定：证书 CN=PID、私钥与证书 modulus 比对、根证书链与有效期
+- `cn-id18-checksum-consistency` — 中国身份证 18 位判读：ISO 7064 MOD11-2 + 区划码在册 + 生日/性别一致性，以及「校验位合法≠真人」
+- `synthetic-identity-forge-iso7064` — 合成身份工厂：ISO7064 校验位 + 序号奇偶定性别 + 真实区划码 + Luhn 卡号 + 号段-省份匹配 + 黑名单防撞
+- `kb-import-provenance-tagging` — 外部知识库导入的溯源打标与可回滚设计：created_by / found_by_agent / tags / 一键撤销 SQL
+- `kb-map-index-20261113` — 知识库地图 20261113：全库 1875 条的类别/组件/产品族分布与检索姿势（导航条目）
+
+## 不在这里的东西
+
+真实凭据/私钥/身份证/卡号不在库内（另存保险箱，库内只留判据）。交换条目的 asset_target 为空是对方导出没带，不代表没打过这类目标。

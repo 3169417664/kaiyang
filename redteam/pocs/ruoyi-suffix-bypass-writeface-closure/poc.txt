@@ -1,0 +1,21 @@
+## 用途
+给「RuoYi `.js/.css/.html` 后缀白名单绕过」这条线做**写面收口**：绕过成立 ≠ 能写数据。命中绕过之后，下一步该看什么、哪些分支是死的，一次说清，避免重复踩。
+
+## 判据（绕过成立的三态）
+1. `401 {"code":401,"msg":"认证失败..."}` = 路由存在 + 拦截器跑了（未绕过）
+2. `405/500 "Request method 'POST' not supported"` = 路由没命中（拦截器根本没跑，后缀没被吃进去）
+3. `500 "参数[userId]要求类型为：'java.lang.Long'，但输入值为：'1.js'"` = **绕成立**，后缀被绑定进最后一个 @PathVariable
+
+原因：白名单按 matrix 剥离后的 servletPath 判后缀，Spring 按原始 path 匹配 handler。`.js` 只能出现在最后一段 → 只能命中 `{var}` 形态的路由 → 变量被污染。body-only 写接口（POST /system/user 等）在路径上没有尾变量，无法把 `.js` 放进去，所以**结构上够不着**。
+
+## 写面收口清单（实测）
+- 身份/内网信任头 20 组全 401：X-Forwarded-For / X-Real-IP / X-Client-IP / True-Client-IP / X-Forwarded-Host / X-Forwarded-Prefix / X-Original-URL / X-Rewrite-URL / X-Internal-Request / X-Internal / X-Service-Name / X-From-Gateway / satoken / X-Sa-Token / Authorization Bearer / Cookie satoken|Admin-Token|token / X-User-Id / X-Username / Referer / Origin。
+- `;` 矩阵绕过放行的上传族必须有登录主体：`/api/v1/upload/token;`、`/api/v1/upload/multipart/token;` → `Field 'user_id' doesn't have a default value`（DTO 不收 userId，从登录上下文取）；`/api/v1/upload/sha256/token;`（DTO=Sha256CheckParam{sessionId,fileName,sha256}）→ `请先同意版权声明`（还叠一层按用户的同意记录）。
+- `/ai/**;` 只有 canvasTool 一族是无二级登录校验的；`/ai/user/*`、`/ai/orders`、`/ai/invite`、`/ai/activationCode`、`/ai/user/addUserPoints`、`/ai/inviteRanking/deductIllegalPoints` 全 401。`/ai/invoice/apply;` 可达但校验订单归属（`部分订单不存在、不属于您或未完成`）。
+- `/monitor/logininfor/unlock/{userName}.js` 返回 200 但清的是 `pwd_err_cnt:<user>.js`，真键不动 → 不能当清锁用。
+
+## 用法
+1. 先用三态判据确认绕过成立（要 500 类型不匹配/业务 msg，不要 405）。
+2. 写接口先空体探活：401=二级登录校验；业务 msg=真进方法。
+3. 写接口的归属字段（user_id/createBy/tenantId）如果取自登录上下文，body 里塞无效。
+4. 结论要落在「可写/不可写」上，不要把「绕过成立」直接当成「可写」。

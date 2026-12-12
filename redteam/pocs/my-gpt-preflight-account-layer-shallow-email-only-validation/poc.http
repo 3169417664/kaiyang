@@ -1,0 +1,48 @@
+# 支付预检接口的账号资料层只校验 user.email 字符串格式
+
+## 前置
+- 零账号；只要能直连目标（`--noproxy '*'`）
+- 需要一个满足格式的邮箱字符串；`contactPhone` 无校验
+
+## 步骤
+
+1) 基线：不带任何账号信息
+```
+POST /api/payments/preflight
+Content-Type: application/json
+
+{}
+→ 400 {"code":"ACCOUNT_DATA_INVALID", ...}
+```
+
+2) 只补一个格式合法的 email（其余字段全是假的）
+```
+{
+  "fullSessionJson": "{\"user\":{\"id\":\"probe-0001\",\"email\":\"probe@example.org\"},\"accessToken\":\"x\",\"expires\":\"2000-01-01T00:00:00Z\"}",
+  "contactPhone": ""
+}
+→ 403 {"code":"CHECKOUT_CHALLENGE_REQUIRED", ...}
+```
+
+3) 关键跃迁判据
+- 400 `ACCOUNT_DATA_INVALID` → 403 `CHECKOUT_CHALLENGE_REQUIRED`
+- 说明账号资料层只做了 `user.email` 的字符串格式检查：
+  - `user.id` 是编造的 → 通过
+  - `accessToken` 是 `"x"` → 通过
+  - `expires` 是 2000-01-01（早已过期）→ 通过
+  - `contactPhone` 为空 → 通过
+- 下一道门是 Turnstile：siteverify 仍然真实生效（403 `CHECKOUT_CHALLENGE_REQUIRED`），所以链条没有断。
+
+4) 边界
+- 100KB 级 padding 字段被接受 → 说明无长度上限，但不构成 DoS 证据。
+- 本次未绕 Turnstile，因此没有实际下单成功；结论只到"账号层校验形同虚设"。
+
+## 判据
+- 空体 400 / 假资料 403 的两档差异是核心。若两档同形 ⇒ 账号层不是这个行为，本条不成立。
+- 若 Turnstile 也被跳过（直接 200）⇒ 应升级为业务逻辑更高危，需要另立条目。
+
+## 常见失败原因
+- `fullSessionJson` 传对象而不是**字符串** → 解析失败仍报 `ACCOUNT_DATA_INVALID`，会误判"校验很严"。
+- email 用 `example.com`（部分实现有黑名单）→ 换成 `example.org` / 自行控制的保留域。
+- 缺 `contactPhone` 字段 vs 传空串 → 个别实现视作不同类型错误。
+- 把 403 `CHECKOUT_CHALLENGE_REQUIRED` 当成"被拦住了，没有漏洞" → 它恰恰证明第一层已被穿透。

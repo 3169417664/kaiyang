@@ -1,0 +1,1 @@
+对 4 台 worker 各发 GET /trpc/schema.getResourceData?input={"modelName":"UserSettingsSecurity","fields":["id","email","password","logtoUid"],...} 均 200 返回 {"id":1355,"email":"thesilentune@gmail.com","password":"$2a$10$XYnOl7TnwvU58ZPHQvg0eODFkqaFlQbbXbkIbOIbmEfGlEhwyY3IG","logtoUid":"kzb1a1urjbkf"},"count":316；同 input 在四台都返回 users count=289660，跨 worker 写入互见。

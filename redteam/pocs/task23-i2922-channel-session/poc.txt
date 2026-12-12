@@ -1,0 +1,5 @@
+1) 通道：CliProxy 区域网关 http://hcsu1286798-region-TW-sid-<随机串>-t-15:ddf168@us2.cliproxy.io:3010（region-TW 住宅出口，curl -x 即用），实测 GET / → 200/7974B「用户登录」页，无 cf-mitigated、无 geo/黑名单页，curl/requests 原生 TLS 可直用（无需 playwright），每请求可换 sid 拿新中华电信/kbro IP。备用干净出口：http://111.192.57.155:8888（CN，本轮复验 200/7974B）。
+2) 登录（实测成立）：GET /Free/VCode → ddddocr OCR → POST /Member/AjaxLogin（account=mp555&password=As123123q1&code=<4位>&mfacode=，X-Requested-With:XMLHttpRequest）→ {"State":1,"Msg":"登录成功!","LoginInfo":{"CurrentIP":"111.252.111.211"}}。注意：requests 会把带 BOM 的 UTF-8 页误判 latin-1，判「用户登录」要用 r.content.decode('utf-8','ignore')。As123123 原密码已作废（kb 7222）。
+3) 期程（2026-11-15 05:45Z 实测）：/PlaceBet/Index?lotteryType=NMCHK6&page=zx 内嵌 currentPk={"Installments":"2026318","State":3,"CloseTimeStamp":0,"OpenTimeStamp":0,...PreLotteryResult:"10,36,02,09,26,37,38"}；/PlaceBet/Loaddata → {"State":2}。State 语义（bettingscript.min.js 逆向）：State==1 开盘（倒计时 CloseTimeStamp）、State==2 等待开盘、State==3 新期未配置。当前 2026319 期未上盘，售注窗口未开。
+4) 会话判活注意：PlaceBet 页面 HTML 不含 userloginId，不能用它判登录态；currentPk 缺失+页面短（<20KB）才是掉会话信号。
+下一步：开盘（State==1）后按 kb 7223 执行最小真实注单 ZENGX13 → 抓 /PlaceBet/Confirmbet、/BettingList/Taketicket → 篡改 Odds/betNum 重放。

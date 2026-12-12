@@ -1,0 +1,111 @@
+# INFINI OpenAPI v2 `/v2/cards/status/batch` —— 100 上限打在 JSON 字符串长度上，批量上限恒为 2
+
+## 结论一句话
+
+`POST /v2/cards/status/batch` 的「最多 100 个 card_ids」校验实际作用在 **card_ids 数组序列化后的 JSON 字符串长度**上，而不是元素个数。一个 36 字符 UUID 在 JSON 里占约 38 字符（含引号与分隔符），因此：
+
+- 1 个 UUID → 通过校验，进入业务层
+- 2 个 UUID（约 77 字符）→ 通过校验
+- 3 个 UUID（约 118 字符）→ 被 `100` 长度上限拒绝（code=51）
+
+⇒ **该接口的批量查卡上限恒为 2 张**，无法用于规模化卡状态枚举。
+
+## 漏洞性质
+
+业务逻辑缺陷（vuln_class = business-logic），严重度 low：
+参数语义是「个数（count）」，校验实现却用「长度（length）」，属于校验对象错位。
+利用价值不在于攻击，而在于**明确该接口的能力边界**：批量探测/枚举路线在此终结（negative 路线）。
+
+同时它也是识别此类缺陷的判别样本：凡是错误文案为
+`The <Field> value \`...\` length must be equal or lesser than N`
+且分界点跟着 JSON 序列化长度漂移的，就是「个数语义 + 长度校验」错位。
+
+## 前置条件
+
+1. 持有一个带 `card.*` scope（实测 card.create / card.reveal 即可）的 Ed25519 v2 API Key
+   - 获取路径：任一组织用 `type=20` 邮箱验证码自助创建 v2 API Key
+   - key 的 ip_whitelist 需覆盖出网 IP
+2. 按 INFINI-OPENAPI-V2 七段签名构造请求。**host 不入签名域**，同一套签名在 `openapi.infini.money` 与 `gateway.infini.money` 通用。
+
+签名头：
+
+```
+X-API-Key-ID: <key_id>
+X-API-Timestamp: <unix ts>
+X-API-Nonce: <nonce>
+Digest: <digest>
+Authorization: Ed25519 <sig>
+```
+
+## 请求模板
+
+```http
+POST /v2/cards/status/batch HTTP/2
+Host: openapi.infini.money
+Content-Type: application/json
+Authorization: Ed25519 <sig>
+X-API-Key-ID: <key_id>
+X-API-Timestamp: <ts>
+X-API-Nonce: <nonce>
+Digest: <digest>
+
+{"card_ids":["00000000-0000-4000-8000-000000000000","00000000-0000-4000-8000-000000000001"]}
+```
+
+## 实测回显（三步定界）
+
+### 1) 1 个 / 2 个 UUID —— 校验通过
+
+```
+HTTP/1.1 200
+{"code":404,"message":"Card not found"}
+```
+
+404 是业务层「卡不存在」的正常返回，说明已经越过参数校验 —— 这是**阳性对照**，必须放在 3 元素测试之前。
+
+### 2) 3 个 UUID —— 长度校验拒绝
+
+```
+HTTP/1.1 200
+{"code":51,"message":"The CardIds value `[\"00000000-0000-4000-8000-000000000000\",...]` length must be equal or lesser than 100"}
+```
+
+注意文案是 `length` 而非 `count`/`max items`，且回显里直接打印了整个序列化后的数组。
+
+### 3) 空数组 —— 必填校验
+
+```
+HTTP/1.1 200
+{"code":51,"message":"The CardIds field is required"}
+```
+
+### 4) 宿主一致性
+
+同一组请求改发 `gateway.infini.money`，回显一致（host 不在签名域内）。
+
+## 判据
+
+- 出现 `The CardIds value ... length must be equal or lesser than 100` ⇒ 校验对象是字符串长度
+- 2 元素通过（code=404 业务回显）+ 3 元素被 code=51 拒绝 ⇒ 上限恒为 2 张
+- 与 UUID 具体取值无关，只与序列化长度有关
+
+## 失败排查
+
+| 现象 | 原因 |
+|---|---|
+| 401 / 403 | 签名段缺项、时间戳过期，或 key 未生效 —— 先修签名 |
+| 业务错误码且 message 无 length 字样 | key 缺 card.* scope，或 ip_whitelist 未覆盖出口 |
+| `The CardIds field is required` | 空数组，或字段名写成 card_id（必须 card_ids） |
+| 3 个 UUID 居然通过 | 该校验已被修成按个数判断，本结论失效，可重新评估批量枚举可行性 |
+| 两个宿主回显不一致 | 前置网关形态不同（如已加 WAF/统一错误包装），以实际回显为准 |
+
+## 延伸
+
+- 需要按状态筛卡，改用 `GET /v2/cards/list?status=...`（带 status/card_alias 过滤），别在 batch 上做文章
+- 若确需多卡状态，只能每次 2 张并发多次请求；受 nonce 与风控约束，规模化收益极低
+- 该接口的错误文案可直接用于测绘同类网关其他批量接口：逐个字段试超长，观察是否报 `length` 而非 `count`，可发现同一实现缺陷的横向面
+
+## 溯源
+
+- 原始产物：`iCARDSEM/batch_probe.jsonl`
+- 验证时间：2026-11-03（经代理，生产 openapi / gateway 双宿主）

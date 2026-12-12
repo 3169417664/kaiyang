@@ -1,0 +1,42 @@
+## 目标与通道
+- content.money.com 源站 192.0.66.23:443（SNI=content.money.com，ALPN 可协商 h2，Server: nginx）
+- moneycom-preprod.go-vip.net 192.0.66.154:443（同一 VIP 边缘栈：x-powered-by: WordPress VIP、X-Cache HIT/STALE/BYPASS、纯 chunked 响应）
+- money.com → Cloudflare 104.18.30.95/31.95（Server: cloudflare，/wp-json/ 403 Just a moment = managed challenge）
+
+## 正控（必做）
+同连接：GET /robots.txt + GET /robots.txt(Connection: close)
+- content: 2 响应（404/309B + 404）
+- go-vip.net: 2 响应（200/1876B + 200）→ keep-alive pipelining 正常
+
+## h1 走私矩阵（两条 VIP 通道结果同构）
+| 探测 | 结果 |
+|---|---|
+| CL.TE (CL=77 + TE:chunked, body=0\r\n\r\n+GET /zz-dsync-a) | 1×400/552B, conn close |
+| TE.CL (CL=4 + TE:chunked, chunk 92B 携带 GET) | 1×400/552B |
+| TE.TE (TE: xchunked) | 1×501/560B |
+| TE.TE (Transfer-Encoding : chunked 头名带空格) | 1×400 |
+| TE.TE (double TE: chunked + x) | 1×400 |
+| TE.TE (TE: CHUNKED 大写) | 1×400 |
+| dup-CL 相同 (5,5) | 1×400 |
+| dup-CL 不同 (5,6)+尾随 GET | 1×400 |
+| CL 前导空格 / CL "+77" | 1×400 |
+| HTTP/1.0 + TE:chunked + CL0 + 尾部 GET | 1×400 |
+| CL.0 (CL:0 后跟 GET) | 2 响应 = 正常 pipeline，非 desync |
+
+400/501 均为 nginx 默认错误页（<center><h1>400 Bad Request</h1></center>），源站解析层直接判错并 close。
+
+## h2 降级（go-vip.net，ALPN=h2）
+- sanity GET /robots.txt → HEADERS(517B)+DATA(1080B) 200
+- H2.TE (transfer-encoding: chunked + DATA) → 400/552B（h2 层拒绝）
+- H2.CL (content-length:0 + DATA 夹带 GET /zz-h2-a) → 仅单条 robots.txt，无额外 stream
+- H2 dup CL (0,5) → 400/552B
+
+## Cloudflare 前置
+- GET /wp-json/ → 403/5477B "Just a moment..."（managed challenge）
+- CL.TE / TE.CL → CF 边缘直接 400/557B，未转发源站
+
+## 结论
+三通道 × 两协议族全阴性，无 desync 原语；可封口「WP VIP 源站栈请求完整性」轴。绕 CF 门走直连源站 IP 即可（wp-login 200），无需走私。
+
+## 探针工具
+raw.py（h1 裸 socket + 响应分帧）、h2probe.py（自写 HPACK + frame），位于 /opt/artex/data/tasks/31/i27520/

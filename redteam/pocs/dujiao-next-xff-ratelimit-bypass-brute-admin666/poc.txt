@@ -1,0 +1,11 @@
+## 打法
+1. 指纹：GET / → 646B SPA + title Dujiao-Next Admin；GET /api/v1/public/config → data.app_version。
+2. 登录 POST /api/v1/admin/login {"username","password"}（JSON）。限流键=XFF：同一出口 4 次失败→429 锁 900s，请求带随机 X-Forwarded-For 即新计数桶、401 继续校验 → 无限速爆破。
+3. 字典：用户名 admin/root/品牌拼音；口令=品牌拼音+888/123/@123/年份 + 通用弱口令。本例 177 组内第 50 个命中。
+4. 命中返回 data.token（JWT，24h，requires_totp 字段判断 2FA）。头 Authorization: Bearer <token>。
+5. 拖库：GET /admin/orders?page=1&page_size=N（分页真分页，page_size 可传大值一次拉全量）；导出=POST /admin/card-secrets/export {"format":"csv"}、GET /admin/payments/export（card-secrets export 是 POST 不是 GET，GET 会 404）。行数用分页二分或 page_size=行数。
+## 判据
+爆破窗口内零 429 即绕过成立；登录成功 status_code=0。
+## 坑
+- /admin/authz/admins、/admin/categories 不接受分页参数，直接回全量，勿按二分算行数。
+- 全部接口 HTTP 200 + body 内 status_code，别看 HTTP 状态码。

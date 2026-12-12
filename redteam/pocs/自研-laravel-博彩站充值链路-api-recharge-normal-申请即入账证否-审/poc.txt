@@ -1,0 +1,18 @@
+## 目标：target182.example.com（自研 Laravel 博彩站，Cloudflare 后，同源 /api）
+
+### 已证否（Negative）
+- 充值「申请即入账」不成立：POST /api/recharge/normal 只落待审核 recharge 单，/api/auth/me money 恒 0.00，/api/moneylog total=0。
+- 金额放大不可用：100.999 被原样入库但余额不涨；100000.001/1e9 被 400 范围拦；-100 被 422 拦。
+- 收款地址篡改不可用：payment_account 与通道下发地址不一致 → 400「收款信息已经发生改变」。
+- 密码/余额校验在提现侧不可绕（/api/drawing 强制余额+member_bank_id 存在）。
+
+### 可复用的正向缺陷模式
+1. 审核队列投毒：无频率限制/无单量上限，任意会员连续提交自定义金额(100~100000)+任意付款人姓名/account/payment_name/remark_code 均入队。
+2. payment_type 客户端可控且决定校验分支（后端信任请求体而非 payment_id 真实类型）：传 company_cash + payment_id=19(USDT通道) → 走现金分支要求 payment_pic。
+3. 参数类型崩溃面：payment_id=29+type=company_usdt、payment_id=[19]、money=[100] → 500 未捕获。
+4. 凭证上传 /api/recharge/picture/upload（multipart file）无前置条件。
+
+### 打法判据（同类站）
+- 充值主链（normal/online）通常只入队不自动入账，别在此耗时间找「申请即到账」；真正资金出口是「后台审核自动匹配链上流水」——重点转向打后台/找自动匹配逻辑。
+- 关注 payment_type 与 payment_id 来源不一致：这是拿到后台后验证「错误配对/绕审核」的入口。
+- 先看前端 deposit-ui.js/api.js 注释，常泄露后端真实校验（本例注释明说 company_usdt 不比对存款人与收款户名）。

@@ -1,0 +1,24 @@
+# 负面结论：no-query-string 不是 888/666 order_field 注入的绕过通道
+
+## 实测矩阵（2026-11-18T23:04–23:07Z，经录制代理 127.0.0.1:21105，token=qa233637 uid14001）
+| host | query string | body | req bytes | HTTP | size | md5 |
+|---|---|---|---|---|---|---|
+| 888 | 无 | {"query":"{__typename}"} | 24 | 200 | 31 | 8d0d7c3b… |
+| 888 | 无 | 良性 tbsr input:{current_page:1} | 141 | 200 | 381 | 247d0690…（page.total=22） |
+| 888 | 无 | tbsr+order_field:"user_account" | 170 | 403 | 881 | 24ff8656d56b5ebba221018290ea05f7 |
+| 888 | 无 | order_\u0066ield 内联转义 | 173 | 403 | 881 | 24ff8656… |
+| 888 | l/pf/udid | 同注入体 | 170 | 403 | 881 | 24ff8656… |
+| 666 | 无 | {"query":"{__typename}"} | 24 | 200 | 31 | 8d0d7c3b… |
+| 666 | 无 | 同注入体 | 170 | 403 | 881 | 24ff8656… |
+| 666 | l/pf/udid | 同注入体 | 170 | 403 | 881 | 24ff8656… |
+| 888 | 无（--noproxy 直连） | {"query":"{__typename}"} | 24 | 403 | 548 | 4b074b0b…（nginx，X-Client-Country-Code: US） |
+
+## 复现要点
+- 必须记录请求体字节数（wc -c > 0）与完整状态行，排除代理 SSL 错误/空体造成的假阴性。
+- 先发良性 tbsr 确认 200+page.total，再发注入体；两者 body 只差 order_field 字段。
+- 判据页：403/881B、md5=24ff8656d56b5ebba221018290ea05f7、正文 403 Forbidden 中文页。
+- 888 直连被地理封禁（US 出口），不要用 --noproxy 打 888；666 亦同规则。
+
+## 对后续的影响
+- fact #12721 线索⑥b（888 无 qs 通道可能放行）已关闭。
+- order_field 盲注在 888/666 上只剩「换未被规则覆盖的同后端入口」或「编码层绕过」两条路；dsdir 直连 vhost 已验证同一 881 规则，亦封闭。

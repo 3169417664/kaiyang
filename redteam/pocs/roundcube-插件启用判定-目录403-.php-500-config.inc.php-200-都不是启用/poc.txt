@@ -1,0 +1,61 @@
+# Roundcube 插件「在位 vs 启用」判据（实测证否版）
+
+## 结论速查
+| 观测 | 能证明什么 | 不能证明什么 |
+|---|---|---|
+| `/plugins/<name>/` → 403|548（nginx 403 页） | 目录存在、发布树完整 | **是否启用**（19/19 官方插件全 403） |
+| `/plugins/<name>/<name>.php` → 500|0 | 文件存在且进入 fastcgi 执行 | **是否启用**（19/19 全 500） |
+| `/plugins/<name>/config.inc.php` → 200|0 | 文件存在、被 PHP 执行无输出 | **是否启用**（http_authentication 200|0 但实测未启用） |
+| `?_task=settings&_action=plugin.<x>` 长度不同 | 无 —— 纯回显 | 任何插件特征 |
+| 随机名 `/plugins/zzz.../` → 404|548，`zzz....php` → 404|16 | 阴性对照成立 | — |
+
+## 为什么 _action=plugin.* 是伪判据
+Roundcube 未认证访问 settings 会被重定向到登录页，页面里把 `_url` 原样回显：
+`<input name="_url" value="_task=settings&amp;_action=plugin.<x>">`
+实测 body 长度严格 = **5548 + 3 × len(action)**，且用纯随机 action 名
+（长度 1/2/3/8/10/17 → 5551/5554/5557/5572/5578/5599）逐个精确命中。
+⇒ 长度差 100% 来自回显，对插件启用与否**零区分度**。
+
+## 唯一可信的启用判据：行为级
+### A. http_authentication（Basic / 代理头认证）
+启用后在 `startup` 里注册 `authenticate` + `loginform` 钩子，表现为：
+1. 未认证 GET 会收到 **401 + `WWW-Authenticate: Basic realm=...`** 挑战；
+2. `loginform` 钩子把 `rcmloginuser` 的 `value` 预填成头里的用户名；
+3. `Authorization: Basic` / `X-Forwarded-User` 等头会改写认证身份 ⇒ POST 登录结果**必然与无头场景不同**。
+
+实测（slotlounges.com/roundcube 1.6.13）三条全不成立：
+- GET `?_task=login|mail|settings`，带与不带 `Authorization: Basic YWRtaW46YWRtaW4=` 均 200/5515 且 `WWW-Authenticate` 计数 0；
+- 带正规 `_token` + cookie jar 提交假凭据，7 组（无头 / 随机头 / Basic x:y / X-Forwarded-User / X-Forwarded-User@domain / X-Remote-User / 三头组合）返回**逐字节一致 401|5582** + `message("Login failed.","warning",0)`，inbox 命中 0；
+- 登录页 `rcmloginuser` 始终 `value=""`。
+Negotiate / NTLM / Bearer 头同样 200 无挑战（即便 krb_authentication 的 config.inc.php 在位也未启用）。
+
+**必做前置**：确认 CDN 不吞 401。本靶标 POST 登录失败时 Cloudflare 完整透传 `HTTP/2 401` 且带 `cf-ray`/`cf-cache-status: DYNAMIC`，所以「GET 无 401」是可判读的阴性。
+
+### B. autologon（官方 sample 插件，易误判为后门）
+`plugins/autologon/composer.json` 200 时可读到 `"description": "Sample plugin to try out some hooks"`、`version 1.0`
+—— 官方示例插件，不是自定义后门。`config.inc.php` / `autologon.js` 404 即未配置。
+`_autologin=1`、`_autologin=user:pass`、`_autologin_user/_autologin_pass` 全部无效（401 或无登录态）。
+
+## 附带信息面（真实成立、低危）
+`plugins/` 下 `.inc` 未被交给 PHP 也未被 nginx deny：
+`GET /plugins/markasjunk/localization/en_US.inc` → **200 + `content-type: application/octet-stream` + 完整 `<?php` 源码**；
+`.dist` 模板同理（markasjunk 8436B 可读到 `$config['markasjunk_learning_driver'] = null;`）。
+⇒ 未认证可精确枚举 12 个已装插件、读取官方默认配置模板（无口令）。
+对照：随机插件路径 404|548、`config/config.inc.php` 404|16、`program/include/*.inc` 404|548。
+
+## 一句话给后续 worker
+**插件目录/文件存在 ≠ 插件启用。** 要判启用只能看行为（401 挑战 / loginform 预填 / 带凭据 POST 的差分），
+或者拿认证后会话进 `_task=settings&_action=settings` 看插件面板；不要用 403/500/200 或响应长度下结论。
+
+## 用法
+```bash
+T=https://<target>/roundcube ; UA='<ARTEX_UA>'
+C="curl -sS --noproxy '*' -k -A $UA"
+# 在位（发布树）oracle —— 必须带随机名对照
+$C -o /dev/null -w 'rand %{http_code}\n' "$T/plugins/zzznotaplugin43108/"
+$C -o /dev/null -w 'mj   %{http_code}\n' "$T/plugins/markasjunk/"
+# 启用（行为）oracle —— 看 401 挑战与 POST 差分，不看长度
+$C -o /dev/null -D - "$T/?_task=login" | grep -i www-authenticate     # 无此行=未启用
+# 信息面
+$C "$T/plugins/markasjunk/localization/en_US.inc" | head -3            # 200 + <?php = 源码可读
+```

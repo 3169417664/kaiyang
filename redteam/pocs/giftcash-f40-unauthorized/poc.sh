@@ -1,0 +1,1 @@
+pymysql 10.253.100.9:13301 giftcash_bi_superset_user: select * from dbs -> in_cube_1_bi-cube_1_bi_api-1:15432/etl 、gcbi-redshift-prod...:5439/etl；tables=18, table_columns=424, query=360

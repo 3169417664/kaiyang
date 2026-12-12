@@ -1,0 +1,20 @@
+## 症状识别
+- curl h1.1 → `Empty reply from server (52)`；curl h2 → `HTTP/2 stream 1 was not closed cleanly: PROTOCOL_ERROR (err 1)`
+- nuclei → 30 次失败后判 `found unresponsive` 跳过目标，matched=0（全假阴性）
+- python requests 走代理 → ProxyError；openssl TLS 握手成功但 HTTP 层无响应
+- 关键鉴别：同出口打 baidu/example.com 正常 + 目标 80 端口正常 + 目标其它 SNI 正常 → 封锁粒度 = (源IP × 目标443 vhost)，出口与目标本身健康
+
+## 定量体制（2026-11-02 实测）
+- 每源 IP 桶容量 ≈ 3-4 请求（换出口后第 4 个请求开始被掐）
+- 桶补充速率 ≈ 1 请求 / 60-90s（冷却 90s 只回 1 发）
+- 断流持续 >12 分钟（硬封锁），换出口 IP 立即重置
+- 80 明文端口、同 IP 其它 SNI（passthrough vhost）完全不受影响
+
+## 应对打法
+1. 禁止对这类目标跑全量 nuclei/ffuf（10k 模板需数天，预算必爆）
+2. 裁剪成高价值定向模板集（≤60 个单请求模板）
+3. 配给制二选一：稳态 1 请求/75s 单出口慢跑；或「每出口节点取 ≤3 请求 → 立刻换节点」收割代理池突发预算（19 节点 × 3 请求/轮）
+4. 健康检查命令：curl -sk -o /dev/null -w '%{http_code} %{size_download}' https://目标/ ; echo exit=$? —— exit=92/code=000 即通道仍死
+
+## 证伪条件
+若通道恢复后单节点连续 >20 请求全 200，则"桶容量≈3-4"作废需重标定。

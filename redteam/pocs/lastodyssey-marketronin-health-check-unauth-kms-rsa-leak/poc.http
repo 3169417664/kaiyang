@@ -1,0 +1,54 @@
+## 请求（匿名，无任何认证头）
+
+```http
+GET /health/check HTTP/2
+Host: marketronin.lastodyssey.io
+User-Agent: Mozilla/5.0
+```
+
+```bash
+curl -s -i --noproxy '*' -H 'User-Agent: Mozilla/5.0' \
+  https://marketronin.lastodyssey.io/health/check
+```
+
+## 响应（HTTP 200）
+
+```json
+{
+  "code": "0000",
+  "data": {
+    "ok": {
+      "check redis:from_block": "57243766",
+      "check db": true,
+      "check rpc:last_block_info": 63348154,
+      "check rsa sign": "GNb90RvaLc3b6EgmtTOWVvNTzwZNtaJnAfiLatp11MPPu+ySX9Sl4J1aRsMQ8DPr4umppwWhxpdSu7SPGlQQgs3mQEgGdxEOR1z/os1oa0IVr7CGE/OxJHzO5myCqG4Kt7mtqdBXT0dntNqjA/RJNkzE3pHr0yNKjUh7iZdHUgxTnInPojFulqkP+Trd4JmGtCZoaWbcDff5O+SFLGEtlI+2ETT4KYgLExj/tx7TsJ7b221bgTbyn2zAF/phOIngWcxqiGYQ7+KpekVHuBkRH+mZ5jaCCf1rTAz7eQxkQRqd6oqbuLQBrud1rmfE7NG3JAfTOdDU2yqHDJYf9JbscQ=="
+    },
+    "error": {
+      "check kms sign": false,
+      "kms_error": "HTTP Status: 409 Error:Rejected.PendingDeletion The request was rejected becasue the key state is PendingDeletion RequestID: <REDACTED-UUID>"
+    }
+  }
+}
+```
+
+## 泄露字段与语义
+
+| 字段 | 含义 | 对出金链路的意义 |
+|---|---|---|
+| ok.check rsa sign | 服务端 RSA-2048 真实签名样例（base64） | 确认签名算法与可用性；本例签名仍能算，但 KMS 盖章失败 |
+| error.check kms sign | KMS 盖章是否可用 | false ⇒ 无法产出合规出款签名 |
+| error.kms_error | 云 KMS 拒绝原因 + RequestID | Rejected.PendingDeletion ⇒ CMK 处于计划删除窗口（409），需等轮换/恢复 |
+| ok.check rpc:last_block_info | 链上最新区块高度 | 判断链监听是否存活、对账是否积压 |
+| ok.check redis:from_block | Redis 记录的已处理块高 | 与 RPC 块高对比可估对账延迟 |
+| ok.check db | DB 连通性 | 后端存储存活 |
+
+## 结论
+
+该接口是出款签名后端的「可用性探针」：
+- 匿名可读 ⇒ 攻击方可低成本判断出款链路是否可打、卡在哪一环；
+- 本例卡在 KMS 密钥 PendingDeletion，签名环节不可用 ⇒ 出款未能打通，属"未成功"，不是业务接口问题；
+- 待密钥轮换后复测本接口，再回到业务出款接口继续。
+
+## 关联条目
+
+同主机另一面（认证中间件可被任意 signature 头绕过）：KB code `lastodyssey-marketronin-slg-signature-header-auth-bypass`（id=1100）。

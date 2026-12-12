@@ -1,0 +1,18 @@
+# /hall/api/agent/credit/* 挂载图（siteCode=30086）
+已注册但恒回 41060「操作失败(error:hash)」（POST；GET 多 404）：
+ agentCenter/{agentPermission,indexInfoV2,memberInfo,direct/changeStatus,direct/resetPwd,batchCreateAccount,checkBatchCreateAccount}
+ config/publicConfig(GET)
+ equity/{equityRate,equityProfitDetail,childProfitDetail,settleDetail}
+ rebate/{rabateRate,rebateDetail,childBetDetail,childManage,commissionDetail,editDirectRebateRate,setDefaultRebateRate}
+未注册(404/9B)：agentCenter/directReportSee、config/gameCategoryEnKey、equity/equitySettleDetail、equity/set
+
+# 导出菜单白名单（POST export/fields {menuType:N}，chipher，需会员会话）
+menuType8 信用信息: nick,userIdx,vipLevel,balance,debt,debtRate,available,creditLimit,remark
+menuType9 信用调整: nick,userIdx,vipLevel,adjustType,beforeAdjust,afterAdjust,remark,operator,operateTime
+menuType10 信用变动: nick,userIdx,vipLevel,balance,debt,debtRate,available,remark,operator,operateTime
+=> 三菜单均无 phone/mobile/email/realName/idCard/loginIp/fundPassword/withdrawPass（敏感列注入按 fact 先例会 41060）。
+
+# 不可触达
+export 叶只映射 menuType1-7；reportPc/export/{creditInfo..} 与 agent/credit/{export,agentCenter/export..} 全 404；record 列表 token 绑定仅本人。
+# 残余面（非 PII）
+若拿到真正「信用代理」账号，agentCenter/direct/resetPwd（重置直属下级密码）、changeStatus、batchCreateAccount 为潜在 BFLA/账户接管面，但列仍仅 nick/userIdx。

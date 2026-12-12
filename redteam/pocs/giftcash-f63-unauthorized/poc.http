@@ -1,0 +1,1 @@
+POST /rest/v1/rpc/get_retailer_oldest_pending_ages 仅带 apikey=sb_publishable_Kb9E0HGq1nao95KfJ33I5w_Cnftqzhy → HTTP 200，返回 243 行，如 {"retailer_id":"7cd19cde-4ec4-4c86-8095-12a5c698e3fa","oldest_age_days":129.6}

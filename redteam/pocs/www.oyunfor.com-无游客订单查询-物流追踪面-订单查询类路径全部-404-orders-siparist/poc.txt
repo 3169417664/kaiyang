@@ -1,0 +1,9 @@
+枚举清单（全部 404，size 41899–42097B，title「Oyunfor - Sayfa Bulunamadi」）：
+/siparis-takip /siparistakip /siparis/sorgula /siparis/durum /order/track /kargo-takip /tracking /siparis /siparis/1 /siparis/1234567 /siparis-takibi /siparis-sorgulama /kargo-sorgula /gonderi-takip /takip /orders /order /track /order-tracking /orders/track /siparisler /siparislerim /siparis-takip.php /siparis/sorgula.php /kargo-takip.php /musteri/siparis /hesabim/siparis，以及 ; / %3F 后缀与 ?orderNo= / ?siparisNo= 带参变体。
+
+关键判读：
+1) POST 未知路径在该站统一返回 200 空体（对照 /zqx-nonexistent-9182374），所以「POST 200/0B」不能当作命中处理器。
+2) GET /orders/siparisTamamla → 404；POST /orders/siparisTamamla 无 cookie/无 csrf → {"post":null,"session":null,"tokenref":"<32hex>"}，前端 orders.js 对 tokenref 走 LANG("csrfmesaj") 分支，即 tokenref=CSRF 失败回包，不要误当会话/令牌泄漏。
+3) 带 /sepetim 页面 meta csrf_token + PHPSESSID 后该端点返回 {"status":2,"msg":"Üye Girişi Yapmalısınız"} —— 建单需登录。
+4) 该站真实受保护路由以 302 /giris 表现（/profil/aldiklarim），不是 404，可用来区分「路由不存在」与「路由需登录」。
+结论：不存在免鉴权订单读取/状态篡改 oracle；订单功能全部收口到登录后的 /profil/aldiklarim。

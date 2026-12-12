@@ -1,0 +1,28 @@
+# libxloader.so unicorn 模拟·已验证结构事实与模拟器骨架（#2223 进行中）
+
+## 工具链（#2132/#2155 卡死点已实测打通）
+pip3 install capstone==5.0.7 unicorn==2.1.4 pycryptodome pyelftools 全部成功 import——纯 Python 打法成立。
+
+## 目标确认（实测）
+- APK 内 lib/arm64-v8a/libxloader.so 三个副本 md5 一致（4c1c0867679d8238b5d109158a157f86，ELF64 ARM aarch64 stripped），APK 无独立内层业务 so——内层代码加密嵌入 0xb57c0 起高熵区（~2.26MB）。
+- JNI_OnLoad@0x46338（唯一入口导出）：NagaLinker 初始化链 0x3fbf8/0x408c4 → 自定义 dlsym(0xe04c) 查内层 "JNI_OnLoad"（串@0xb5412）→ blr 调用。
+- dynsym 无明文 getEncryptKey/NativeCommon——方法名在内层加密 so 中。
+
+## RELO 分型（实测统计，修正此前误判）
+DT_RELA 共 948 项：RELATIVE(1027)=721、ABS64(257)=196、GLOB_DAT(1025)=31（含 UNDEF：__sF/_ctype_/__google_potentially_blocking_region_*/dlsym/S0_S0_）、JUMP_SLOT(1026)=0。
+关键纠错：aarch64 0x101=ABS64(257) 非 TLS_DTPMOD；GLOB_DAT/JUMP_SLOT 编号 1025/1026。RELATIVE 处理：*slot = BASE + r_addend。
+
+## PLT 懒绑定结构（实测交叉验证）
+.plt 头 trampoline@0xca70：stp x16,x30,[sp,#-16]! → adrp x16,0xca000 → ldr x17,[x16,#0x3c0]（=GOT[2]@0xca3c0）→ br x17。
+PLT 条目↔GOT 槽线性映射：PLT 条目 0xca80+16n ↔ GOT 槽 0xca3c0+8n（实测 0xcd30↔0xca518 精确命中）。
+GOT[2] 文件值 0（无 RELA 覆盖），运行时需手动填 resolver 或直接 hook 0xca7c 从栈顶取原 x16（PLT 条目地址）反查槽值：未绑定→stub，已绑定→直接 PC=val。
+
+## unicorn 模拟器骨架（已跑通部分）
+- fake JavaVM/JNIEnv 必须是**指针表**（vtable 项存 stub 代码地址），so 先 ldr 再 blr；vtable[6]=GetEnv（ART 布局，idx=0x30/8）。
+- GetEnv(vm,&env,0x10004) fake 已实测触发（返回 fake env 指针写入 x1）。
+- 加载基址必须 BASE=0（j2c 混淆代码用 movz/movk 硬编码 vaddr 立即数，不受基址重定位影响）。
+- stack guard：mrs x8,tpidr_el0; ldr x8,[x8,#0x28]——TLS+0x28 填常量，unicorn 写 UC_TPIDR_EL0。
+- RegisterNatives = JNIEnv vtable idx 215（0x6b8）✓；fake handler 在此捕获 JNINativeMethod{name,sig,fnPtr} 数组即可直接拿 NativeCommon.getEncryptKey 的 native 地址；其实现返回时 hook NewStringUTF(idx 167) 即可拿明文 Part1。
+
+## 当前卡点（进行中，非阴性）
+模拟跑至 GetEnv 成功后，PLT 懒绑定/dlsym（真 dlsym@0xcd008 为 UNDEF，需 fake 返回可链地址）之后的内层 JNI_OnLoad 链路未接完——模拟执行尚未到达 RegisterNatives 调用点。证伪条件：若 hook 掉 PLT 全部未绑定调用后内层 JNI_OnLoad 仍需真实 ART 环境（如真实 JNIEnv 全表行为）才能走到 RegisterNatives，则 unicorn 纯模拟路线按阴性收口，改走 .rodata 静态分片枚举（XorArray 4 字节循环 XOR 模式 + 已知 Part2 先验拼接）或 unidbg。

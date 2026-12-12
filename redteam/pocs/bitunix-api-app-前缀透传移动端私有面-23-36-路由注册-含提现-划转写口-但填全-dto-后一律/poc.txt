@@ -1,0 +1,7 @@
+基线（2026-11-09, api.bitunix.com, 逐发≥3.6s, 出口 45.32.109.185）：
+- negctl: GET /app/api/private/__i61816nx_<8hex> → 404 / 111B / sha16=1f09d2f730d280cb / {"timestamp":...,"status":404,"error":"Not Found","path":"/api/private/__i61816nx_<8hex>"}  ← path 已剥离 /app，证明 /app 为白名单透传前缀
+- posctl: GET /app/api/private/v2/account/transfer/available-balance → 200 / 69B / sha16=9dd5d519f41fb5ea / {"code":"3","msg":"Request Method Error"}
+- posctl: POST 同路径 {} → 200 / 106B / sha16=b5ebd720434826ea / {"code":"2","msg":"[accountTypes]: must not be null;[coin]: must not be null"}
+- 鉴权门基线：200 / 66B / sha16=f0be1d2a8a653e81 / {"code":"10002","msg":"Not logged-in","data":null,"success":false}
+- 参数层基线：code2 例 76B/3575453a0fc122c9「coin paramter can't be null」、82B/80e848dbd6f995a7「coinSymbol paramter can't be null」、74B/5d0cf8c0db4b7bb6「id paramter can't be null」、64B/5a97400f6f15fc94「Parameter Error」
+- 异常：GET /app/api/private/v1/user/address/inside/transfer/list → 200 / 73B / sha16=9bbb1138fd2c5b25 / {"code":"1","msg":"A system error occurred."}（无参/page 参数两发同形；同路径 POST → 10002）

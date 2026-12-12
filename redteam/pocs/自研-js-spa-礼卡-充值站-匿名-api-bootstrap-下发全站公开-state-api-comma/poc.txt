@@ -1,0 +1,54 @@
+# 自研 JS-SPA 礼卡/充值站匿名 state 下发 + RPC 方法清单（暴露面判定手册）
+
+## 一、前置条件
+- 能直连目标 HTTPS；无需任何登录态/凭据。
+- 本机可能有代理/fake-ip 劫持，直接连目标时用 `--noproxy '*'`（或先解析真实 IP 再 `--resolve` 钉住）。
+- 目标特征：前端为自研 JS-SPA，后端 `/api/*` JSON，会话 cookie 名类似 `yk_session`，所有业务方法走统一 RPC 入口 `/api/command`。
+
+## 二、请求/命令（按顺序，全部只读）
+
+### 1) 匿名拿全站 state + CSRF token
+```
+curl -sk --noproxy '*' -D headers.txt \
+ -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' \
+ 'https://TARGET/api/bootstrap' -o boot.json
+```
+判据：HTTP 200，`boot.json` 结构 `{"ok":true,"state":{...},"csrf":"..."}`；
+`state` 内通常含 `products[...]`（商品+SKU 价格/stock）、`categories[...]`、`settings{...}`（客服联系方式/支付方式）、`orders[]`/`cards[]`/`admins[]`（匿名时为空）；
+响应头 `x-csrf-token: <64hex>` 且 `Set-Cookie: PHPSESSID=XXXXXXXXXXXXXXXXXXXXXXXXXX
+→ 这一步证明「匿名公开 state 下发」成立，并拿到双提交 CSRF 所需的两半（响应头值 + cookie）。
+
+### 2) 探测后台 RPC 方法是否真的受控（关键：必须验证，不能只看方法名）
+双提交 CSRF 机制：请求头 `X-CSRF-Token` 必须等于响应头 `x-csrf-token`，并带上 `yk_session` cookie。
+```
+CSRF=$(grep -i '^x-csrf-token:' headers.txt | awk '{print $2}' | tr -d '\r')
+curl -sk --noproxy '*' -b 'yk_session=<从Set-Cookie取>' \
+ -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+ -X POST 'https://TARGET/api/command' \
+ -d '{"method":"adminSystemStatus","args":[]}'
+```
+判据（本例实测回显）：
+- 后台方法 → HTTP 200 `{"ok":false,"error":"无权限"}` ⇒ 服务端校验 adminId，**不是漏挂鉴权**，不可匿名利用。
+- 换其它 `admin*` 方法名逐个试，凡是返回「无权限」即一律视为受控。
+
+### 3) 注册/登录的人机校验
+```
+curl -sk --noproxy '*' -H 'Content-Type: application/json' -X POST \
+ 'https://TARGET/api/command' -d '{"method":"sendRegisterCode","args":["test@example.com"]}'
+```
+判据：HTTP 403 `{"ok":false,"code":"HUMAN_VERIFICATION_REQUIRED"}` ⇒ 注册/登录走 Turnstile 硬校验，无验证码无法继续。
+`adminLogin` 连续错误 → HTTP 429 尝试次数过多 ⇒ 有频控，别盲爆烧次数。
+
+## 三、可复用结论 / 判据汇总
+- `/api/bootstrap` 匿名 200 + 全量 state = 真实存在的暴露面（拿商品线、价格、支付方式、客服号码用于社工/上游通道追查）。
+- `/api/command` 是统一 RPC：方法名清单可从 SPA 前端 JS（grep `command`、`method:`）提取，但**方法名可见 ≠ 可调用**，必须按 §2 实测回显「无权限」才算受控。
+- 双提交 CSRF 完整判据：`X-CSRF-Token`(请求头) == `x-csrf-token`(响应头) 且带 `yk_session` cookie；缺一即被拒。
+
+## 四、失败时的常见原因
+- 拿回 SPA 外壳 HTML 而非 JSON：被本地代理/fake-ip 劫持 → 加 `--noproxy '*'`。
+- `/api/command` 返回 403 CSRF 相关错误：`X-CSRF-Token` 与响应头不匹配或漏带 `yk_session` cookie（token 是会话绑定的，须同一会话里取）。
+- 直接返回「无权限」：正常现象，说明鉴权健全，不要误判为漏洞。
+- 429：已触发登录频控，停手。
+
+## 五、定性纪律
+本条为**结构泄露/暴露面（low）**，不是可直接利用漏洞：后台强校验 adminId、注册/登录 Turnstile、guest 下单拦截。要继续往资金面走，应转向：后台弱口令（注意 429 频控）、Turnstile 绕过研究、或从 settings 里泄露的支付方式/客服线索追上游支付通道。切勿把「/api/bootstrap 下发 state」写成资金泄露。

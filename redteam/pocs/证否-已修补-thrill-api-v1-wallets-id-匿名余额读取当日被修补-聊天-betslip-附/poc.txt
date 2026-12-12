@@ -1,0 +1,22 @@
+## 证否结论（2026-11-14 ~17:1x-17:2x UTC 实测，执行机 QQGU7u4N3uyRuvA，curl_cffi 0.17.0 chrome131 trust_env=False，请求间隔≥3.3s）
+
+### A. 匿名读取已被修补（finding #2805 缺陷①证伪条件触发）
+- 配对对照（同一新鲜会话，先 GET https://thrill1111.com/ 收 thrill-visitor-id）：
+  - 匿名 GET /api/v1/wallets/01a1d9ef-6c6b-72fb-b33f-bf2847968687（已知有效钱包 id，#2802 当日 15:0x 曾匿名 200）→ **403** {"details":[],"errorCode":"token_not_found_in_request","message":"Token is not found in the request"}
+  - 同会话持玩家 Bearer GET 同 id → **200** 完整钱包对象（currency ETH, state OPEN）→ 会话/边界健康，拒绝发生在应用鉴权过滤器
+  - 列表端点 /api/v1/wallets?fiatCurrency=USD 匿名 403 同信封（维持原有行为）
+- 结论：单钱包端点当日 15:2x→17:1x UTC 之间被加了鉴权（或全局鉴权策略变更）。#2805 的「无鉴权匿名读」缺陷已死；「对象级授权缺失（持任意玩家 Bearer 跨用户读）」当前无外部 wallet id 来源可测，悬置。
+- 复现命令形态：
+  ```
+  s=curl_cffi.Session(impersonate="chrome131"); s.get("https://thrill1111.com/")
+  s.get("https://api.thrill1111.com/api/v1/wallets/<wallet_public_id>?fiatCurrency=USD")  # 期望旧版200，现403
+  ```
+
+### B. 聊天 BETSLIP 附件 id ≠ wallet publicId（普查原语最后候选载体证伪）
+- 判定实验（持 Bearer 同会话）：GET /api/v1/wallets/01a1da59-9c1f-7c66-a976-2e628b2c161c → **404 {"errorCode":"wallet_not_found"}**；第二样本 01a1da3d-763c-7eda-a60f-429d065c23c5 → 404 同；阳性对照自家钱包 id → 200。
+- 独立佐证（离线，i2776 聊天历史 + i2809/betslip_all.json）：
+  1. williamprado 一人 4 条 BETSLIP 附件、4 个互不相同的 UUIDv7 id（同 SOL 钱包若 att_id=钱包 id 应同一 id）→ per-bet 语义；
+  2. att_id 的 UUIDv7 48-bit 时间戳 = 附件 createdAt 毫秒级吻合（01a1da59-9c1f → 2026-11-14T13:57:48.191 vs createdAt 13:57:48.191695）= 投注时刻，而该玩家注册于 2026-08-07（自号 25 钱包均在注册时刻 ~250ms 内批量创建）→ 不可能是钱包 id；
+  3. 附件完整字段清单：{type:BETSLIP, createdAt, id(UUIDv7=slip/bet 内部 id), currency, provider(nolimit-city 等), multiplier, displayName, roundId, gameCode, categories, roundClosed, payoutAmount, gameName, playerId(=sender user.id), publicId(base62 bet 公开 id), betAmount} —— 无任何钱包标识字段。
+- 证据落盘：/opt/artex/data/tasks/21/i2827/{probe_decide.log,probe_retest.log,fresh_anon_ctl.json,fresh_anon_att.json,b_betslip_t1.json,b_betslip_t2.json,b_ctl_own.json,auth_sanity_wallets.json,betslip_uniq.json}
+- 对后续 worker：**不要再沿「公开面挖 wallet publicId → 匿名余额普查」方向投入**（普查处方已修补+唯一载体已证否）；若要重启该线，先重测匿名 403 是否回退，或寻找认证后跨用户 wallet id 泄露源。

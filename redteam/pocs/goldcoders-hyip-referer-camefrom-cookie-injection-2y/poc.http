@@ -1,0 +1,62 @@
+# Referer → CameFrom Cookie 注入复现（实测请求/响应摘要）
+
+# 1) 外部 Referer：写入 2 年持久 Cookie（仅 secure）
+GET /?a=login HTTP/2
+Host: <TARGET>
+User-Agent: Mozilla/5.0
+Referer: https://zzq-probe.example/x
+=>
+HTTP/2 200
+set-cookie: CameFrom=https%3A%2F%2Fzzq-probe.example%2Fx; expires=Mon, 05-Nov-2046 16:51:42 GMT; Max-Age=630720000; secure
+set-cookie: PHPSESSID=...; path=/; domain=<TARGET>; HttpOnly; secure
+# 注意：PHPSESSID 带 HttpOnly，CameFrom 不带 → 不是全局配置，是单独下发
+
+# 2) 同源 Referer：不下发 CameFrom（走删除/不写分支）
+GET /?a=login HTTP/2
+Host: <TARGET>
+Referer: https://<TARGET>/?a=logout
+=>
+HTTP/2 200
+set-cookie: PHPSESSID=...; path=/; domain=<TARGET>; HttpOnly; secure
+# 无 CameFrom 头
+
+# 3) scheme-relative 未过滤
+GET /?a=login HTTP/2
+Host: <TARGET>
+Referer: //zzq-probe.example/p
+=>
+set-cookie: CameFrom=%2F%2Fzzq-probe.example%2Fp; expires=Mon, 05-Nov-2046 16:52:57 GMT; Max-Age=630720000; secure
+
+# 4) 元字符原样 URL 编码落盘
+GET /?a=login HTTP/2
+Host: <TARGET>
+Referer: https://evil.example/"><script>alert(1)</script>
+=>
+set-cookie: CameFrom=https%3A%2F%2Fevil.example%2F%22%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E; Max-Age=630720000
+
+# 5) 读回侧：未认证路由只删除，不反射、不参与跳转
+GET /?a=login HTTP/2
+Host: <TARGET>
+Cookie: CameFrom=https%3A%2F%2Fzzq-probe.example%2Fx
+=>
+HTTP/2 200
+set-cookie: CameFrom=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; secure
+# 正文 5597B，归一化 md5 78e077eba3e53b25f66e2343ef4ccdea，与无 Cookie 基线一致
+
+# 6) 登录失败跳转不受影响
+POST /?a=login HTTP/2
+Host: <TARGET>
+Content-Type: application/x-www-form-urlencoded
+Cookie: CameFrom=https%3A%2F%2Fzzq-probe.example%2Fx
+
+a=do_login&username=zzq_no_such_918273&password=<REDACTED>
+=>
+HTTP/2 302
+location: ?a=login&say=invalid_login&e=&username=zzq_no_such_918273
+set-cookie: CameFrom=deleted; Max-Age=0
+# Location 与「无 Cookie / 本地路径 Cookie」三种形态逐字相同
+
+# 7) 其它路由同样触发写入
+GET /?a=logout        + 外部 Referer → 下发一次 CameFrom
+GET /?a=user_notices  + 外部 Referer → 下发一次 CameFrom
+# 所有响应正文 grep "CameFrom" 零命中（无反射）

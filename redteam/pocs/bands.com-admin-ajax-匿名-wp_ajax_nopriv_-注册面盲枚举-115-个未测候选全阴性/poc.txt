@@ -1,0 +1,25 @@
+# 判据矩阵（匿名，WP 7.1.4 + nginx + WP VIP）
+| 响应 | 含义 |
+|---|---|
+| HTTP 400 / size=1 / body "0" (md5 cfcd208495d565ef66e7dff9f98764da) | action 未注册（wp_ajax_nopriv_* 不存在） |
+| HTTP 200 / size=0 | handler 注册但输出空 |
+| HTTP 200 / 任意非"0" | 进入业务分支 |
+| HTTP 403 / "-1" | handler 注册，check_ajax_referer 拦截 |
+| HTTP 500 / "critical error" | handler 注册，上下文缺依赖（如 $wp_customize 为 null） |
+
+# 本批 115 候选（全阴性）
+bands_* 18（get_video/like/unlike/favorite/add_favorite/remove_favorite/watchlist/get_watchlist/search/load_more/vote/rate/follow/save_preference/get_playlist/share/report/newsletter_signup）
+hpod_* 13（get_history/get_watchlist/get_progress/save_progress/add_watchlist/add_history/get_video/like/rate/search/load_more/report_video/get_playlist）
+hpv_* 9（get_video/load_more/search/get_views/toggle_like/get_related/save_preference/track_view/get_embed）
+jetpack_* 14、grunion_* 4、parsely_* 6、two_factor_* 9、vip_/wpvip_* 6、wp 核心候选 10、wpseo_/yoast_* 6、vimeo_/ott_* 8、akismet_* 4、sumerian_* 4、其他 4
+结果：113×400/1B "0"；wpvip_get_notices、wpseo_indexnow 首轮 TLS 000，复核均 400/1B "0"。
+
+# 阳性对照（同批，证明判据有效且无 WAF 统一拦截）
+heartbeat → 200/48B {"wp-auth-check":false,"server_time":...}
+hpv_increment_view_count → 200/21B "Security check failed"
+bands_subscribe → 200/68B {"success":false,"data":{"message":"Security verification failed."}}
+grunion-contact-form → 500/137B <div class="form-error">...
+videopress-get-playback-jwt → 200/50B {"success":false,"data":{"message":"need a guid"}}
+
+# 结论
+本波次新增匿名可达 wp_ajax_nopriv_* handler = 0；未发现可写库/读他人数据/回显输入的匿名参数面。

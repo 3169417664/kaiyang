@@ -1,0 +1,1 @@
+脚本: /opt/artex/data/tasks/6/i24724/probe_matrix.py + probe2.py（Windows/Git Bash 下用 /opt/artex/data/tools/python313/bin/python3 运行）。核心：ssl CERT_NONE，minimum/maximum_version 锁版本；TLS1.1 需 ctx.set_ciphers("DEFAULT@SECLEVEL=0:ALL")；裸 socket + TCP_NODELAY；每组独立连接间隔 ≈0.55s。

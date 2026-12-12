@@ -1,0 +1,1 @@
+GET https://api.stripe.com/v1/account -u sk_live_...: → 200 {"id":"acct_1SOMjVFSGfEZv8rV","business_profile":{"name":"0ne Inc"},"charges_enabled":true,"payouts_enabled":true,"country":"CA"}；/v1/customers?limit=5 → 200 has_more:true 返回真实客户姓名+邮箱；/v1/payment_intents?limit=100 → 200 返回 type=one_purchase 的 purchase_id/supabase_user_id/total_cents 元数据

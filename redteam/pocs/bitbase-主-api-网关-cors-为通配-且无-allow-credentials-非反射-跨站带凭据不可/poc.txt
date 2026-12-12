@@ -1,0 +1,11 @@
+判定命令：
+curl -sS -o /dev/null -D - -H 'Origin: https://attacker.test' https://www.bitbase.com/exapi/user/public/feedback/my
+→ HTTP/2 200；access-control-allow-origin: *；无 access-control-allow-credentials
+
+curl -sS -o /dev/null -D - -X OPTIONS -H 'Origin: https://attacker.test' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,cookie,client-code' https://www.bitbase.com/acapi/v4/wallet/withdraw
+→ HTTP/2 403；access-control-allow-origin: *；无 Access-Control-Allow-Methods/Headers
+
+阳性对照（不同主机）：
+curl -H 'Origin: https://attacker.test' https://sa.bitbase.com/error → ACAO: https://attacker.test + ACAC: true
+
+结论：主网关（含 EdgeOne 镜像）不具备跨站带凭据读取能力；通配 * 在 fetch credentials:'include' 下被浏览器拒绝。仅 /fapi /dapi 在镜像上有通配 *（公开行情，无凭据）。

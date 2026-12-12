@@ -1,0 +1,98 @@
+# console.zzpk.vip POST /login — username 非 ASCII 触发源站未捕获异常 → CF 520
+
+## 0. 一句话
+同一请求只改 username 一个变量（ASCII → 非 ASCII），响应从 401/2905B 翻成 520/16B 纯文本；
+跨 5 个独立出口、多个 CF 边缘逐字节一致 ⇒ 源站确定性未捕获异常，不是边缘抖动。
+
+## 1. 前置
+- https://console.zzpk.vip 443 可达，Cloudflare 前置（Server: cloudflare，有 CF-RAY）。
+- 零凭据，单次 POST 即可。
+- 固定出口做 A/B；跨出口复核时每个出口都要重做基线（限速/封禁按源 IP 分桶）。
+- 逐发间隔 ≥3s；本机有 TUN/fake-IP/全局代理时 curl 加 --noproxy '*'，python 用 trust_env=False 或自写 socket。
+
+## 2. 请求/响应原件
+
+### 2.1 基线（ASCII username）
+```
+POST /login HTTP/1.1
+Host: console.zzpk.vip
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 40
+Connection: close
+
+username=zzpctrl_ab12&password=wrongpass
+```
+```
+HTTP/1.1 401 Unauthorized
+Content-Type: text/html; charset=utf-8
+Transfer-Encoding: chunked
+Server: cloudflare
+
+<登录页，p.error=账号或密码不正确>
+```
+dechunk 后 2905B，md5 522349c3b0a329e71888df7298a0d9fe。
+
+### 2.2 触发（仅 username 换非 ASCII，percent-encoded UTF-8）
+```
+POST /login HTTP/1.1
+Host: console.zzpk.vip
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 56
+Connection: close
+
+username=%E7%94%A8%E6%88%B7%E5%90%8D&password=wrongpass
+```
+```
+HTTP/1.1 520 <none>
+Content-Type: text/plain; charset=UTF-8
+Content-Length: 16
+Server: cloudflare
+CF-RAY: <任一>
+
+error code: 520
+```
+body 逐字节 `error code: 520\n`，md5 e620ea5e0a...（16B）。
+同族触发值（均可复现）：`😀`、`аdmin`（西里尔 а）、`ＡＤＭＩＮ`（全角）、`%FF%FE`（解码为 U+FFFD）。
+
+### 2.3 负控（非 ASCII 放在 password）
+```
+POST /login HTTP/1.1
+Host: console.zzpk.vip
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 44
+Connection: close
+
+username=zzpctrl_ab12&password=%E5%AF%86%E7%A0%81
+```
+→ 401 / 2905B / md5 522349c3... （与基线逐字节相同），证明触发点在 username 处理路径，而非"通用非 ASCII/编码问题"。
+
+## 3. 判据（四条同时成立）
+1. ASCII 基线稳定 401 + 固定长度与 md5；
+2. 仅改 username 即 520，且 body 为固定 16B `error code: 520\n`；
+3. 跨 ≥3 个独立出口（不同源 IP）+ 多个 CF 边缘（CF-RAY 后缀如 ATL/HKG）逐字节一致；
+4. 负控：password 侧非 ASCII 不触发；其他畸形输入走应用自身兜底（本例原始 0xFF body → 400/2908B 登录页「登录信息格式不正确」）。
+
+## 4. 已试无效 / 负结论（不要重复烧配额）
+- password 侧：非 ASCII、控制字符、CRLF、8KB 超长、重复字段、JSON body、multipart → 全部 401。
+- 520 响应不含 traceback、源码、异常类名、回显，也不改写 Set-Cookie → 不能升级成 info-leak。
+- 未观察到会话/源码/配额重置原语；520 之后限速桶是否重置、限速与异常点谁先返回，未测（预算耗尽）。
+- 因此影响面仅单请求级失败，定 low。
+
+## 5. 复跑建议
+- 控制逐字节：raw socket / http.client 最稳（避免高层库重编码 body），curl 用 `--data` + `--noproxy '*'`。
+- 记录字段：出口 IP、CF-RAY、状态码、dechunk 后长度、md5。
+```
+curl.exe -sk --noproxy '*' -D - -X POST https://console.zzpk.vip/login \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data 'username=%E7%94%A8%E6%88%B7%E5%90%8D&password=wrongpass'
+```
+
+## 6. 常见失败原因
+- 出口已被登录限速打空 → 先回 429（「尝试次数过多，请5分钟后再试」），看不到 520；重做基线或等待窗口。
+- 换了出口但没重做基线 → A/B 不可比。
+- 只在单个出口见到 520 → 无法排除边缘/回源抖动。
+- 客户端把 percent-encoding 改了 → 实际发出去的不是 `%E7%94%A8...`，行为不同。
+
+## 7. 关联
+- 同端点 KB 1058（4次/5分钟限速 check-then-increment 竞态绕过）：限速桶会掩盖本缺陷，排查顺序建议"先看 429，再看 520"。
+- 通用化：CF 前置 + 自研登录（尤其 Python http.server / Node 裸 handler）后台，均可用"单变量 A/B + 多出口 + 逐字节比对"判定异常处理缺陷。

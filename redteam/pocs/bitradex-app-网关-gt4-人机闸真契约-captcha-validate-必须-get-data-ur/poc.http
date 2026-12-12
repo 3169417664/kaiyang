@@ -1,0 +1,8 @@
+GET /v1/app/public/captcha/validate?data=%7B%22pass_token%22%3A%22...%22%2C%22gen_time%22%3A%221794726728%22%2C%22captcha_output%22%3A%22...%22%2C%22captcha_id%22%3A%2235a3b54297bbdda531f711b08f6b2b9c%22%2C%22lot_number%22%3A%22...%22%7D&type=2
+
+Response: {"code":0,"data":{"certificate":"4a8353e7868b478284c8347f527527e4|2","passed":true},"msg":"Success."}
+
+GET /v1/user/fa/getFaCheckItem?faBizType=13&userName=dumu005@yopmail.net&puzzleValidateString=4a8353e7868b478284c8347f527527e4%7C2
+Response: {"code":0,"data":{"faCheckId":"4f2dc0c4f0454164a9721838516afda6","faItems":[{"validateItemType":2,"priority":1},{"msgType":"102","validateItemType":0,"priority":1}],"faLastEnable":false,"email":"du***@yopmail.net"}}
+
+Negative: faBizType=RESET_PASSWD -> 104; fake cert -> 104; no cert -> 104; type=1 -> 502; POST anything -> passed:false or 502.

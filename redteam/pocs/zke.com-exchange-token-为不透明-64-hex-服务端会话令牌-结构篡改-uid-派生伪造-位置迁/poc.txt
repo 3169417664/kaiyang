@@ -1,0 +1,14 @@
+## 判定矩阵（POST /fe-co-api/user/get_user_config body {"contractId":1}）
+- 有效 token -> {"code":"0",...}
+- 无/空 token -> 10002 "User is not logged in"
+- 任意 64hex（含全0、随机、大写、截断、加长、Bearer 前缀、带引号）-> 100106 "User does not exist"
+- Cookie __Secure-saas_v2_access_ttl/__Secure-saas_v2_access/saas/token/... = token -> 10002
+- ?exchange-token= / body token / Authorization: Bearer / X-Token -> 10002
+- md5(uid)、md5(md5(uid))、sha256(uid)、md5(email)、sha256(pw)、hex(uid) -> 均 100106
+- 重复头取第一个；头名大小写不敏感；头尾空白被 HTTP 层裁掉
+- 不绑定 UA/Origin/exchange-client/X-Login-State-Version
+- 同 token 在 m.zke.com、futures.zke.com /fe-ex-api 同样 code 0（会话存储共享）
+
+## 旁支
+- 生产前端 ex-index.js 硬编码回落令牌 "c5fa97c1140aafea1ef1e84b67503d5e0db18d0ca0ff4819a0ca3f24722407df"，当前三入口均失效（10002/100106）。若其它环境/租户该用户存在，可被直接冒用。
+- /fe-ex-api/auth/v2/refresh 需要 refreshToken（带 exchange-token 返回 400 Invalid Arguments），不是令牌续期通道。

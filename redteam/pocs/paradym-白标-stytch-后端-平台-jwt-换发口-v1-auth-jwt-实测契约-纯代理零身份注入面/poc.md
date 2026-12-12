@@ -1,0 +1,10 @@
+【认证面拓扑】
+- GET /v1/auth/jwt?token=<stytch_oauth_token>  ← 唯一换发口。参数名严格为 query token（其他参数名 400 problem+json "Required parameter 'token' is not present."，instance/title 为 Spring problem detail）；仅 GET（POST/PUT 405 "Method 'POST' is not supported."）；无 body 形态。
+- 行为：token 原样转发上游 Stytch authenticate（只接受 OAuth intermediate token），成功后过 player_self_excluded 自排他检查，Set-Cookie token=<自家 RS256 JWT>（响应体可空）。任何非法 token（空/乱串/超长/自家 session JWT/alg=none 变体）统一 401 {"details":[],"errorCode":"provider_get_jwt_error","message":"Cannot get JWT"}，上游错误详情不透传。
+- 身份恒从 token（Stytch authenticate 结果）解析：query/body 加 user_id/publicId/username/userId 等身份字段零参与（结构性：token 校验失败早于身份解析），输入侧无身份注入面。
+- GET /v1/auth/login/google?login_redirect_url=X&signup_redirect_url=X → 200 {"redirectUrl":"https://api.stytch.com/v1/public/oauth/google/start?public_token=..."}（Stytch start 生成器；缺参默认值泄露 http://api.thrill.com:80/v1/auth/jwt，即换发口）。redirect_url 两参数 Thrill 侧零校验，Stytch 侧白名单兜底（no_match_for_provided_oauth_url / query_params_do_not_match / invalid_login_oauth_url）。
+- /v1/auth/login/twitch → 前端代码存活但后端 404（nginx Not Found，已下线）。
+- POST /v1/auth/login/link body {"token":...}（扁平体；payload 嵌套读不到，报 NotNull token）→ 魔法链接 token 同型代理，token 经邮件下发，错误同 provider_get_jwt_error。错误回显控制器签名 AuthController.loginWithMagicLink(MagicLinkRequest, String, String, String)。
+- api.thrill.com 与 api.thrill1111.com 同一后端集群（换发口/provider 口/public token 完全同型）。
+【Stytch 参数】public_token=public-token-live-8e995218-7dd3-4e99-aadd-37ab864b75ba（=JWT aud project-live-e676a2a0-666c-45a2-9da8-70cb3e583af9）；google provider 启用（provider_prompt=select_account, provider_force_verify=true）；合法回调= https://thrill1111.com/auth/callback（前端读 stytch_token_type=oauth&token=&return_url= 后再调换发口）。
+【测试注意】Fastly 挑战仅校验 thrill-visitor-id cookie 存在性（curl_cffi chrome131 trust_env=False 直连即可）；换发口测与登录/资金面共用 visitor 会话。

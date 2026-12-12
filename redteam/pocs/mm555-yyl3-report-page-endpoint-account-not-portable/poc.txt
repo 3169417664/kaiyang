@@ -1,0 +1,18 @@
+## 前置
+- 能同时过 CF 与源站 geo 的出口：CliProxy TW 住宅网关（本机 US 直连过 CF 后仍被源站 geo 403「访问地区受限(US)」；CF 破解用 playwright cf_solve_v3 真实坐标点 turnstile 拿 cf_clearance，但 geo 层仍拦，必须换 TW 出口）。
+- 已知该线有效会员账号 + MFA TOTP 种子（或免 MFA 序列）。
+
+## 定位到的路由/接口
+- 报表查询页：GET /BettingList/HistoryBetList（未登录 302 → /?ReturnUrl=…；登录后 200/5245，含 date_start/date_end 表单、betDetailUrl=/BettingList/BetDetail）。
+- 数据接口：POST /BettingList/HistoryBetLists {startDate,endDate,lotteryType,rows}（GET 405 = POST-only；取自 pagerscript.min.js queryMemberHistory）。
+- 返回结构：{"State":1,"data":[{"betList":[…],"sum":{BettingAmount,EffectAmount,ReturnAmount,earnOdds,Result,count}}]}（按日聚合已结算注单）。
+
+## 关键判定
+1) 账号跨线路不通用：同凭据 mp555/As123123q1+TOTP 在 9299967204-xy8 回 State:1,ValidType:1 登录成功（协议正确对照），在 yyl3 一律 {"State":-1,"Msg":"用户名或密码不正确!","Key":"01"}——独立租户独立账号库。打某线路报表必须先拿到该线路自己的账号。
+2) 接口会话自读无 IDOR：POST 时加 account=zzz_noexist_999 / account=admin 响应 148B 逐字节相同（account 参数被忽略）；未登录 POST → 200/7974 登录页（鉴权门有效）。
+
+## 失败常见原因
+- US 出口直接打 → 源站 geo 403 地区受限，别死磕 CF，先换 TW 住宅出口。
+- 报表为空 ≠ 接口坏：账号无已结算注单时 sum 全 0.0。
+- 登录失败 Key:01 = 账号或口令不在线路库，不是验证码/MFA 问题。
+- 证伪：若真实报表账号登录后 HistoryBetLists 能按 account 返回他人数据或存在非会话作用域的写入/重结算入口，则本判定重开。

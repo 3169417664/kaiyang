@@ -1,0 +1,38 @@
+# quantapay 在 buycard.vip 的 checkout 执行层未入 available_gateways
+
+## 判决
+
+成因是 (a) 而不是 (b)：quantapay **没有进入** `WC()->payment_gateways->get_available_payment_gateways()` 返回的数组，命中的是 `WC_Checkout::process_checkout()` 里 `!isset($available_gateways[$payment_method])` 那条通用 early-return。**「quantapay 缺专属契约字段」这个假设没有成立条件**：页面侧它压根没有字段，执行侧补什么字段都不改变响应。
+
+## 矩阵（同一匿名会话 / 同一车 items=1 total=2 / 同一 process-checkout-nonce）
+
+| # | payment_method | 附加变量 | HTTP | 字节 | sha256-16 |
+|---|---|---|---|---|---|
+| A | buycard_payermax | human_context | 200 | 190 | 920d689350a87ff9 |
+| B | quantapay | human_context | 200 | 149 | b7aaacf56ca50efd |
+| D | quantapay | human_context 同位显式 | 200 | 149 | b7aaacf56ca50efd |
+| E | quantapay | human_context=空 | 200 | 149 | b7aaacf56ca50efd |
+| F | quantapay | +buycard_pc_device_id/payload | 200 | 149 | b7aaacf56ca50efd |
+| G | **zzz_nonexistent** | human_context | 200 | 149 | **b7aaacf56ca50efd** |
+| H | **(空串)** | human_context | 200 | 149 | **b7aaacf56ca50efd** |
+| I | quantapay | createaccount=1 | 200 | 258 | d7d4d75531d61e61 |
+| J | buycard_payermax | createaccount=1 | 200 | 288 | b9def8125c3e55eb |
+
+B=D=E=F=G=H 六变体 sha256 完全相同 ⇒ quantapay 与「根本不存在的网关名」在字节层不可区分。
+
+## 离线佐证（零发包）
+
+- `ck.html`（匿名 /checkout/，200/91304B）中 `<div class="payment_box payment_method_quantapay"><p>BTC · ETH · USDT · USDC · BNB — plus 30+ other cryptocurrencies.</p></div>`：纯文案，**零 hidden / 零 token / 零 input**。
+- 页面 33 个 `<script src>` 中**零个**指向 `quantapay-payment`；插件仅被引用为 5 张汇率图标 png。支付插件在 checkout 页没有前端脚本。
+- 登录态 `ckL.html`（251407B）中 `id="payment_method_` 计数 = **0**，`type="radio"` 输入 = **0**，quantapay 出现 0 次 —— 登录态页面根本没有网关 radio。
+
+## 附带判据（可复用）
+
+1. `I` 与 `J` 的差值是新的身份闸判据：同一 `createaccount=1` 分支下，payermax 比 quantapay 多一条 `Please sign in or create an account before using this payment method.`（buycard 自研 identityGateways 产出）⇒ 该站 identityGateway 白名单里挂了 payermax、没有 qua​ntapay。
+2. `POST /?wc-ajax=checkout` 通道在匿名 + 无 token 下稳定 520（CF 源站 unknown error，ray 级），`admin-ajax.php?action=woocommerce_checkout` 是唯一可用的 legacy 建单通道。
+
+## 证伪条件
+
+1. 补任一字段后 quantapay 的响应字节发生变化（则「未入表」判断错）；
+2. `payment_method=zzz_nonexistent` 与 `payment_method=quantapay` 的响应 sha256 出现差异；
+3. 页面重新出现 quantapay 专属 hidden input 或 quantapay-payment 的 JS 被 enqueue。

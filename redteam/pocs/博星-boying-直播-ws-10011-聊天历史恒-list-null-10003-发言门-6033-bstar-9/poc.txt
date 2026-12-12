@@ -1,0 +1,7 @@
+握手：wss://<vhost>/stream/ws/v1/handshake?clientType=web&siteId=<siteId>
+帧：{"siteId":"9037","seq":"<uuid>","msgFlag":0,"name":"<member>","roomId":"9037_<matchId>","msgId":N,"msgData":{...}}
+- 10001 登录：msgData={token:<X-API-TOKEN>, body:<JSON.stringify(jwt)>}，jwt 来自 POST /site/api/v1/user/member/jwt 的 data。
+- 10002 joinRoom：msgData={rid:"<matchId>"} → 6000；服务端下发 10008 进场广播 {category:3, effectStatus:1, memberId, msg:"进入聊天室", nickname:"24***42", vip:0}。
+- 10003 发言：msgData={msg:"..."} → 会员 vip=0 时 6033 未达到发言要求（未登录取 6001）。
+- 10011 历史：msgData={rid, pageNum:1, pageSize:10, category:1, categoryType:1, beginTime:"yyyy-MM-dd HH:mm:ss", endTime:"..."} → 恒 {total:1, list:null, totalPage:1}；未 join 回 6037；2s 间隔连续发即 6049 频控。
+- 10001 响应的 esIndexName 跟随握手 siteId（9036 → chat_msg_9036_2026_11），同一 9037 会员 token/JWT 可在 9036 握手登录并加入 9036_<matchId> 房间，但读不到他人内容。

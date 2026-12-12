@@ -1,0 +1,12 @@
+# 出款链路还原（2026-11-14 实测，任务#21 finding#2722）
+前提：curl_cffi chrome131 + 先 GET https://thrill1111.com/ 收 thrill-visitor-id（复用 KB 5175 配方）。
+1. POST /v1/auth/register {"email","password"}（只放这两字段，多 username 会 WAF 403）→ 200
+2. POST /v2/auth/login → 200 Set-Cookie token=Stytch JWT（RS256, kid=jwk-live-daffe300, aud=project-live-e676a2a0, role=PLAYER, 30 天）
+3. GET /api/v1/wallets?fiatCurrency=USD → 200 列出 crypto 钱包（ETH/BTC/LTC…）fiatBalance
+4. 出款两步流（前端 chunks_DvmfqQ2b.js 还原）：
+   - 第一步 POST /fiat/v1/players/self/withdrawals {"amount":N,"currency":"USD"} → {id}
+     前置硬卡点（实测 400 request_body_not_valid）：① fiat wallet 不存在（"Wallet does not exist for <publicId> USD"）② kyc_level_1_required
+   - 第二步 POST /fiat/v1/players/self/withdrawals/{id} {"otp":...,"uiTheme":...} → {id, url, authToken} —— Praxis Cashier 托管页（出款真正落地通道）
+5. 入金通道：SWAPPED / moonpay / banxa / transfi；提现同法（method consistency）
+6. 附加攻击面：/api/v2/moderation/*（review_queue/submit_action/flag/mute/unmute/configs/moderation_rules，疑似管理面，未验证权限）
+状态：资金到账未成功——卡在 fiat wallet 创建入口 + KYC1 提交流程未找到；下一步接管有余额账号或找钱包创建/KYC 接口。

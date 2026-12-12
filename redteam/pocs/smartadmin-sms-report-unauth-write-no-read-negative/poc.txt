@@ -1,0 +1,11 @@
+## 结论
+短信监控上报接口 /api/sms/report 缺失鉴权（匿名可写），但**不足以形成可利用链**：
+- 前端 js/sms-api-*.js 只定义 /sms/query（登录读）、/sms/report（匿写）、/sms/exportExcel（登录导出）。
+- 匿名枚举 /api/sms/{list,page,latest,detail,get,info,count,devices,device/list,device,export,download,statistics,stat,all,data,records,report/list} 全部 code=10001（端点不存在）；/api/sms/query、/api/sms/exportExcel、/api/monitor/{sms/latest,accounts,sms/reparse,sms/list,sms} 均 code=30007（需登录 / 请输入监控密码）。
+- 字段：仅 deviceIdentifier 必填；content 可空、phoneNumber/type/rawInfo/createTime 任意均成功；重复提交不去重、无错误 oracle；参数化写入无 SQLi。
+- 无回读、无会话、无凭据，未发现其与 payin 订单自动确认/出金状态的可观测耦合。
+
+## 打法（同类目标复用）
+1) 先抓 sms-api/sms-list/sms-monitor 三个 chunk，确认端点全集与字段语义（type=otp|transaction|unknown|blocked）。
+2) 立即枚举匿名读路径与 /api/monitor/*；读被登录/监控密码挡住时，本漏洞只按“数据伪造/污染”定级，不要浪费时间尝试“伪造到账短信→资金”。
+3) 若确有订单状态读取面（订单号/金额可见），才评估伪造到账短信对自动对账的影响；否则不做无目标注入，避免触发生产状态变更。

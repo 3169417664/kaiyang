@@ -1,0 +1,26 @@
+# math_swap star 接口提权面证否
+
+接口：`POST /api/v1/math_swap/{chain_type}/{chain_id}/{address}/star`、`GET .../star_list`
+后端：nginx/1.20.1 + X-Powered-By: PHP/7.4.0；X-Ratelimit-Limit: 60；响应无 Set-Cookie。
+
+## 实测结果（2026-11-10，task#235 finding#191）
+
+| 尝试 | 回显 | 结论 |
+|---|---|---|
+| POST 附加 name=<img onerror>、symbol=XSS、logo=javascript:、balance=999999 | data.success=true，但 star_list 仍回显注册表原文 | 字段被丢弃，无存储型 XSS |
+| token_address[]=0xf218...（PHP 数组） | 400 {"message":"strtolower() expects parameter 1 to be string, array given"} | 仅类型错误，无堆栈/路径 |
+| token_address=...%27 | {"message":"Invalid parameters."} | 无 SQL 报错 |
+| address=0xfeedface%27 | 200 {"data":[]}（不同于完整地址的桶） | 字面 key，无注入 |
+| address=..%2f..%2fetc%2fpasswd | 400 {"data":{},"code":-1} | 路由拒绝穿越 |
+| address=%252e%252e%252f... | 200 空桶 | 双重编码当字面 key |
+| address=%00 | 连接中断（HTTP 000） | 无回显 |
+| chain_id=56%27 / 56 and 1=1 | Invalid parameters | 无注入 |
+| chain_type=evm%27 | 与 evm 同桶 | chain_type 不参与收藏桶键 |
+| address=1/admin/0/user | 均 {"data":[]} | 桶仅按钱包地址命名空间 |
+| address 大写 | 与同一小写地址同桶 | strtolower 归一 |
+
+同家族 `GET .../search?query=` 的 `MATH'` 与 `MATH' AND '1'='1` 均返回 `{"data":null}`，无 SQL 报错。
+
+## 结论
+
+star 接口只维护“地址 → 收藏代币”映射；无文件写/上传/命令执行/模板/反序列化面，服务端不签发会话、不返回他人私有数据。不能由此拿服务器权限、导出用户数据、改余额或提交提现。影响上限：任意地址收藏列表被任意增删（UI 完整性/社工面），severity low。

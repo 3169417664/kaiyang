@@ -1,0 +1,9 @@
+目标组件：Arcane Docker 管理平台 v1.18.1（Go 后端 + SvelteKit 前端）。
+缺陷：GET /api/app-images/logo 的 color query 参数（OpenAPI Security=[]，未认证）被 strings.ReplaceAll 原样拼进内嵌 logo.svg 的 <style> 块，无转义。
+测试 payload：color=red}</style><script>alert(1)</script><style>.a{
+响应：200，Content-Type: image/svg+xml，无 CSP / X-Content-Type-Options / Content-Disposition；body 含完整 <script>alert(1)</script>。
+触发限制（实测）：
+- frontend getApplicationLogo() 仅被 sidebar-logo.svelte、(auth)/login/+page.svelte、version-info-dialog.svelte 以 <img src> 使用；SVG 作为图片加载时脚本不执行。
+- accentColor 是持久化设置，PUT /api/environments/0/settings 未授权 401，无法由外向内写入触发存储型。
+- 只能由已登录管理员以顶层文档打开恶意 URL 才执行脚本；/login?redirect= 仅校验 startsWith('/')&&!startsWith('//')，可把 /login?redirect=/api/app-images/logo?color=<payload> 伪装成登录链接，已登录 admin 打开后客户端 redirect(302) 到同源 SVG。
+结论：未认证注入成立，但自动化黑盒场景若拿不到管理员会话/无法投递链接，则不能转化为权限；不要把它当可直接 getshell 的入口。

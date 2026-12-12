@@ -1,0 +1,26 @@
+# Element CMS 写 handler 的目标身份不可篡改（跨账号 IDOR 已证否）
+
+## 契约（/dist/js/money_user.js.map -> client_js/shared/pages/money_user/index.js）
+- apiRoot='/user/api/'；全 POST + application/json；身份仅靠 Cookie __mut（URL 编码双引号包裹的 HS256 JWT），__mub 非必需
+- change_password body 仅 {"oldPassword","newPassword"}
+- edit body 仅 {"firstName","lastName"}（服务端必填校验文案 "First Name and Last Name are required."）
+
+## 矩阵（A=chk454a/jJrEzL，B=q1794439238/xgDq1N）
+edit：body 加 uid=B / email=B / uid+email / 不存在 uid=ZZZZZZ → 全部 success 且 data 恒 email=A、uid=A，写入落在 A（带不存在 uid 也落 A）=> body 目标字段被完全忽略
+change_password：
+- old=错 → fail "password is invalid"
+- old=A 的正确口令（同值 new） → success "Password updated successfully."
+- uid=B+email=B+**B 的正确口令** → fail（目标仍是 A，拿 B 的口令比对 A）
+- uid=B+**A 的正确口令** → success  ← 铁证：身份来自 token
+- user{uid,email}=B / user_id=id=B / 仅 email=B → 全 fail
+反向 B 会话 body 指向 A：edit 落 B；change_password 用 A 的旧口令 → fail
+事后 A、B 均能用原口令 signin，无跨账号改动。
+
+## 结论
+edit / change_password 的目标身份取自 __mut JWT payload 的 basic.uid/email，只验签（与 signout 后仍可写一致），body 的任何 uid/email/user/user_id 不参与定位。跨账号 IDOR 阴性。
+
+## 复用提示
+- 判据设计要点：把 newPassword 设为与 oldPassword 同值，任何"success"都不会真改口令，可无损区分"目标是 token 还是 body"。
+- 双账号对照口令：A=chk454a@example.com/Chk454Aa!x9、B=q1794439238@example.com/Str0ng!Pass2024（example.com 探针，勿再重复建号）
+- /user/api/signup 路由不存在（302→/_404/）；signup_active 服务端强制 captcha；secure.money.com /challenge/homebuyer/sign-up 建号通道当前被 Cloudflare managed challenge（403 cf-mitigated: challenge）
+- 重开条件：出现接受 email/uid 的其它写 handler（profile 更新、SSO 绑定、CMS 导入）时优先复测同矩阵

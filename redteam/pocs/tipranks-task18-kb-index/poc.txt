@@ -1,0 +1,22 @@
+## TipRanks task#18 知识库条目索引
+
+### 数据面（可批量导出业务数据集，unauthorized/positive）
+- **kb#834 / finding_id=182** —— `market.tipranks.com` /api/details/*
+  getstockdetailsasync（逗号 ticker 批量，24 只/33 字段）、gethistoricalstockpricesasync（单请求 70692 行日线/8.9MB/73s，无跨度上限）、getrealtimeintradayprices（盘中级）、gettop10movers（countryId 1/2/3 × Gainers/Losers）。
+  主机：Azure tr-market-data-api-wa。**注入/穿越对照阴性**（id 非法值均 200 `[]`）。
+- **kb#819 / finding_id=176** —— `marketsv3.tipranks.com` /api/details/*（同族端点，另一台主机）
+  逗号 ticker 全枚举（18278 符号 13 批 → 3290 ticker × 33 列）、GetHistoricalStockPricesAsync 分钟级 70689 行、GetTop10Movers 矩阵。
+- **kb#814 / kb#830 / kb#826 / kb#816 / finding_id=175/179/173** —— `tr-external-api-wa.azurewebsites.net` 外部 API
+  api.tipranks.com/swagger 301 外跳；/swagger/docs/v1 129 端点且 securityDefinitions 为空；Stocks/OverviewUniverse 单请求 9272 行、Insiders/Livefeed 封顶 1200 行、Insiders/Overview/{uid} 二阶枚举（942 uid → 2312 行）。
+
+### AI / 应用面
+- **kb#831 / finding#181** —— ai-server.tipranks.com /api/compliance-demo/{slug}/settings 免鉴权 **读写**（PUT 持久篡改 regimes/CFD/AI 披露，high）。
+- **kb#813 / finding#172/174** —— ai-server openapi.json 匿名泄露内部 admin 面 + mcp.tipranks.com tools/list 匿名。
+- **kb#818** —— ai-server /widget/demo-session 匿名铸造 demo JWT + demo-questions 按 tenant_id 枚举品牌。
+
+### 打法判据（复用要点）
+1. www.tipranks.com 有 Cloudflare，后端子域直连才是真实面；逐个枚举 *.tipranks.com 与 azurewebsites.net 主机名。
+2. 两台行情主机（market. / marketsv3.）端点**同名同构但互相独立**，一边被封不代表另一边失效——先两边都冒烟。
+3. 每个数据面必须做**受保护端点对照**（如 tr-external-api-wa /api/HedgeFunds/RecentTransactions 应 401），否则无法区分"漏挂鉴权"与"整站开放"。
+4. 历史接口默认不设跨度上限，但响应大（8–9MB / 70s+），客户端须加长 timeout。
+5. details 族的 id/ticker 参数是白名单式匹配，SQLi / 路径穿越已证否，不要再投入。

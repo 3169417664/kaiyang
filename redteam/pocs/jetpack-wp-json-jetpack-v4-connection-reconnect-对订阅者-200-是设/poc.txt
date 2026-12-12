@@ -1,0 +1,16 @@
+适用：WordPress + Jetpack 站点，发现 /wp-json/jetpack/v4/connection/reconnect 对低权限用户返回 200。
+
+判据（阴性）：
+1) GET /wp-json/jetpack/v4/connection → isRegistered:true、hasConnectedOwner:true 不变；
+2) GET /wp-json/jetpack/v4/connection/data → connectionOwner 不变，permissions.connect=false、disconnect=false、manage_options=false、connect_user=true；
+3) 响应 status=in_progress 只是「该用户还需完成自己的授权」分支字段；authorizeUrl 的 state=当前用户 id、scope=<角色>:<签名>、secret 为 Secrets::generate('authorize', user_id, 2h) 的按用户短时值（不是 blog_token），_wpnonce 为 wp_create_nonce("jetpack-authorize_{role}_{redirect}")；
+4) admin.php?handler=jetpack-connection-webhooks&action=authorize 带该 nonce→302，去掉 nonce→403，说明 handler 只接受本人生成的 nonce。
+
+源码要点（Automattic/jetpack, projects/packages/connection）：
+- class-rest-connector.php:267 路由；jetpack_reconnect_permission_check → jetpack_reconnect || jetpack_connect_user；
+- class-manager.php:2850-2858 map_meta_cap：jetpack_connect_user → has_connected_owner() ? ['read'] : ['manage_options']；
+- class-rest-connector.php:845-882：非 jetpack_reconnect 用户仅 refresh_user_token(false)；
+- class-manager.php refresh_user_token(false)：拒绝 owner 本人 unlink，仅处理当前用户自己的 user token；
+- class-manager.php get_authorization_url()/authorize()：state 必须等于 current_user_id，is_connection_owner 需 !has_connected_owner() && jetpack_connect。
+
+结论：不构成可利用越权；若要继续打 Jetpack 面，应转向 contact-form feedback 类 REST（CVE-2024-9926 型）或 SSO 回调，而不是 reconnect。

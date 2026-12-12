@@ -1,0 +1,67 @@
+# Express 写接口 reCAPTCHA 未在入口强制 —— 探测与判定模板
+# 目标族：资产站/静态站同源 /api/*（Node/Express），写接口用 PUT/POST + JSON body
+# 本条目实测宿主：static.<bank-domain>（Express，X-Powered-By 暴露）
+
+## 0. 环境
+# - 直连（若挂代理会拿到代理页，造成假 400/403）：curl --noproxy '*'
+# - 统一 UA，请求间隔 >= 2.5s，避免 WAF 统一 429
+export HOST=static.example-bank.com.ar
+export UA='<browser UA>'
+
+## 1. 路由存在性 + body 结构
+curl -sS --noproxy '*' -i -X PUT "https://$HOST/api/casa-cambio-oro/solicitud" \
+  -H "User-Agent: $UA" -H 'Accept: application/json' \
+  -H 'Content-Type: application/json' --data '{}'
+
+# 实测响应（2026-11-09）
+#
+# HTTP/1.1 400 Bad Request
+# X-Powered-By: Express
+# Access-Control-Allow-Origin: *
+# Content-Type: application/json; charset=utf-8
+#
+# {"error":"Es necesario ingresar el elemento solicitud"}
+#
+# 解读：路由真实存在、匿名可达（非 404/405）；body 必须用 {"solicitud":{...}} 包裹。
+
+## 2. 核心验证：body 完全不含 recaptchaToken
+curl -sS --noproxy '*' -i -X PUT "https://$HOST/api/casa-cambio-oro/solicitud" \
+  -H "User-Agent: $UA" -H 'Content-Type: application/json' \
+  --data '{"solicitud":{"empresa":1,"canal":7,"producto":{"moneda":"ZZQ","cantidad":0,"monto":0,"cotizacion":0}}}'
+
+# 实测响应
+#
+# HTTP/1.1 400 Bad Request
+# X-Powered-By: Express
+# Access-Control-Allow-Origin: *
+#
+# {"error":"Es necesario ingresar el id de la solicitud y el checksum"}
+#
+# 解读：请求已被入口放行，进入业务层「字段完整性」校验（要求 idSolicitud + checksum）。
+#       若 captcha 在入口强制，此处应回 captcha 类错误，而不是业务字段错误。
+#       moneda="ZZQ" 等非法值用于让业务层早退，零副作用。
+
+## 3. 同站对照：另一写接口缺 token 时的行为
+curl -sS --noproxy '*' -i -X POST "https://$HOST/api/plazo_fijo/solicitud/crear" \
+  -H "User-Agent: $UA" -H 'Content-Type: application/json' --data '{}'
+
+# 实测响应
+#
+# HTTP/1.1 400 Bad Request
+#
+# {"error":"Captcha token is missing"}
+#
+# 解读：同站服务端确有能力对写接口做 captcha 前置拦截；因此 oro 路径的放行是「漏配/顺序后置」，
+#       而不是「本站根本不做 captcha」。
+
+## 4. 变体矩阵（判别 captcha 字段名是否只是拼写不同）
+# 逐个替换 body 中的 captcha 字段，观察错误文案是否从「业务字段」变为「captcha」：
+#   recaptchaToken / recaptcha / captchaToken / captcha / g-recaptcha-response / token
+# 若换成任一合法字段名后仍回业务字段错误 ⇒ 该路由不消费 captcha 字段。
+# 若回 "invalid captcha"/"captcha token is missing" ⇒ 该路由确实校验，只是字段名不同。
+
+## 5. 结论边界（写报告时必须写明）
+# 成立：未认证请求可越过入口 captcha，直达业务层字段校验 —— 控制缺失。
+# 未成立：未取得 idSolicitud + checksum 对，因此未创建/未读取任何兑换对象，未回显 PII。
+# 想升级严重度：从 SPA bundle 里还原 checksum 生成算法（常为 HMAC/哈希拼接），
+#               或用一笔真实前端流量抓 idSolicitud/checksum 后重放，验证是否可匿名创建申请。

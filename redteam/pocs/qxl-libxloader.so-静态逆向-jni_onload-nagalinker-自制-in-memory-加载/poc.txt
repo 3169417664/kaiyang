@@ -1,0 +1,6 @@
+libxloader.so 结构分析要点（intent 2132，静态，capstone 可行）：
+1) 该库自身只有一个导出 JNI_OnLoad(0x46338)，控制流被平坦化（cmp w8, 0x9c00xxxx 状态机 + 0x46548 分发）。
+2) JNI_OnLoad 逻辑还原：vm→vtable(+0x30=GetEnv) 调 GetEnv(vm,&env,0x10004)；另有自定义 dlsym 类函数(0xe04c) 在句柄([cd000+0x388])查符号 "JNI_OnLoad"(0xb5412) 并以 (vm,NULL) 调用 → libxloader 是 NagaLinker 自制内存链接器，负责解密加载真正业务 .so。
+3) RegisterNatives 以 ldr xN,[xM,#0x6b8]（JNI vtable idx215）出现约 50 处（首个 0xd054、0x4b360 等），native 注册不在 JNI_OnLoad 里，而在解密后的内层 so 完成链接后注册。
+4) 0xb5bd0 有调试格式串 "%lx-%lx %s %lx %s %ld %s"、0xb5bf0 "JNI_GetCreatedJavaVMs"；0xb57c0 起高熵区域为加密载荷；"Bad AOP magic"(0xb5757)、NagaLinker 自标识(0xb5730)。
+5) 结论：纯静态还原 getEncryptKey(1)/NativeNet 鉴权头的堵点是【加密业务 so 的解密+NAOP 映射逻辑】（约 0x4b000-0x53000 链接代码区）；下一步优先 unidbg 模拟 libxloader 加载流程 dump 解密后内层 so，而非直接啃加密 blob。

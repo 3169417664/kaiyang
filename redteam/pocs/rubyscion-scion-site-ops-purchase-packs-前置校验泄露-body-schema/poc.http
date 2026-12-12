@@ -1,0 +1,42 @@
+# /site-ops/purchase-packs 利用验证（封口）
+
+## 环境与前置
+- staging: https://api.staging.rubyscion.tech（build 1.0.0-15608），Site-Domain: player-portal.staging.rubyscion.tech
+- 生产: https://api.production.rubyscion.tech（build 1.0.0-15590），Site-Domain: play.peakplay.com
+- 任意自注册玩家即可：GET /player/session/authconfig?userType=player 取 Firebase apiKey → identitytoolkit accounts:signUp → POST /player/account/register → POST /player/session/open 取 sessionToken
+- 已知真实 siteId: 1f21998c-6dbb-44c9-818a-1fd28ecc0125
+
+## 可复现的回显（staging，2026-11-09）
+```
+GET  /site-ops/purchase-packs                          [无auth]        -> 401 missing authorization header
+GET  /site-ops/purchase-packs                          [Bearer]        -> 403 Invalid permissions
+GET  /site-ops/purchase-packs  site-id: abc             [Bearer]        -> 500 {"code":"P2023","message":"Invalid `prisma.siteConfig.findUnique()` invocation ... invalid length: expected length 32 ... found 3"}
+GET  /site-ops/purchase-packs  site-id: <random uuid>   [Bearer]        -> 400 {"code":"INVALID_SITE","message":"That site does not exist"}
+GET  /site-ops/purchase-packs  site-id: <real siteId>   [Bearer]        -> 403 Invalid permissions
+POST /site-ops/purchase-packs  {}  site-id:<real>       [Bearer]        -> 400 body must have required property 'slug' ×2 + anyOf
+```
+
+## 可枚举出的 POST body schema（逐字段回吐，anyOf 两套）
+```
+slug -> name -> thumbnail -> price -> isActive -> startTime -> endTime
+legacy: coins, emeralds, bonusGoldCoins
+新版  : schemaVersion, primaryItem
+startTime/endTime: format "date-time" 或 null
+```
+
+## 利用验证结果（为什么封口）
+用满足 legacy 分支的完整合法 body 提交：
+```json
+{"slug":"qa-i536","name":"QA","thumbnail":"https://example.com/t.png","price":1,"isActive":true,
+ "startTime":"2026-11-09T00:00:00.000Z","endTime":"2026-11-30T00:00:00.000Z",
+ "coins":100,"emeralds":10,"bonusGoldCoins":0,"bonusEmeralds":0}
+```
+→ `403 {"message":"Invalid permissions","code":"403"}`（schema 已通过，权限墙拒绝，未创建对象）。
+伪造 `x-user-type: operator` / `x-operator: true` / `x-forwarded-user` / `userType=operator` 均无效。
+operator 授权来自数据库账号记录，site-id 仅用于站点查询；无可控键进入 Prisma where/写入路径；玩家购包链 `/player/purchase/intent` 前置 sumsub KYC 硬门。
+
+## 生产边缘坑
+生产 `/site-ops/*` 在 10+ 次快速探测后会触发 awselb/2.0 固定 520 字节 403（4s 间隔、换 UA、本地 mitmproxy 池 GW-05-JP、外部 122.246.4.30:17981 --proxytunnel 均未恢复），同时刻 `/player/*` 仍 200。生产复测需低频（≥10s）或等窗口冷却；app 级回显已在 01:1x 取得，staging 可完整复现同一代码路径。
+
+## 后续不用再试
+该路径/同族的 schema 前置泄露只能拿 schema 与站点存在性，不能越权读写；除非出现新 build 改变授权顺序或拿到真实 operator 会话，否则不要再投入。

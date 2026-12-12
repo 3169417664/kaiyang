@@ -1,0 +1,1 @@
+适用：暴露的 node_exporter（默认 9100，无 TLS/无 basic-auth）。价值=零成本主机画像（OS 精确版本、内核、EC2 实例 ID、内网主机名、容器网卡、挂载点、开机与进程启动时间），可作时间锚（判断业务 200→401 漂移是否源于重启）与云资产关联种子。局限：node_exporter 自身不列进程，未启 systemd/processes 采集器时拿不到 unit 与业务进程命令行；jar/config 路径需另一条通道。

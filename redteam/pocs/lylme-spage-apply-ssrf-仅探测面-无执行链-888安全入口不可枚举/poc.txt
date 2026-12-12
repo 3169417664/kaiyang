@@ -1,0 +1,1 @@
+2026-11-12 复测（hex 绕过变体）：GET /apply/index.php?url=http://0x7f000001:888/ → code=200,title="403 Forbidden"（端口开放，但仅返回 title/charset 等元数据，无响应体回显）；0x7f000001:8888 → code=404 请求失败。结论不变：黑名单三种绕法（域名自指 / IPv4-mapped IPv6 ::ffff:127.0.0.1 / 十六进制 0x7f000001）都只是把这条 SSRF 的探测面打开，回显仅元数据、仅 http/https GET、无 Host/头控制、限频 5次/60s，唯一可达的管理面（888 宝塔安全入口 36^8）不可枚举。要 RCE 必须另走后台凭据/源码泄露链，该 SSRF 本身不构成执行链。

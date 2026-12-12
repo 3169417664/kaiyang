@@ -1,0 +1,1 @@
+POST /functions/v1/one-mailer-portal {"action":"request_sign_in_link","email":"<controlled>"} 无 Authorization/无 captchaToken → HTTP 200 {"ok":true}，随后受控邮箱真实收到 from=zero@0ne.com 主题 "No mailer account for this email — 0ne Mailer" 的邮件；同一请求直连重复即 429 {"retryAfter":877}，换 Tor 出口 IP 后 200；非法/CRLF 邮箱返回 400 email_invalid。

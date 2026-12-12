@@ -1,0 +1,6 @@
+脱壳结论：
+1) assets/A3AEECD8.dex：固定 4 字节密钥 AB 12 34 CD 逐字节循环 XOR；解密后即合法 dex v035，file_size=65160=len(密文)。内容仅为移动安全联盟 OAID SDK（com/bun/miitmdid、heytap、meizu、zui），无 NativeNet/鉴权逻辑。
+2) classes.dex（11MB 明文）= SecShell 壳 loader（com/Install/*、com/Proxy/ACache），字符串表确认真实业务在 maindata/fake_classes + maindata/xXxX.enc（新版 SecShell v2.4+ 资产包格式），APK 内无明文业务 dex。
+3) libA3AEECD8.so = libjdog 加载器（JNI_OnLoad → com/jdog/JLibrary、Utils，makeInMemoryDexElements 注入 dexElements；反 Xposed/Root 检测）。
+4) RN bundle 层加密协议：data=AES-ECB(ts_ms, '8HvTqMh0lu9U7bXTpR1Q7mJZChQtYb1B') b64 URL-safe；sign=md5(data+'dfgd5rd6g2dfgdf3r8df74vxdgse3gr7s5fsd2')；POST form timestamp/appId=17/data/sign。实测 pluto.shurongdai.cn 各 /v1 接口回 {"code":10201,"message":"miss Authentication param"}——签名层被网关接受，缺鉴权参数。
+5) 鉴权参数位置：不在 form（加 uid/token 均仍 10201）、不在 JS 层（bundle 无 token 生成逻辑，登录后由 native 层持有）→ 在 NativeNet native 层拼的请求头。WAF 侧证据：dummy 头值 'abc'/'zz' 触发 403 而 'abcd'/'eyJhbGciOi' 放行，说明拦截与头名/值有相关性但无业务回显差异，无法据此推断鉴权头名。

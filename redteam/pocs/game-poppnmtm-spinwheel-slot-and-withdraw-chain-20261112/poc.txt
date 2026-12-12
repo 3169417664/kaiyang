@@ -1,0 +1,38 @@
+# 转盘时段复测 + 提现链实测（2026-11-12 00:54-01:05 CST，UTC+8）
+
+## 1) 时段维度：状态随时间变，但 info 在线 != 可抽
+- 夜间 00:46/00:49 基线：23/23 户 info=1008「暂无转盘活动」。
+- 00:54 复测：仅 **772287(名都会)** info code=0（daily_spins=1, remaining=1, used_today 有值，
+  activity_id=93e709ec-...，9 个奖品含负权重 -30/-29/-20 与正权重 8:3000 / 28:300 / 38:100 / 18:400），
+  其余 22 户仍 1008；重点户 602668 / 943865 / 957955 仍 1008。
+- 但对 772287 真发 spin：**两次均 code=1008「未满足参与条件: 有效下注期数需达到 25, 当前 0」**，
+  balance/history/transactions/finance/records 全空 → **单号 R=0**。
+  => info 的 remaining=1 与 rules（只写「日充值满500/1500 各+1次」）都不披露后端 25 期闸门；
+  与 957955 的 50000 流水隐门槛同型：**判定可薅必须看 spin 的 1008 文案，不能看 info**。
+
+## 2) 提现链实测（01:00 CST，不在 03:00-10:00 禁提窗口，窗口判定层未被触及）
+- 绑卡：POST /wallet/accounts {"type":"bank",bank_name,account_name,account_number}
+  → **code=4015「该提现方式已停用，请选择其他方式」**（772287 与 923925 同），accounts 仍 []。
+- /wallet/withdraw 与 /finance/withdraw 同一后端校验，顺序为：
+  **金额下限 → 下注期数 ≥3 →（未到达）余额/资金密码/绑卡**
+  - 772287：amount=1/8 → 400「下分金额不能低于10元」；50/99/100 → 400「下注期数不足（0/3期），不能提现」
+  - 923925：amount=100 → 400「下分金额不能低于500元」  ← **金额下限是租户级配置(10 vs 500)**
+  - 错误 fund_password 也先报期数不足 → 资金密码在期数之后校验。
+- 全程 0 提现单；finance/records=[]、wallet/transactions total=0。
+
+## 3) 游客可建号数：不是每租户每日 1 个
+同一出口 IP、同一日：
+- 923925：8 + 3 = **11 连成功**（仍未触 4307）；335352 8/8；120064 8/8。
+- 772287：第 3 次起 4307（当日累计约 3 个）；957955：首个即 4307。
+=> N_min ≥ 11；4307 与该租户当日历史消耗相关，不是 IP 每日硬上限。
+净收益算式：**R×N_min − 提现门槛损耗×k**，代入 R=0、N_min≥11、
+提现需 ≥3 期下注 + 金额下限 10~500 + bank 通道 4015 停用 → 净收益恒 ≤0。
+
+## 复用方法
+- 时段复测：对 `rooms_full.json` 的 23 户逐个建 1 号；遇 4307 时用「虚构房 741852 的游客 token +
+  GET /spinwheel/info?room_code=<目标户>」跨租户读取（info 按 query 取租户，不校验 token 归属）。
+- 判定可薅：info code=0 后必须 POST /spinwheel/spin {} 读 1008 文案（后端真实门槛），
+  不超 daily_spins；未成功即 R=0。
+- 提现：先 GET /wallet/accounts 看通道，再阶梯 amount=1/8/50/99/100 + fund_password ± + account_id。
+- 产物：/opt/artex/data/tasks/33/i18777/{slot_recheck.json,phaseB_772287.json,quota_test.json,phaseC2_923925.json}
+  脚本 recheck.py / phaseB.py / quota_test.py / phaseC2.py（复用 i18645/xclient.py 加密客户端）。

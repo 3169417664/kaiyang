@@ -1,0 +1,43 @@
+# acg-faka 3.8.5 免支付发卡（0 元直发）边界与判否方法
+
+## 漏洞机理（源码，tag 3.8.5）
+文件 app/Service/Bind/Order.php
+- `trade(?User $user, ?UserGroup $userGroup, array $map)`（约 603 行）只读 10 个键：item_id/contact/num/card_id/pay_id/device/password/coupon/race/request_no/sku —— **没有 price/amount/total**，金额由 valuation() 服务端算出并写 $order->amount，客户端传价无效。
+- 约 930 行：
+  ```php
+  if ((float)$order->amount <= 0) {
+      if ((float)$order->amount < 0) throw new JSONException("商品价格配置异常，暂时无法下单，请联系商家");
+      if ($this->commodityHasPositiveValue($lockedCommodity)
+          && (empty($order->coupon_id)
+              || bccomp($this->valuation(...), "0", 2) <= 0)) {
+          throw new JSONException("商品价格配置异常，暂时无法下单，请联系商家");
+      }
+      $order->amount = "0.00"; $order->save();
+      $secret = $this->orderSuccess($order);   // → pullCardForLocal() 取 card.secret 发货
+  }
+  ```
+- `commodityHasPositiveValue(Commodity $commodity)`（约 522 行）判序：
+  1. `factory_price > 0 || shared_id > 0` → true（有成本/货源）
+  2. `price > 0 || user_price > 0` → **true（此处短路）**
+  3. config 的 category / wholesale / category_wholesale 任一数值 > 0 → true
+  4. level_price 每组 amount 或内层同三档 > 0 → true
+  ⇒ 只有当零售价、会员价、全部价格档全为 0 且无成本、非货源时才允许 0 元直发。
+
+## 判否流程（1 发只读即可定）
+```
+curl -sk --noproxy '*' --resolve <host>:443:<origin_ip> \
+  -X POST "https://<host>/user/api/index/commodity" \
+  -H "Referer: https://<host>/" -H "Content-Type: application/x-www-form-urlencoded" \
+  --data "page=1&limit=50"
+```
+逐行看 `price` / `user_price`：
+- 任一商品 price==0 且 user_price==0 → 该商品在 commodityHasPositiveValue 的第 2 关不短路，需再查 config（详情接口不回吐 config，被 SharedPayload::detail 洗掉）与 level_price ⇒ 才值得建单验证（1 单，pay_id 用任一在售通道，判据=响应 data.secret 非空）。
+- 全部 price>0 → **0 元直发在匿名可见数据上不可达，不必建单**。
+
+## 两个必须注意的坑
+1. **列表 total 可能大于返回行数**：`app/Controller/User/Api/Index.php::commodity` 约 184 行会 unset 掉「分类不可见 或 hide==1 且 level_price 无 show=1」的商品，`total` 仍是 SQL 总数。ai-buy.vip 实测 total=21 / 返回 19 行。这 2 条不可见商品是唯一残余盲区（trade() 只校验 status!=1 与分站 sells，**不校验 hide**），拿到它们的 id 需枚举 id 区间或登录态，属另一条链路。
+2. **匿名列表的 price 是原始列**，只有登录用户才会被 valuation() 重算覆盖（同文件约 210 行 if ($user) 分支）。所以匿名视角的 price>0 直接等价于 DB 原始 price>0，判否结论成立。
+
+## 实战记录
+- 目标 ai-buy.vip（源站 189.24.102.64，零 Cookie）→ 200 / 9043B / total=21 / 19 行，price 全 >0（2.5 ~ 66666），19 行 status 全 1、hide 全 0、seckill_status 全 0、has_wholesale 全 false ⇒ 无候选，未建单，未消耗卡。
+- 同日同时刻该站首页 GET / 为 63225B，只挂同样的 19 个 /item/&lt;id&gt;，与接口 19 行一致，可作交叉印证。

@@ -1,0 +1,51 @@
+# dujiaoka + Epusdt 资金链路还原与「回调伪造不可行」判据
+
+## 适用范围 / 判据（先判栈）
+- 前端为独角数卡原版（Laravel + Dcat）：路由 `/buy/{gid}`、`/create-order`、`/bill/{sn}`、`/order-search`、`/detail-order-sn/{sn}`；响应头 `<name>_session` / `XSRF-TOKEN`
+- 支付通道为 Epusdt：`/pay-gateway/pay%2Fepusdt/epusdt/{sn}`、`/pay/epusdt/notify_url`、收银台在独立域（如 `upay.<domain>/pay/checkout-counter/{tid}`）
+- 目标形态：正规品牌礼品卡发卡站（苹果/Amazon/Walmart 等 SKU，库存/价格真实）
+
+## 第①步还原出款链路（全匿名，只读，不付款）
+1. **选 SKU**：`curl -sk 'https://TARGET/buy/50'` → 200，取页面隐藏 `_token`、`gid`、`payway`（Epusdt 例 payway=23）；确认库存与单价，确认下单表单**无验证码字段**。
+2. **匿名下单**：
+ ```
+ curl -sk -i -X POST 'https://TARGET/create-order' \
+ -d '_token=<token>' -d 'gid=50' -d 'email=test@example.com' -d 'by_amount=1' -d 'payway=23'
+ ```
+ 判据：302 → `Location: /bill/<SN>`（假邮箱亦成功 = 匿名下单链成立，无图形验证码门禁）→ business-logic 缺陷成立。
+3. **进入收银链**（follow 重定向）：
+ ```
+ curl -sk -L 'https://TARGET/pay-gateway/pay%252Fepusdt/epusdt/<SN>'
+ ```
+ 期望链：`/pay-gateway/...` → `/pay/epusdt/epusdt/{sn}` → 302 `https://upay.<domain>/pay/checkout-counter/{tid}` (200)。
+4. **判收银台类型**（决定有无伪造面）：
+ - Epusdt 静态地址收银（本例）：页面只展示固定收款地址（本例 TRON `TB52n5z1...`）+ 金额，无「提交交易哈希」按钮
+ - 枚举精简部署面：`GET upay.../pay/check-status/{tid}` → `{"status":1}`；`POST /pay/submit-tx-hash/{tid}`、`GET /pay/checkout-counter-resp` → **Not Found** 即精简部署，客户端无改单面
+5. **限额/风控/对账**：前端仅能观察到 by_amount 自由下单（金额由库存与单价算），日限额、单笔限额、风控规则通常只在后台/Dcat Admin 可见；匿名面取不到时报「未获取到，需后台」，不要臆造。
+
+## 第②步凭证
+- 本链路无「代付/提现/下发」出口：dujiaoka 是收单侧发卡站，资金方向是买家→商户，站点本身不发起对外付款
+- 商户号/签名密钥只在后台 `/admin/pay`、`.env`（EPUSDT_KEY 等）可见；匿名面没有凭证面
+- 已有会话/后台弱口令是另一路线（见 id=567 admin/admin888 类）；本目标未取得后台
+
+## 第③步伪造回调置单（核心证否）
+```
+curl -sk -X POST 'https://TARGET/pay/epusdt/notify_url' \
+ -d 'order_id=<SN>' -d 'status=2' -d 'trade_id=deadbeef' -d 'amount=60' -d 'signature=deadbeef'
+# → 200 "fail"
+curl -sk 'https://TARGET/check-order-status/<SN>'
+# → {"msg":"wait....","code":400000} （订单仍待支付）
+```
+判据：伪造签名一律返回 `fail`、订单状态恒 `wait....` → Epusdt 回调为强验签（签名串含 Epusdt 私有 token/密钥），**无密钥不可伪造**；伪造回调置单「已完成」原理性不通。
+
+## 结论（资金面）
+- 成立：匿名无验证码下单链（business-logic）+ 收银链完整可达 + 查单链无归属校验 IDOR（见 id=588，省略 search_pwd 枚举 + /detail-order-sn 存在性 5528B/3283B oracle）
+- 不成立：伪造回调置已完成；站点无代付/提现下发出口
+- **唯一发卡/到账路径 = 真实链上付款**。不实际付款则「资金实际到账」不可达 → 如实记「未成功」，卡点写明「Epusdt 静态地址 + 回调强验签，无密钥/无后台，需真实链上付款」。
+
+## 失败常见原因
+- 419：POST 未带 `/buy/{gid}` 或 `/order-search` 同源 session cookie，_token 与 cookie 不同源
+- check-status 返回非 status:1：快照过期，重下新单
+- notify 返回 `fail` 后又试多次：属正常强验签拦截，不要误判为「订单已支付」
+- 直连 IP 站勿走 7891 代理（会拿回错误页/502）；带浏览器 UA 降低前置 WAF 误伤
+- 别把「接口返回 302 生成订单」当成功：以链上到账/后台已完成状态为唯一到账证据

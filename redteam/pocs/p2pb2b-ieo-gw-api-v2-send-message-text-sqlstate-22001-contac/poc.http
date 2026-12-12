@@ -1,0 +1,33 @@
+## 结论
+ieo-gw.p2pb2b.com 的 /api/v2/send（Laravel + MySQL）未屏蔽 Illuminate QueryException：提交超长 message_text 后，把 SQLSTATE[22001] 的原文、表名 contacts、全部列名和 PDO 插值后的完整 INSERT 语句放进响应 errors.error 返回。
+
+## 请求
+POST /api/v2/send HTTP/2
+Host: ieo-gw.p2pb2b.com
+Content-Type: application/json
+Accept: application/json
+cf-turnstile-response: <valid one-time token>
+
+{"type":"listing","message_subject":"New request - listing long","message_text":"<300000 个 A>","other_contact":"@tg","site":"https://p2pb2b.com/listing","project_name":"GWTest","email":"a@example.com","website":"https://example.com"}
+
+## 响应（2026-11-18 实测）
+HTTP 400
+{"response":null,"status":400,
+ "errors":{
+   "mail":["Contact Sent fail"],
+   "error":["SQLSTATE[22001]: String data, right truncated: 1406 Data too long for column 'message_text' at row 1 (SQL: insert into `contacts` (`email`, `message_subject`, `message_text`, `other_contact`, `site`, `project_name`, `updated_at`, `created_at`) values (...) )"]}}
+
+## 判据
+三点同时成立：SQLSTATE[22001] + 1406 Data too long + 完整 insert into `contacts`(...) values(...)。只出现「Contact Sent fail」不算。
+
+## 为什么成立
+- 应用层没有统一异常处理，直接把 DB 层约束错误回给客户端
+- MySQL 严格模式下超长即报 1406，不是静默截断
+- PDO 默认把绑定值插值进 SQL 文本再抛异常，所以 INSERT 语句连同值和列名一起回显
+- 同响应证明每次提交都会落库（否则不会走到 DB 约束）
+
+## 已泄漏的结构
+表 contacts：email, message_subject, message_text, other_contact, site, project_name, created_at, updated_at
+
+## 边界
+仅错误回显，未证明 SQL 注入；超长探针会往 contacts 表写入失败记录（每次 400 都是一次尝试），注意频次与授权范围。Turnstile token 一次性，需 headful Chromium 现场铸。

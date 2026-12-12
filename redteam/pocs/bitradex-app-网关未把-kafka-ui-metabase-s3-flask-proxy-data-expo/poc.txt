@@ -1,0 +1,27 @@
+## 结论
+app.bitradex.ai 网关的 /v1 路由表里没有以 kafka-ui、metabase、s3-flask-proxy、data-export-service、biz-admin-impl、biz-admin-uaa、biz-admin-workflow 为前缀的路由。这些名字只存在于 Eureka/K8s 注册中心（147 服务清单），未映射到对外 App 网关。
+
+## 证据（均为 68562378806 普通用户 token + App 客户端头）
+| 请求 | 结果 |
+|---|---|
+| GET /v1/kafka-ui/actuator/health | 404 / 158B |
+| GET /v1/metabase/actuator/health | 404 / 158B |
+| GET /v1/s3-flask-proxy/actuator/health | 404 / 162B |
+| GET /v1/data-export-service/actuator/health | 404 / 164B |
+| GET /v1/biz-admin-impl/actuator/health | 404 / 162B |
+| GET /v1/biz-admin-uaa/actuator/health | 404 / 161B |
+| GET /v1/biz-admin-workflow/actuator/health | 404 / 165B |
+
+响应体形态（route_test.json 明文）：
+{"timestamp":"...","path":"/v1/kafka-ui/actuator/health","status":404,"error":"Not Found","message":null,"requestId":"aa89ac3f-27018188"}
+
+判据：有路由的前缀会被网关重写 path（例：/v1/report/actuator/health → body path=/private/actuator/health），而上述 404 的 path 与请求逐字一致 ⇒ Spring Cloud Gateway 自身 404（无匹配路由谓词），不是下游服务 404。
+
+## 未覆盖
+- 裸别名 kafka / kafkaui / xxl-job / xxl-job-admin / job / s3proxy / s3 / data-export / export / admin 及其根 /、/login、/api/*、/v3/api-docs 原生路径未实测（本轮出口被封）；xxl-job 在流量库零记录。若工具以与 Eureka 名不同的短别名挂载，需换出口补测。
+
+## 附带：CF 拦截识别特征
+- 同出口 IP 对 app.bitradex.ai：裸 UA 456、常见 App/浏览器 UA 444、http 80 456、8443 444、app.bitradex.mobi 403，body 均为 3 字节 "xxx"，Server: cloudflare。
+- 真实 Chrome headless、IPv6 AAAA（2606:4700::6812:ef0）、XFF/CF-Connecting-IP 伪造、完整浏览器头全无效；同 IP 的 example.com/cloudflare-dns/ipify 均 200。
+- 已知昨天 200 的 /v1/invite/v3/api-docs 与无认证可用路径 /v1/app/public/user/rpt/upload 同时变 444 ⇒ 出口 IP 级封禁，非路径问题。
+- 平台记录代理 127.0.0.1:25100 对 https 全站 SSLEOF、http 502；代理池被他人 pin 在 GW-02，rotate 需先 unpin。
