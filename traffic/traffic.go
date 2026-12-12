@@ -156,6 +156,7 @@ const TrafficSearchDescription = "查询记录代理已抓取的目标流量（�
 type Traffic struct {
 	dir   string
 	addr  string
+	caDir string // CA directory (dir/_ca unless OpenWithCARoot names a shared one)
 	db    *sql.DB
 	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
 	seq   atomic.Int64
@@ -212,9 +213,30 @@ type Traffic struct {
 	lastPickCount atomic.Int64
 }
 
-// Open initializes the traffic tree, blob store and SQLite index under dir.
+// caInitMu serializes MITM CA creation when several instances share one CA root.
+// go-mitmproxy's NewSelfSignCA loads the root CA and generates it on first use;
+// two instances doing that concurrently on the same directory would race (one
+// overwrites the other's key/cert, or loads a half-written file). The lock is
+// held only while NewProxy initializes the CA, so instance startup stays cheap.
+var caInitMu sync.Mutex
+
+// Open initializes the traffic tree, blob store and SQLite index under dir, with
+// the instance's own CA directory (dir/_ca).
 func Open(dir, addr string) (*Traffic, error) {
-	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
+	return OpenWithCARoot(dir, addr, "")
+}
+
+// OpenWithCARoot is Open with an explicit CA directory. An empty caRoot keeps the
+// historical per-instance directory dir/_ca. A non-empty caRoot lets several
+// instances (e.g. the per-task MITM proxies) share one CA, so operators install a
+// single root certificate; CA creation is serialized to keep the shared root
+// consistent. All other instance state (index, blobs, capture tree) stays under
+// dir, so instances never contend on data.
+func OpenWithCARoot(dir, addr, caRoot string) (*Traffic, error) {
+	if strings.TrimSpace(caRoot) == "" {
+		caRoot = filepath.Join(dir, "_ca")
+	}
+	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), caRoot} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
 		}
@@ -235,17 +257,19 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{})}
+	t := &Traffic{dir: dir, addr: addr, caDir: caRoot, db: db, closed: make(chan struct{})}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
 	}
 
+	caInitMu.Lock()
 	p, err := mproxy.NewProxy(&mproxy.Options{
 		Addr:        addr,
 		SslInsecure: true,
-		CaRootPath:  filepath.Join(dir, "_ca"),
+		CaRootPath:  caRoot,
 	})
+	caInitMu.Unlock()
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -465,7 +489,29 @@ func isProxyHost(host string) bool {
 // CACertPath returns the PEM CA cert clients must trust to verify HTTPS through
 // the MITM proxy (go-mitmproxy writes it here on first start).
 func (t *Traffic) CACertPath() string {
-	return filepath.Join(t.dir, "_ca", "mitmproxy-ca-cert.pem")
+	dir := t.caDir
+	if dir == "" {
+		dir = filepath.Join(t.dir, "_ca")
+	}
+	return filepath.Join(dir, "mitmproxy-ca-cert.pem")
+}
+
+// CADir returns the CA directory this instance uses (per-instance or shared).
+func (t *Traffic) CADir() string {
+	if t.caDir == "" {
+		return filepath.Join(t.dir, "_ca")
+	}
+	return t.caDir
+}
+
+// UpstreamProxy returns the currently configured global upstream proxy URL as a
+// string ("" = direct). It reflects the value SetUpstreamProxy last accepted.
+func (t *Traffic) UpstreamProxy() string {
+	u := t.upstream.Load()
+	if u == nil {
+		return ""
+	}
+	return u.String()
 }
 
 // Start runs the proxy (blocking); run in a goroutine.

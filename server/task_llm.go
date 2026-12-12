@@ -838,6 +838,11 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetUAResolver(s.uaForTask)                  // 按任务稳定分配的 UA → Bash/job env
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
+	// 任务级出口：该任务有 MITM 实例（隧道上游热切换）则每 run 解析其地址+CA，
+	// 否则回落上面的全局出口。懒建在 worker 真正执行时发生。
+	wk.SetTaskProxyResolver(func(taskID int64) (string, string) {
+		return s.m.TaskProxyForTask(context.Background(), taskID)
+	})
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetConstraintInject(s.constraintInjectWorker) // 操作约束注入 worker(可配置,默认开)
 	// 任务级登录凭据（v0.4.8 / #24）：装配时读一次，下一轮重新装配。

@@ -71,6 +71,11 @@ func (s *Server) initTunnels() {
 		log.Printf("[tunnel] 初始化失败（隧道子系统不可用）: %v", err)
 		return
 	}
+	// 隧道状态变化（部署/探活/拆除）→ 对应任务 MITM 上游热切换。无实例时
+	// Refresh 是 no-op（懒建语义），不会因为台账变化凭空建代理。
+	mgr.OnStateChange = func(taskID int64) {
+		s.m.RefreshTaskProxy(s.ctx, taskID)
+	}
 	rt := &tunnelRuntime{
 		pg: s.m.pg, store: db.NewTunnelStore(s.m.pg),
 		sessions: db.NewSessionStore(s.m.pg), assets: s.m.Assets(),
