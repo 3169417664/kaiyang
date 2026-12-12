@@ -31,6 +31,7 @@ import (
 	"github.com/3169417664/kaiyang/llmpool"
 	"github.com/3169417664/kaiyang/llmrec"
 	"github.com/3169417664/kaiyang/report"
+	"github.com/3169417664/kaiyang/sysres"
 	"github.com/3169417664/kaiyang/telemetry"
 	"github.com/3169417664/kaiyang/tlsmgr"
 	"github.com/3169417664/kaiyang/traffic"
@@ -96,6 +97,9 @@ type Server struct {
 	// tunnels 是多层代理隧道运行时（移植自 ARTEX 0.4.8）。依赖 PG + 会话子系统；
 	// nil = 未启用，/api/tunnels 与 tunnel_* 工具返回「未启用」。
 	tunnels *tunnelRuntime
+	// reverse 是 penelope 反弹 shell handler（移植自 ARTEX 0.4.8 期 5）。依赖 PG +
+	// 会话子系统；nil = 未启用，/api/reverse 与 reverse_listen 返回「未启用」。
+	reverse *PenelopeHandler
 	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
 	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
 	// 所有 C2 API/工具返回「未启用」）。
@@ -280,7 +284,14 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
 	s.initSessions()
+	s.registerReconTool()
+	s.registerVPS()
+	// 系统资源采样（仪表盘卡片）：5 秒一次，进程级单例。
+	sysres.Start(s.m.dir)
 	s.initTunnels()
+	// 反弹 shell handler：把上期 kind=reverse 的 alive 会话如实标 dead（进程内存
+	// 态不可恢复），并注入 reverse_listen 的进程级实现。
+	s.initReverse(m.dir)
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
 		return agent.ConnectBack{Mode: cb.Mode, LHOST: cb.LHOST, LPORT: cb.LPORT, Via: cb.Via}
@@ -963,6 +974,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/plan-review", s.planReviewGet)
 	mux.HandleFunc("POST /api/tasks/{id}/plan-review", s.planReviewCreate)
 	mux.HandleFunc("GET /api/tasks/{id}/review/proposed", s.reviewListProposed)
+	// 有待审意图的任务汇总（提醒用）：审核开启时 planner 交到 proposed 池，
+	// 没有这条汇总，任务会表现为「在跑但没动静」。
+	mux.HandleFunc("GET /api/review/pending", s.getReviewPendingSummary)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/approve", s.reviewApprove)
 	mux.HandleFunc("POST /api/tasks/{id}/review/{intentID}/reject", s.reviewReject)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTaskMetadata)
@@ -1037,6 +1051,7 @@ func (s *Server) Handler() http.Handler {
 
 	// asset system
 	mux.HandleFunc("GET /api/assets", s.listAssets)
+	mux.HandleFunc("GET /api/assets/export", s.exportAssets)
 	mux.HandleFunc("GET /api/assets/counts", s.assetCounts)
 	mux.HandleFunc("POST /api/assets", s.insertAssets)
 	mux.HandleFunc("DELETE /api/assets", s.deleteAssets)
@@ -1112,6 +1127,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/by-model", s.pgTokenByModel) // 按模型聚合本任务 token 用量
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
+	// 资产测绘 API 凭据（FOFA/Hunter/Quake）：key 只存平台侧，接口只回 has_key。
+	// VPS 跳板台账：私钥/口令平台托管，接口只回掩码。
+	mux.HandleFunc("GET /api/vps", s.listVPS)
+	mux.HandleFunc("POST /api/vps", s.createVPS)
+	mux.HandleFunc("PATCH /api/vps/{id}", s.updateVPS)
+	mux.HandleFunc("DELETE /api/vps/{id}", s.deleteVPS)
+	mux.HandleFunc("POST /api/vps/{id}/check", s.checkVPS)
+	// 反弹 shell handler（penelope）：操作面等同 C2，RBAC 映射到 c2 模块。
+	mux.HandleFunc("GET /api/reverse/status", s.reverseStatus)
+	mux.HandleFunc("POST /api/reverse/listen", s.reverseListen)
+	mux.HandleFunc("POST /api/reverse/stop", s.reverseStop)
+	// 仪表盘系统资源（CPU/内存/磁盘 + 走势）；只读，viewer 可见。
+	mux.HandleFunc("GET /api/system-resources", s.getSystemResources)
+	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
+	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
+	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	// 资源自适应（v0.4.123，默认关闭）：容量探测、计划查看与手工重算。
 	mux.HandleFunc("GET /api/resource", s.resourceGet)
@@ -1314,6 +1345,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/triggers/{id}", s.pgDeleteTrigger)
 	mux.HandleFunc("GET /api/agents/{key}/prompts", s.pgListPromptVersions)
 	mux.HandleFunc("GET /api/agents/{key}/variables", s.pgPromptVars)
+	// 内置提示词模板库（ARTEX 0.4.8 原文）：编辑器「套用模板」下拉用，只读。
+	mux.HandleFunc("GET /api/agents/{key}/prompt-presets", s.pgPromptPresets)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", s.pgPreviewPrompt)
 	mux.HandleFunc("GET /api/agents/{key}/visibility", s.pgGetAgentVisibility)
 	mux.HandleFunc("PUT /api/agents/{key}/visibility", s.pgSetAgentVisibility)
@@ -4465,7 +4498,16 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.OperatorDirective != nil {
-		if err := s.m.pg.SetSetting(settingOperatorDirective, strings.TrimSpace(*req.OperatorDirective)); err != nil {
+		directive := strings.TrimSpace(*req.OperatorDirective)
+		// 乱码防呆：这段文本会原样拼进每个执行 Agent 的系统提示，一旦是
+		// 「UTF-8 被按 GBK 解码」的产物（典型表现：U+FFFD 或一串生僻字），
+		// 等于往提示词里塞垃圾，而且保存后没人会再检查。2026-12-12 在测试机上
+		// 就出现过一次——旧构建写坏了占位符，用户点了保存，乱码从此一直生效。
+		if bad, why := looksMojibake(directive); bad {
+			writeErr(w, 400, "运营指令疑似乱码（"+why+"）：请粘贴正确的中文文本再保存")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingOperatorDirective, directive); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -5364,4 +5406,36 @@ func zipDocxFiles(stage, zipPath string) error {
 		_, _ = f.Write(data)
 	}
 	return nil
+}
+
+// looksMojibake 粗筛「UTF-8 文本被按 GBK/GB18030 解码」剩下的产物。
+//
+// 判据（任一命中即认为不可用，宁可让用户重贴一遍）：
+//   - 含 U+FFFD 替换字符：说明解码时已经丢字节，数据不可逆；
+//   - 连续的「CJK 兼容区/私用区/生僻组合」超出正常中文文本的比例：
+//     正常中文以常用字为主，乱码会大量落在扩展区与符号区。
+//
+// 只用于管理员填写的一段自由文本，不做通用编码检测。
+func looksMojibake(s string) (bool, string) {
+	if s == "" {
+		return false, ""
+	}
+	runes := []rune(s)
+	bad := 0
+	for _, r := range runes {
+		switch {
+		case r == '�':
+			return true, "包含替换字符 U+FFFD，字节已丢失"
+		case r >= 0xE000 && r <= 0xF8FF: // 私用区
+			bad++
+		case r >= 0x3400 && r <= 0x4DBF: // CJK 扩展 A（生僻字，正常运营指令极少用）
+			bad++
+		case r >= 0xF900 && r <= 0xFAFF: // CJK 兼容区
+			bad++
+		}
+	}
+	if len(runes) >= 8 && float64(bad)/float64(len(runes)) > 0.3 {
+		return true, "生僻/私用字符占比过高"
+	}
+	return false, ""
 }

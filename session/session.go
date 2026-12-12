@@ -51,6 +51,10 @@ func opError(op, format string, args ...any) error {
 	return &Error{Op: op, Err: fmt.Sprintf(format, args...)}
 }
 
+// defaultTmpPrefix 是目标侧临时文件默认前缀（.so / 标记文件放这里，直到
+// 调用方注入自己的前缀）。带 ka_ 而不是平台名，避免撞目标上已有可能存在的同名。
+const defaultTmpPrefix = "/tmp/.ka_"
+
 // ErrSessionNotFound 是 Registry 查无会话的错误。
 var ErrSessionNotFound = errors.New("session 不存在或已关闭")
 

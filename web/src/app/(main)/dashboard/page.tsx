@@ -17,6 +17,7 @@ import {
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
+import { SystemResourcesCard } from "./_components/system-resources-card";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
@@ -140,6 +141,8 @@ export default function DashboardPage() {
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [pending, setPending] = React.useState<InterceptPending[]>([]);
+  // 待审意图：审核开启时 planner 交到 proposed 池，worker 领不到活。
+  const [reviewPending, setReviewPending] = React.useState<{ total: number; tasks: { task_id: number; task_name: string; count: number }[] }>({ total: 0, tasks: [] });
   const [activity, setActivity] = React.useState<Activity[]>([]);
   const [_tokens, setTokens] = React.useState<TokenTotal | null>(null);
   const [convTokens, setConvTokens] = React.useState<ConvTokenSummary[]>([]);
@@ -229,9 +232,10 @@ export default function DashboardPage() {
     let alive = true;
     const load = async () => {
       try {
-        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
+        const [traf, counts, rvPending, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
           api.traffic(0, 50),
           api.assetCounts(),
+          api.reviewPending(),
           api.agents(),
           api.mcpServers(),
           api.skills(),
@@ -242,6 +246,7 @@ export default function DashboardPage() {
         if (!alive) return;
         setTraffic(traf.exchanges ?? []);
         setAssetCounts(counts ?? {});
+        setReviewPending(rvPending);
         setAgents(agentList);
         setMcpServers(mcpList);
         setSkills(skillList);
@@ -508,6 +513,9 @@ export default function DashboardPage() {
           <p className="text-muted-foreground text-xs">系统全局状态 · 实时刷新</p>
         </div>
       </div>
+
+      {/* ── Row 0: 系统资源总览（CPU/内存/磁盘 + 走势） ── */}
+      <SystemResourcesCard />
 
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -1175,6 +1183,30 @@ export default function DashboardPage() {
               </div>
             )}
           </div>
+
+          {/* 待审意图：审核开启时 planner 交到 proposed 池，没人批 worker 就永远没活 */}
+          {reviewPending.total > 0 && (
+            <div className="mt-3">
+              <div className="mb-1.5 font-medium text-[10px] text-sky-400">
+                待审意图 ({reviewPending.total})
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {reviewPending.tasks.slice(0, 3).map((t) => (
+                  <Link
+                    key={t.task_id}
+                    href={`/function/tasks/detail/?id=${t.task_id}`}
+                    className="flex items-center justify-between rounded-lg border border-sky-500/20 bg-sky-500/5 px-2.5 py-2 hover:bg-sky-500/10"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-[10px]">{t.task_name}</div>
+                      <div className="text-[9px] text-muted-foreground">{t.count} 条待批准</div>
+                    </div>
+                    <ArrowUpRightIcon className="size-3 shrink-0 text-sky-400" />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* pending approvals */}
           {pendingCount > 0 && (

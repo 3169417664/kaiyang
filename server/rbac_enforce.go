@@ -97,6 +97,10 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	// 未授权网段审批（ARTEX 0.4.8 期 4）：列表跟随 task:read；decide /
 	// approve-all 是写操作，operator+（task:write）。顶层 /pending-scope 未映射
 	// 会落到默认 admin-only，所以必须显式列出。
+	// 待审意图汇总只读，跟随任务读权限（与 /tasks 一致）。
+	if p == "/review/pending" {
+		return "task:read", true
+	}
 	if strings.HasPrefix(p, "/pending-scope") {
 		return crudPerm(method, "task"), true
 	}
@@ -135,6 +139,15 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 		return crudPerm(method, "hostenv"), true
 	case strings.HasPrefix(p, "/listeners"), strings.HasPrefix(p, "/c2"):
 		return crudPerm(method, "c2"), true
+	case strings.HasPrefix(p, "/reverse"):
+		// 反弹 shell handler 等价 C2 能力（拉起受管进程 + 接收目标回连）。
+		return crudPerm(method, "c2"), true
+	case strings.HasPrefix(p, "/vps"):
+		// VPS 台账含 SSH 私钥/口令：读写都按 config 权限（默认 admin）。
+		return crudPerm(method, "config"), true
+	case strings.HasPrefix(p, "/recon-keys"):
+		// 资产测绘 API key 是计费凭据，读写都按 config 权限（默认 admin）。
+		return crudPerm(method, "config"), true
 	case strings.HasPrefix(p, "/settings"), strings.HasPrefix(p, "/resource"),
 		strings.HasPrefix(p, "/tls"):
 		// 资源计划与 TLS/证书都属于管理面：读写都归 config 权限（默认 admin）。
@@ -164,6 +177,9 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 
 	// 业务模块
 	switch {
+	case p == "/system-resources":
+		// 仪表盘资源只读，viewer 也可见（不含凭据，只暴露用量百分比）。
+		return "dashboard:read", true
 	case p == "/stats" || strings.HasPrefix(p, "/tokens"), p == "/version":
 		return "dashboard:read", true
 	case strings.HasPrefix(p, "/workspace"):

@@ -101,6 +101,10 @@ jobs:
         with:
           name: kb-bundle
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: kb-tgsec
+          path: dist
       - name: Generate checksums
         working-directory: dist
         run: sha256sum *.zip > SHA256SUMS
@@ -155,6 +159,7 @@ jobs:
           files: |
             dist/kaiyang-*.zip
             dist/artex-kb-bundle.zip
+            dist/artex-kb-tgsec.zip
             dist/SHA256SUMS
             dist/install.sh
           body_path: /tmp/release-notes.md
@@ -171,6 +176,7 @@ jobs:
           sparse-checkout: |
             redteam/knowledge.db
             redteam/pocs
+            redteam/kb-tgsec
           sparse-checkout-cone-mode: false
           lfs: true
           path: kb-src
@@ -189,10 +195,18 @@ jobs:
           JSON
           cd out && python -c "import shutil;shutil.make_archive('/tmp/artex-kb-bundle','zip','.','artex-kb')"
           ls -lh /tmp/artex-kb-bundle.zip
+          # tgsec 知识源单独打一份：它是文件式知识库（技能直接读），不进 PG，
+          # 装机时解到 <install>/redteam/kb-tgsec。打包后目录名保持 kb-tgsec。
+          python -c "import shutil;shutil.make_archive('/tmp/artex-kb-tgsec','zip','kb-src/redteam','kb-tgsec')"
+          ls -lh /tmp/artex-kb-tgsec.zip
       - uses: actions/upload-artifact@v4
         with:
           name: kb-bundle
           path: /tmp/artex-kb-bundle.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kb-tgsec
+          path: /tmp/artex-kb-tgsec.zip
 
   # ④ 多架构镜像（复用 binaries 编好的 Linux 二进制，镜像里只装工具 + 放二进制；
   #    arm64 仅需模拟 apt 层，构建快很多）。

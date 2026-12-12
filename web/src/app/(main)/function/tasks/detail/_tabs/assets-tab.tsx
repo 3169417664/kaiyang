@@ -448,6 +448,24 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     }
   };
 
+  // 导出当前任务 + 当前分类（+ DSL）的资产：与资产页同一接口，task_id 走服务端过滤。
+  const [exporting, setExporting] = React.useState(false);
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await api.exportAssets({
+        dsl: query.trim() || undefined,
+        type: tab,
+        taskId: Number(taskId) || undefined,
+      });
+      toast.success("已导出当前筛选的资产");
+    } catch (reason) {
+      toast.error(`导出失败：${String((reason as Error)?.message ?? reason)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const removeButton = (asset: Asset) => (
     <Button
       variant="ghost"
@@ -480,10 +498,16 @@ export function AssetsTab({ taskId }: { taskId: string }) {
           <h2 className="font-medium text-sm">测试资产</h2>
           <p className="text-muted-foreground text-xs">当前任务共关联 {totalAll} 项资产</p>
         </div>
-        <Button size="sm" onClick={() => setAddOpen(true)}>
-          <PlusIcon data-icon="inline-start" />
-          新增测试资产
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={exporting} onClick={() => void exportCsv()}
+            title="导出当前分类与筛选条件下的资产（CSV，Excel 可直接打开）">
+            {exporting ? "导出中…" : "导出 CSV"}
+          </Button>
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            新增测试资产
+          </Button>
+        </div>
       </div>
 
       <Tabs

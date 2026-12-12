@@ -9,3 +9,28 @@ name: KAIYANG CodeQL config
 query-filters:
   - exclude:
       id: go/request-forgery
+  # 同上：目标（授权范围内的 WebShell / 自签 HTTPS 资产）普遍使用自签名或 IP 证书，
+  # 平台把「是否校验目标证书」做成运行时开关（KAIYANG_SESSION_TLS_VERIFY=1 强制校验），
+  # 信任边界是 vault 里的凭据而不是目标证书链。CodeQL 看不到这层决策，会把每个
+  # InsecureSkipVerify 都报成结论；真正的风险由 guard/intercept 与评审覆盖。
+  - exclude:
+      id: go/insecure-tls
+  # disabled-certificate-check 是同一个风险的另一个查询 id（校验关掉的行为）。
+  - exclude:
+      id: go/disabled-certificate-check
+
+# skills/ 是随包分发的第三方技能库与 POC 参考代码（ARTEX 0.4.8 原文、CTF/靶场
+# 利用脚本、逆向练习）。它们是**被分析的数据**而不是本平台代码：对攻击载荷报
+# SSRF/弱哈希/日志明文，既不能修（改了就不是可用的 POC），也没意义（平台从不
+# 执行它们）。真正的执行面在 agent/ server/ session/ tunnel/ 等包，全部照常扫描。
+paths-ignore:
+  # 三种写法都写上：CodeQL 的路径过滤按 glob 匹配，裸目录名不保证递归命中
+  # （上一版只写 `skills` 时 Go 分析仍然报了 skills/ 下的 POC 文件）。
+  - skills
+  - skills/**
+  - '**/skills/**'
+  # third_party 是原样内置的第三方源码（penelope 0.21、norma 等）：它们的问题
+  # 应向上游报告，平台不改；分析它们只会淹没自己代码的告警。
+  - third_party
+  - third_party/**
+  - '**/third_party/**'

@@ -4,6 +4,64 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
+### 仪表盘与帮助
+
+- 总览页新增「系统资源」：CPU / 内存 / 磁盘 环形进度 + 近一分钟走势 + 主机名与运行时长
+  （后端 5 秒采样一次，`GET /api/system-resources`，dashboard:read 可见）。
+- 帮助页重写：上手流程、角色权限、任务/审核/模板、资产与测绘、内网作战（会话/隧道/VPS/反弹）、
+  交付、系统配置、可折叠 FAQ、运维排障，带侧边目录。
+
+### 资产与测绘
+
+- 资产页新增「按企业筛选」下拉：列表与 CSV 导出同源过滤，可与 DSL 组合。
+- 资产导出：`GET /api/assets/export`（UTF-8 BOM CSV、分批流式），资产页顶部
+  「导出 CSV」按当前筛选导出，企业行「导出该企业资产」，任务详情「测试资产」
+  页按 task_id + 分类 + DSL 导出——不再需要让模型生成文件再去工作区找。
+- 资产测绘 API 集中配置（FOFA / Hunter / Quake）：key 只存平台侧、接口只回
+  `has_key`，带最小查询验活；新增 `asset_map_search` 工具由平台代查，
+  key 不进 Agent 上下文与 Bash 环境。
+
+### 意图审核默认关闭（对齐 ARTEX 0.4.8）
+
+- 六个内置场景分类的 `default_review_enabled` 全部改为默认关：ARTEX 0.4.8 没有
+  意图审核，planner 的 `add_intent` 直接落 open、worker 立即领取。此前内网渗透/
+  权限提升/漏洞利用默认开，导致「任务在跑、worker 永远没活、必须逐条批准」。
+- 启动时一次性迁移已部署库（settings flag `review_default_off_v1`，只动种子分类，
+  不碰用户自建分类与任务级快照）。
+- 关闭某任务的审核时，自动放行池里的待审意图（此前会永远卡在 proposed）。
+- 仪表盘「待审批」区 + 任务详情「审核」tab 新增待审数量提醒：审核开着时不再是静默状态。
+
+### 提示词模板
+
+- 提示词编辑器新增「套用内置模板」：ARTEX 0.4.8 的 planner / worker 提示词原文。
+- 模板库（planner_templates / worker_templates）新增两条内置模板
+  （`artex-048-planner` / `artex-048-worker`，非默认），可按任务选用。
+
+### 内网作战补全
+
+- **反弹 shell handler（penelope）**：受管进程 + `reverse_listen`；兼容 penelope
+  0.21 的 Unix socket MCP 与旧版 HTTP MCP 两条通道；用 `script(1)` 分配 pty
+  （0.21 导入期强依赖 TTY）；回连会话自动登记为 `kind=reverse`，可直接
+  `session_exec`；停监听或进程退出时会话如实标 dead。penelope 0.21.0 随包分发
+  （`third_party/penelope`，GPL-3.0）。
+- VPS 跳板：`vps_hosts` 台账 + `vps_exec` 工具（SSH，私钥/口令平台托管、
+  接口掩码、TOFU 主机密钥校验），系统配置新增「VPS 跳板」卡。
+- disable_functions 绕过探测（LD_PRELOAD）：内嵌 freestanding x86_64 .so，
+  exec 系全禁且 `mail()`/`putenv()` 可用时投递探活，结论进会话备注。
+- 载荷实验室新增 `jspx-runtime` / `asmx-process` 两个容器形态载体。
+
+### 安装与发布
+
+- `start.sh`：kaiyang 正常退出（code=0）不再直接结束守护循环，避免留下
+  仍占端口的孤儿进程导致 systemd 反复拉起失败。
+- `install.sh`：覆盖二进制前先停服务并等端口释放（修「服务运行时重跑安装必失败」）。
+- `install.sh --with-kb-tgsec/--no-kb-tgsec`（默认装）：Release 新增
+  `artex-kb-tgsec.zip`，解到 `<install>/redteam/kb-tgsec`，即 tgsec-kb /
+  tgsec-offensive 技能的检索库。
+- CodeQL 不再分析 `skills/`（随包分发的第三方技能与 POC 参考代码）。
+
 ## [0.4.2] - 2026-12-12
 
 ### 反反制改为 ARTEX 0.4.8 方案（移除自研沙箱/Honeyguard）

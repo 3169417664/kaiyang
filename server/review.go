@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -59,8 +60,26 @@ func (s *Server) reviewConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	t.ReviewEnabled = req.Enabled
 	t.ReviewAuto = req.Auto
+	// 关掉审核时把已在池里的待审意图放行：否则它们会永远停在 proposed——
+	// 开关一关就没人能批了（reviewListProposed 还会 409），这正是「关了审核
+	// 任务还是没动静」的来源。逐条 CAS 批准，失败只记日志，不影响开关本身。
+	released := 0
+	if !req.Enabled {
+		if ns, err := t.Store.ProposedIntents(200); err == nil {
+			for _, n := range ns {
+				if ok2, err := t.Store.ApproveIntentAt(n.ID, n.ContentVersion); err == nil && ok2 {
+					released++
+				}
+			}
+		}
+		if released > 0 {
+			s.m.pg.RecordAudit(auditActor(r), "review", "release_on_disable", "success", clientIP(r),
+				fmt.Sprintf("关闭审核并放行 %d 条待审意图", released),
+				map[string]any{"task_id": id, "released": released})
+		}
+	}
 	t.Notify()
-	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled, "auto": req.Auto})
+	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled, "auto": req.Auto, "released": released})
 }
 
 func (s *Server) reviewListProposed(w http.ResponseWriter, r *http.Request) {

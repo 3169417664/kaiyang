@@ -27,9 +27,12 @@ func (s *Server) seedFusion() {
 		return
 	}
 	names := []string{"外网渗透", "内网渗透", "权限提升", "漏洞利用", "漏洞挖掘", "代码审计"}
-	reviewDefault := map[string]bool{
-		"内网渗透": true, "权限提升": true, "漏洞利用": true,
-	}
+	// 意图审核默认**关闭**：ARTEX 0.4.8（本平台主线血脉）没有审核门，planner 的
+	// add_intent 直接落 open、worker 立刻领。此前把内网渗透/提权/漏洞利用默认
+	// 设成开，结果是「任务在跑、worker 却永远没活」，必须人工逐条批准——这是
+	// 缝合 artex-ld 时带进来的行为，不符合主线预期（2026-12-13 实测确认）。
+	// 审核能力保留，按任务在「任务详情 → 审核」里手动开启。
+	reviewDefault := map[string]bool{}
 	plannerBase := agent.PlannerDefaultTemplateBody()
 	workerBase := agent.WorkerDefaultTemplateBody()
 	for _, name := range names {
@@ -58,6 +61,49 @@ func (s *Server) seedFusion() {
 			WHERE nkey=$3 AND COALESCE(default_planner_template_id,0)=0`, pt.ID, wt.ID, name)
 	}
 	s.upgradeBuiltinTemplateBodies(names, plannerBase, workerBase)
+
+	// 一次性把历史库里「按旧默认被设成开」的分类改回来。
+	//
+	// 判据严格限定在种子值：只动 default_review_enabled=true 且属于我们这六个
+	// nkey 的分类——用户新建的分类不碰。已经按任务开过审核的任务不受影响
+	// （tasks.review_enabled 是任务级快照），新任务才会用新默认。
+	// settings flag 守卫，只跑一次；之后用户再手动开启不会被覆盖。
+	if v, _, _ := s.m.pg.GetSetting("review_default_off_v1"); v != "done" {
+		flipped := 0
+		for _, name := range names {
+			res, err := s.m.pg.Exec(`UPDATE task_categories SET default_review_enabled=false
+				WHERE nkey=$1 AND default_review_enabled=true`, name)
+			if err != nil {
+				log.Printf("[seed] 关闭分类 %s 的审核默认失败: %v", name, err)
+				continue
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				flipped++
+			}
+		}
+		if err := s.m.pg.SetSetting("review_default_off_v1", "done"); err != nil {
+			log.Printf("[seed] 记录 review_default_off_v1 失败: %v", err)
+		} else if flipped > 0 {
+			log.Printf("[seed] 已把 %d 个分类的意图审核默认改为关闭（对齐 ARTEX 0.4.8 行为）", flipped)
+		}
+	}
+
+	// ARTEX 0.4.8 提示词原文作为**可选**模板入库（不设默认）：它的编排纪律更严
+	// （必须产出/否定复核/串行分步），但工具名与语义按 ARTEX 写，直接换默认会让
+	// 现网行为悄悄变化。放模板库里让用户按任务挑，是唯一不越权的做法。
+	for _, preset := range []struct{ kind, nkey string }{
+		{"planner", "artex-048-planner"},
+		{"worker", "artex-048-worker"},
+	} {
+		ps := agent.PromptPresets(preset.kind)
+		if len(ps) == 0 {
+			continue
+		}
+		p := ps[0]
+		if err := s.m.pg.SeedPromptTemplate(preset.kind, p.Name, preset.nkey, p.Template, false); err != nil {
+			log.Printf("[seed] %s 模板 %s: %v", preset.kind, p.Name, err)
+		}
+	}
 }
 
 // seedFusionAgents 必须在 orchestration tools seed 之后调用，否则工具绑定找不到行。

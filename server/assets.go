@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/3169417664/kaiyang/db"
 )
@@ -389,6 +391,183 @@ func (s *Server) listAssets(w http.ResponseWriter, r *http.Request) {
 		"total":  total,
 		"assets": assets,
 	})
+}
+
+// =====================================================================
+// GET /api/assets/export
+// =====================================================================
+
+// assetExportBatchSize 是流式导出的单批行数。资产表可能有几十万行，一次性
+// Query 全量会把内存打满，所以固定每批 500 条，边取边写。
+const assetExportBatchSize = 500
+
+var assetExportHeader = []string{
+	"资产ID", "类型", "值", "企业", "任务ID", "来源", "最后更新", "备注/标题",
+}
+
+// exportAssets 按与 listAssets 完全相同的筛选优先级（dsl > company_id >
+// task_id > type）导出 CSV。筛选语义必须与列表一致，否则用户看到的结果和
+// 下载到的文件对不上；两处任何一方改了优先级，另一方都要同步。
+func (s *Server) exportAssets(w http.ResponseWriter, r *http.Request) {
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
+		return
+	}
+	q := r.URL.Query()
+	typ := q.Get("type")
+	dsl := q.Get("dsl")
+	if dsl != "" {
+		if err := db.ValidateDSL(dsl); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	companyID, _ := strconv.ParseInt(q.Get("company_id"), 10, 64)
+	taskID, _ := strconv.ParseInt(q.Get("task_id"), 10, 64)
+	// 与 listAssets 一致：没有任何筛选时默认导出根域名，而不是全类型混杂。
+	if dsl == "" && companyID <= 0 && taskID <= 0 && typ == "" {
+		typ = "root_domain"
+	}
+
+	// 企业名只在导出开始时取一次；逐行查库会把大数据量导出拖成 N+1。
+	companyNames := map[int64]string{}
+	if cs := s.companyStore(); cs != nil {
+		if companies, err := cs.ListCompanies(); err == nil {
+			for _, c := range companies {
+				companyNames[c.ID] = c.Name
+			}
+		}
+	}
+
+	// 先取第一批再写响应头：数据库不可用时仍能返回干净的 500，而不是一个
+	// 已经带 CSV 头、内容却是空的 200 下载。
+	batch, err := exportAssetBatch(as, dsl, typ, companyID, taskID, 0)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="assets-%s.csv"`, time.Now().Format("20060102-150405")))
+	// UTF-8 BOM：没有它 Excel 会按本地代码页解析，中文表头和中文企业名直接乱码。
+	_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
+
+	cw := csv.NewWriter(w)
+	defer cw.Flush()
+	if err := cw.Write(assetExportHeader); err != nil {
+		return
+	}
+	offset := 0
+	for {
+		for _, a := range batch {
+			if err := cw.Write(assetExportCSVRow(a, companyNames)); err != nil {
+				return
+			}
+		}
+		if len(batch) < assetExportBatchSize {
+			break
+		}
+		offset += len(batch)
+		batch, err = exportAssetBatch(as, dsl, typ, companyID, taskID, offset)
+		if err != nil {
+			// 响应头与首批数据已经发出，无法再改状态码；终止循环由 defer 把
+			// 已缓冲的行刷出去，客户端得到的是明确截断的文件而不是挂死。
+			return
+		}
+	}
+	cw.Flush()
+}
+
+// exportAssetBatch 是 listAssets 查询分支的导出版：只把 limit/offset 固定成
+// 批量大小，其余分支顺序与判定条件保持一致。
+func exportAssetBatch(as *db.AssetStore, dsl, typ string, companyID, taskID int64, offset int) ([]*db.Asset, error) {
+	if dsl != "" {
+		return as.QueryDSL(dsl, typ, taskID, assetExportBatchSize, offset)
+	}
+	switch {
+	case companyID > 0:
+		return as.QueryByCompany(companyID, typ, assetExportBatchSize, offset)
+	case taskID > 0:
+		return as.QueryByTask(taskID, typ, assetExportBatchSize, offset)
+	default:
+		return as.QueryByType(typ, assetExportBatchSize, offset)
+	}
+}
+
+// assetExportCSVRow 把一行资产摊平成 CSV 列。只使用 db.Asset 实际存在的字段，
+// 没有的列（例如首次发现时间）不臆造。
+func assetExportCSVRow(a *db.Asset, companyNames map[int64]string) []string {
+	company := ""
+	if a.CompanyID != nil {
+		company = companyNames[*a.CompanyID]
+		if company == "" {
+			company = strconv.FormatInt(*a.CompanyID, 10)
+		}
+	}
+	taskIDs := make([]string, len(a.TaskIDs))
+	for i, id := range a.TaskIDs {
+		taskIDs[i] = strconv.FormatInt(id, 10)
+	}
+	// 任务来源优先用具体来源；没有时退回展示用的摘要，别让来源列空着。
+	source := a.TaskSource
+	if source == "" {
+		source = a.TaskSourceSummary
+	}
+	note := a.PageTitle
+	if note == "" {
+		note = a.AppDescription
+	}
+	return []string{
+		strconv.FormatInt(a.ID, 10),
+		a.Type,
+		assetExportValue(a),
+		company,
+		strings.Join(taskIDs, ","),
+		source,
+		a.LastSeen,
+		note,
+	}
+}
+
+// assetExportValue 选出该类型资产最可读的「值」：域名类看 domain，IP 看 ip，
+// 应用看名称/Bundle ID，服务优先完整 URL，接口带上方法。
+func assetExportValue(a *db.Asset) string {
+	switch a.Type {
+	case "root_domain", "subdomain":
+		return a.Domain
+	case "ip":
+		return a.IP
+	case "app":
+		if a.AppName != "" {
+			return a.AppName
+		}
+		return a.BundleID
+	case "service":
+		if a.URL != "" {
+			return a.URL
+		}
+		host := a.Domain
+		if host == "" {
+			host = a.IP
+		}
+		if host != "" && a.Port != nil && *a.Port > 0 {
+			return host + ":" + strconv.Itoa(*a.Port)
+		}
+		return host
+	case "endpoint":
+		if a.Method != "" {
+			return a.Method + " " + a.URL
+		}
+		return a.URL
+	default:
+		for _, v := range []string{a.Domain, a.IP, a.URL, a.AppName} {
+			if v != "" {
+				return v
+			}
+		}
+		return ""
+	}
 }
 
 // =====================================================================

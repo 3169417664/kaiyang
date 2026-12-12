@@ -10,6 +10,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 
+// 运营指令设置卡。只放一个开关 + 一段自由文本，段文本是管理员自己的运营策略，
+// 原样追加到执行面/对话 Agent 的系统提示尾部；不改写模型拒答词表。
 export function DirectiveCard({ className }: { className?: string }) {
   const [text, setText] = React.useState("");
   const [enabled, setEnabled] = React.useState(false);
@@ -39,8 +41,8 @@ export function DirectiveCard({ className }: { className?: string }) {
       <CardHeader>
         <CardTitle className="text-base">运营指令</CardTitle>
         <CardDescription>
-          仅注入执行面与对话 Agent（worker / pentest / mainagent 等），planner 不注入。
-          只做运营策略与角色标记消毒，不包含拒答词表改写或安全策略绕过。
+          追加在系统提示尾部：worker / pentest / mainagent 等执行面与对话 Agent 会带上，
+          planner 与 goals / judge 等内部 Agent 不带。只做运营策略注入与角色标记消毒。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">

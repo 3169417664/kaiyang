@@ -26,6 +26,9 @@ VERSION="latest"
 MODE="${MODE:-}"
 WITH_TOOLS=0
 WITH_KB=1
+# tgsec 知识源（约 100MB 压缩）：tgsec-kb / tgsec-offensive 技能检索的数据。
+# 默认装；--no-kb-tgsec 可跳过。与 artex-kb（POC 知识库）是两套东西。
+WITH_KB_TGSEC=1
 LISTEN_ADDR="${LISTEN_ADDR:-:8787}"
 PROXY_ADDR="${PROXY_ADDR:-127.0.0.1:8788}"
 PG_SUPER="${PG_SUPER:-postgres}"
@@ -66,7 +69,9 @@ POJUN 安装脚本
   --mode=binary|docker   二进制（默认，推荐）或 Docker。不给则交互选择
                          （管道执行 curl ... | bash 时同样会从 /dev/tty 交互）
   --with-tools           顺装常用渗透工具（Docker 形态下工具随镜像固定，见说明）
-  --with-kb / --no-kb    是否顺带知识库全量包（默认下载，约 26MB；首次启动自动导入）
+  --with-kb / --no-kb    是否顺带 POC 知识库全量包（默认下载，约 26MB；首次启动自动导入）
+  --with-kb-tgsec / --no-kb-tgsec
+                        是否顺带 tgsec 知识源（默认下载；解到 redteam/kb-tgsec）
 
 通用:
   --version=VER          版本，默认 latest（如 v0.3.20）
@@ -99,6 +104,8 @@ for arg in "$@"; do
     --with-tools)      WITH_TOOLS=1 ;;
     --with-kb)         WITH_KB=1 ;;
     --no-kb)           WITH_KB=0 ;;
+    --with-kb-tgsec)   WITH_KB_TGSEC=1 ;;
+    --no-kb-tgsec)     WITH_KB_TGSEC=0 ;;
     --version=*)       VERSION="${arg#--version=}" ;;
     --dir=*)           INSTALL_DIR="${arg#--dir=}"; DIR_EXPLICIT=1 ;;
     --listen=*)        LISTEN_ADDR="${arg#--listen=}" ;;
@@ -520,6 +527,28 @@ install_kb_bundle(){
   fi
 }
 
+# install_kb_tgsec 下载并解压 tgsec 知识源（tgsec-kb / tgsec-offensive 技能的检索库）。
+# 与 artex-kb 分开：那是 POC 知识库（导入 PG），这是文件式知识源（技能直接 grep/读取，
+# 路径必须是 <install>/redteam/kb-tgsec，见 skills/tgsec-kb/scripts/kb_search.py）。
+install_kb_tgsec(){
+  [ "$WITH_KB_TGSEC" = "1" ] || return 0
+  local name="artex-kb-tgsec.zip"
+  info "下载 tgsec 知识源 $name（约 100MB，首次较慢）"
+  if ! fetch_asset "$name"; then
+    warn "tgsec 知识源下载失败；技能仍可用，只是检索会提示知识库缺失"
+    return 0
+  fi
+  mkdir -p "$INSTALL_DIR/redteam"
+  if unzip -oq "$TMP/$name" -d "$INSTALL_DIR/redteam"; then
+    chown -R "$RUN_USER:$RUN_USER" "$INSTALL_DIR/redteam" 2>/dev/null || true
+    local n
+    n=$(find "$INSTALL_DIR/redteam/kb-tgsec" -type f 2>/dev/null | wc -l)
+    ok "tgsec 知识源就绪: $INSTALL_DIR/redteam/kb-tgsec（$n 个文件）"
+  else
+    warn "tgsec 知识源解压失败（需要 unzip）"
+  fi
+}
+
 # ══════════════════════════════════════════════════
 # 二进制部署
 # ══════════════════════════════════════════════════
@@ -533,6 +562,19 @@ deploy_binary(){
   [ -d "$src" ] || die "发行包结构异常: 找不到 $src"
 
   mkdir -p "$INSTALL_DIR"
+  # 升级时服务可能正在跑：先停掉再覆盖。不停的话新进程会被 systemd 拉起、
+  # 撞上旧进程占着的端口，连撞 5 次后单服务置 failed（2026-12-12 真机复现）。
+  local was_active=0
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    was_active=1
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    # 等端口真正释放（start.sh 转发 SIGTERM 后本体可能还在优雅关闭）
+    for _ in $(seq 1 20); do
+      pgrep -f "^\./kaiyang" >/dev/null 2>&1 || pgrep -f "$INSTALL_DIR/kaiyang" >/dev/null 2>&1 || break
+      sleep 1
+    done
+    pkill -f "$INSTALL_DIR/kaiyang" 2>/dev/null || true
+  fi
   # 程序/skills 覆盖；config.json / jwt.key / data 不在 zip 里，天然不被动
   # 二进制不能直接 cp 覆盖正在运行的进程（Linux 报 ETXTBSY "Text file busy"），
   # 先落到同目录临时名再 rename——rename 对运行中的可执行文件是合法的。
@@ -550,6 +592,12 @@ deploy_binary(){
     cp -r "$f" "$INSTALL_DIR/"
   done
   chmod +x "$INSTALL_DIR/start.sh"
+  # 反弹 shell handler 的第三方 penelope：放到 handler 默认查找路径 data/tools/。
+  # 已有文件不覆盖（用户可能自己换了版本；KAIYANG_PENELOPE_PATH 仍可指向别处）。
+  if [ -f "$INSTALL_DIR/third_party/penelope/penelope.py" ]; then
+    mkdir -p "$INSTALL_DIR/data/tools"
+    [ -f "$INSTALL_DIR/data/tools/penelope.py" ] ||       cp "$INSTALL_DIR/third_party/penelope/penelope.py" "$INSTALL_DIR/data/tools/penelope.py"
+  fi
   ok "程序就绪: $INSTALL_DIR/kaiyang"
 
   # 运行用户
@@ -692,6 +740,9 @@ WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
   systemctl enable "$SERVICE" 2>/dev/null || true
+  if [ "${was_active:-0}" = "1" ]; then
+    ok "已停掉在跑的旧服务，装完自动重启（如需停机升级可先 systemctl stop）"
+  fi
   # 升级场景下服务可能已经在跑：enable --now 不会重启它，必须显式 restart
   # 才会用上新换的二进制。
   systemctl restart "$SERVICE"
@@ -703,6 +754,7 @@ UNIT
   fi
   ensure_uv
   install_kb_bundle
+  install_kb_tgsec
 
   if [ "$WITH_INSTALLER" = "1" ]; then install_hostd; fi
 }
@@ -979,6 +1031,7 @@ deploy_docker(){
   local src="$TMP/unpack/kaiyang-${VERSION#v}-${PKG_ARCH}"
   mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/skills"
   install_kb_bundle
+  install_kb_tgsec
   if [ ! -f "$INSTALL_DIR/skills/.keep" ] && [ -z "$(ls -A "$INSTALL_DIR/skills" 2>/dev/null)" ]; then
     [ -d "$src/skills" ] && cp -r "$src/skills/." "$INSTALL_DIR/skills/"
   fi

@@ -453,6 +453,80 @@ var builtinSkillVisibility = map[string][]string{
 	"java-middleware-hunting":     {"planner", "pentest", "worker"},
 	"network-service-enumeration": {"pentest", "worker"},
 	"payment-security":            {"planner", "pentest", "worker"},
+
+	// --- ARTEX 0.4.8 技能库同步（v0.4.4）---
+	// 整库照抄老魏：这些技能是他实际作战用的手法索引，全部默认可见。
+	// 绑定仍是同一套策略——「往哪个方向投入」类绑 planner，纯执行细节只给执行面。
+	//
+	// 反问决策链（chain_* 提示词与 chainskel 的原文出处）：规划者决定走哪条链，执行者查原文。
+	"chains-recon": {"planner", "pentest", "worker"},
+	"chains-web":   {"planner", "pentest", "worker"},
+	"chains-app":   {"planner", "pentest", "worker"},
+	"chains-ad":    {"planner", "pentest", "worker"},
+	"chains-priv":  {"planner", "pentest", "worker"},
+	"chains-pivot": {"planner", "pentest", "worker"},
+	"chains-rev":   {"planner", "pentest", "worker"},
+	"chains-meta":  {"planner", "pentest", "worker"},
+	// 测绘与信息收集（方向判断 → planner）
+	"passive-recon":     {"planner", "pentest", "worker"},
+	"asset-correlation": {"planner", "pentest", "worker"},
+	"recon-pipeline":    {"planner", "pentest", "worker"},
+	"infra-pivot":       {"planner", "pentest", "worker"},
+	"fofa-recon":        {"planner", "pentest", "worker"},
+	"hunter-recon":      {"planner", "pentest", "worker"},
+	"quake-recon":       {"planner", "pentest", "worker"},
+	"shodan-recon":      {"planner", "pentest", "worker"},
+	// 扫描与爆破（执行细节）
+	"active-scan":     {"pentest", "worker"},
+	"gogo-scan":       {"pentest", "worker"},
+	"fscan-intranet":  {"pentest", "worker"},
+	"nuclei-scan":     {"pentest", "worker"},
+	"dir-bruteforce":  {"pentest", "worker"},
+	"web-fingerprint": {"pentest", "worker"},
+	"host-enum":       {"pentest", "worker"},
+	"apk-recon":       {"pentest", "worker"},
+	// 入口与利用
+	"unauth-exploit":    {"pentest", "worker"},
+	"credential-attack": {"pentest", "worker"},
+	"webshell-toolkit":  {"pentest", "worker"},
+	"memshell-fallback": {"pentest", "worker"},
+	"shell-handler":     {"pentest", "worker"},
+	"vps-reverse-shell": {"pentest", "worker"},
+	"db-utilization":    {"pentest", "worker"},
+	"code-audit":        {"planner", "pentest", "worker"},
+	"lateral-movement":  {"pentest", "worker"},
+	"cloud-security":    {"planner", "pentest", "worker"},
+	// 隧道（选型是方向判断，具体起法是执行）
+	"tunnel-selection": {"planner", "pentest", "worker"},
+	"chisel-tunnel":    {"pentest", "worker"},
+	"suo5-tunnel":      {"pentest", "worker"},
+	"frp-tunnel":       {"pentest", "worker"},
+	"cn-proxy-pool":    {"planner", "pentest", "worker"},
+	// 收尾与引导
+	"kb-finding-merge":       {"planner", "pentest", "worker"},
+	"redteam-setup":          {"planner", "pentest", "worker"},
+	"redteam-kit-host-notes": {"pentest", "worker"},
+	"payout-flow-analysis":   {"planner", "pentest", "worker"},
+	"c2-supershell":          {"pentest", "worker"},
+	// tgsec 知识库（题库式方法论，双方都该查）
+	"tgsec-kb":        {"planner", "pentest", "worker"},
+	"tgsec-offensive": {"planner", "pentest", "worker"},
+	// kbc-* 知识库合集（老魏整理的成套资料，按主题查）
+	"kbc-0day-exploit-library":      {"planner", "pentest", "worker"},
+	"kbc-about-security":            {"planner", "pentest", "worker"},
+	"kbc-black-cat-redteam":         {"planner", "pentest", "worker"},
+	"kbc-cdn-origin-tracing":        {"planner", "pentest", "worker"},
+	"kbc-claude-bughunter":          {"planner", "pentest", "worker"},
+	"kbc-gambling-platform-pentest": {"planner", "pentest", "worker"},
+	"kbc-hack-skills":               {"planner", "pentest", "worker"},
+	"kbc-pentest-execution":         {"planner", "pentest", "worker"},
+	"kbc-pentest-redteam":           {"planner", "pentest", "worker"},
+	"kbc-reverse-skill":             {"pentest", "worker"},
+	"kbc-secatlas":                  {"planner", "pentest", "worker"},
+	"kbc-security-kb-ingest":        {"planner", "pentest", "worker"},
+	"kbc-stopen":                    {"planner", "pentest", "worker"},
+	"kbc-tgsec-suite":               {"planner", "pentest", "worker"},
+	"kbc-web-sec":                   {"planner", "pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default

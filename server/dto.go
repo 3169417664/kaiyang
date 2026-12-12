@@ -62,6 +62,8 @@ type TaskDTO struct {
 	ArchiveBlockedBy   string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs         []int64            `json:"company_ids"`
 	CoverageEnabled    bool               `json:"coverage_enabled"` // 资产覆盖度功能开关(创建时定)
+	ReviewEnabled      bool               `json:"review_enabled"`   // 意图审核（默认关；开启后 planner 交单需人工批准）
+	ReviewAuto         bool               `json:"review_auto"`      // 审核自动处置（AI 预审）
 }
 
 // FindingSeverityDTO 是任务列表里按严重度分档的漏洞计数（严重/高/中/低）。
@@ -135,6 +137,8 @@ func taskDTO(t *Task, status string) TaskDTO {
 		SourceTaskIDs:      sourceIDs,
 		CompanyIDs:         lifecycle.CompanyIDs,
 		CoverageEnabled:    t.CoverageEnabled,
+		ReviewEnabled:      t.ReviewEnabled,
+		ReviewAuto:         t.ReviewAuto,
 	}
 }
 

@@ -3175,3 +3175,72 @@ export interface TunnelView {
   error?: string;
   created_at?: string;
 }
+
+/** 内置提示词模板（来源：ARTEX 0.4.8 原文）。 */
+export interface AgentPromptPreset {
+  key: string;
+  name: string;
+  source: string;
+  description: string;
+  warnings: string;
+  template: string;
+}
+
+/** VPS 跳板台账（SSH 私钥/口令平台托管，接口只回掩码与 has_* 标记）。 */
+export interface VPSHost {
+  id: number;
+  kind: string;
+  label: string;
+  host: string;
+  port: number;
+  user: string;
+  ssh_key_masked: string;
+  has_key: boolean;
+  password_masked: string;
+  has_password: boolean;
+  key_path: string;
+  note: string;
+  prefer_callback: boolean;
+  enabled: boolean;
+  last_check_at: string;
+  last_check_ok: boolean;
+  last_check_msg: string;
+  has_socks_password: boolean;
+}
+
+/** 新建/更新 VPS 的入参。key/password 传 "__masked__" 表示保留原值。 */
+export interface VPSInput {
+  label?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  ssh_key?: string;
+  ssh_password?: string;
+  key_path?: string;
+  note?: string;
+  prefer_callback?: boolean;
+  enabled?: boolean;
+}
+
+/** 仪表盘「系统资源」：后端 5 秒采样一次，history 为最近一分钟走势。 */
+export interface SystemResourceSample {
+  cpu: number;
+  memory: number;
+  disk: number;
+  at: string;
+}
+
+export interface SystemResources {
+  host: { hostname: string; uptime: number; platform: string };
+  cpu: { percent: number; cores: number };
+  memory: { used: number; total: number; percent: number };
+  disk: { free: number; total: number; percent: number; path: string };
+  history: SystemResourceSample[];
+  error?: string;
+}
+
+/** 待审意图汇总（审核开启时 planner 交到 proposed 池，等人工批准）。 */
+export interface ReviewPendingSummary {
+  total: number;
+  tasks: { task_id: number; task_name: string; count: number }[];
+}

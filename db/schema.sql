@@ -2450,3 +2450,34 @@ CREATE TABLE IF NOT EXISTS tunnels (
 );
 CREATE INDEX IF NOT EXISTS idx_tunnels_task ON tunnels(task_id);
 CREATE INDEX IF NOT EXISTS idx_tunnels_state ON tunnels(state);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-VPS  红队 VPS（跳板 / 监听宿主）台账（移植自 ARTEX 0.4.8）
+-- 私钥与口令由平台托管：只存本表，接口一律掩码回传，绝不进模型上下文。
+-- vps_exec 工具经 SSH 在跳板上执行命令（起 frps / 反弹监听 / 作为出口）。
+-- kind=socks5 的出口代理列预留（当前实现只用 ssh 跳板），字段与 ARTEX 对齐，
+-- 便于后续接「VPS 作为全局出口」时不用再迁表。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS vps_hosts (
+    id              BIGSERIAL PRIMARY KEY,
+    kind            TEXT NOT NULL DEFAULT 'ssh',
+    label           TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL,
+    port            INT  NOT NULL DEFAULT 22,
+    user_name       TEXT NOT NULL DEFAULT 'root',
+    ssh_key         TEXT NOT NULL DEFAULT '',
+    ssh_password    TEXT NOT NULL DEFAULT '',
+    key_path        TEXT NOT NULL DEFAULT '',
+    socks_user      TEXT NOT NULL DEFAULT '',
+    socks_password  TEXT NOT NULL DEFAULT '',
+    prefer_egress   BOOLEAN NOT NULL DEFAULT FALSE,
+    note            TEXT NOT NULL DEFAULT '',
+    prefer_callback BOOLEAN NOT NULL DEFAULT FALSE,
+    enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+    last_check_at   TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01 00:00:00+00',
+    last_check_ok   BOOLEAN NOT NULL DEFAULT FALSE,
+    last_check_msg  TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_vps_hosts_enabled ON vps_hosts(enabled, prefer_callback);
