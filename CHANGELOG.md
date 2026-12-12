@@ -17,6 +17,14 @@
 - 移植 `agent/chainskel/` 九类反问决策链骨架；`add_intent` 支持 `chain_tags`，按维度回退。
 - retester 的漏洞上下文返回按类别的 `verifier_checklist`。
 
+### 内网立足点会话（ARTEX 0.4.8 移植）
+
+- `session/`：Session/Registry、PHP/JSP WebShell 驱动、加密通道与加密马模板。
+- `sessions`/`webshell_commands` 表；启动恢复 alive 会话；密钥统一存 vault。
+- `/api/sessions` 列表/详情/登记/删除/exec/read/write/fileop/list/probe；执行前校验 `task_scope`。
+- Agent 工具 `session_list/get/exec/read/write/probe`。
+- 新增 `/intranet` 会话台账 + 探活 + 终端 + 登记对话框。
+
 ### UI
 
 - 侧栏按工作台/作战/情报/执行/知识库/智能/安全/运维/帮助分组，分组强调色用开阳三色。
