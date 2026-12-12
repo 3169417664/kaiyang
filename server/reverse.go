@@ -41,6 +41,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -493,6 +494,30 @@ func (h *PenelopeHandler) ensure(ctx context.Context, listenPort int, iface stri
 	cmd := exec.Command(h.python, args...)
 	if mode == "socket" {
 		cmd.Env = append(os.Environ(), "HOME="+homeDir)
+		// penelope 0.21 在**导入期**就执行 termios.tcgetattr(sys.stdin)，没有 TTY
+		// 直接抛「Inappropriate ioctl for device」退出（2026-12-12 在 .85 复现）。
+		// systemd 下没有 TTY，所以用 script(1) 分配一个伪终端把它包起来：
+		// Linux util-linux 是 `script -qfc "<cmd>" /dev/null`，BSD/macOS 是
+		// `script -q /dev/null <cmd> <args...>`。两者语义一样：pty + 丢弃转录。
+		if scriptBin, serr := exec.LookPath("script"); serr == nil {
+			if runtime.GOOS == "darwin" {
+				bsdArgs := append([]string{"-q", "/dev/null", h.python}, args...)
+				cmd = exec.Command(scriptBin, bsdArgs...)
+			} else {
+				quoted := make([]string, 0, len(args)+1)
+				quoted = append(quoted, shellQuote(h.python))
+				for _, a := range args {
+					quoted = append(quoted, shellQuote(a))
+				}
+				cmd = exec.Command(scriptBin, "-qfc", strings.Join(quoted, " "), "/dev/null")
+			}
+			cmd.Env = append(os.Environ(), "HOME="+homeDir)
+		} else {
+			// 没有 script 就不硬跑：没 TTY 的 penelope 必崩，报清楚比反复拉起强。
+			_ = logFile.Close()
+			return fmt.Errorf("penelope 需要伪终端，但系统没有 script(1)（util-linux）：" +
+				"安装 util-linux，或改用支持 --mcp HTTP 的 penelope 版本")
+		}
 	}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {

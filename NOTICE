@@ -38,6 +38,13 @@ obligations remain in force.
    Modified by KAIYANG: added the SandboxCommand hook and routed Bash
    execution through it; default behaviour is unchanged when the hook is nil.
 
+penelope
+   Author: @brightio <brightiocode@gmail.com>
+   Upstream: https://github.com/brightio/penelope
+   Vendored at: third_party/penelope (version 0.21.0, unmodified)
+   License: GPL-3.0. Distributed as an aggregated, independent program;
+   its source is the vendored file itself.
+
 License: AGPL-3.0. See LICENSE.
 
 The upstream projects' own disclaimers apply: use KAIYANG only against systems

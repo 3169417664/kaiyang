@@ -592,6 +592,12 @@ deploy_binary(){
     cp -r "$f" "$INSTALL_DIR/"
   done
   chmod +x "$INSTALL_DIR/start.sh"
+  # 反弹 shell handler 的第三方 penelope：放到 handler 默认查找路径 data/tools/。
+  # 已有文件不覆盖（用户可能自己换了版本；KAIYANG_PENELOPE_PATH 仍可指向别处）。
+  if [ -f "$INSTALL_DIR/third_party/penelope/penelope.py" ]; then
+    mkdir -p "$INSTALL_DIR/data/tools"
+    [ -f "$INSTALL_DIR/data/tools/penelope.py" ] ||       cp "$INSTALL_DIR/third_party/penelope/penelope.py" "$INSTALL_DIR/data/tools/penelope.py"
+  fi
   ok "程序就绪: $INSTALL_DIR/kaiyang"
 
   # 运行用户

@@ -189,6 +189,12 @@ package_binary() {
     chmod +x "$package_root/start.sh"
   fi
   cp -R skills "$package_root/"
+  # 反弹 shell handler 依赖的第三方 penelope（GPL-3.0，见 third_party/penelope/README.md）。
+  # Windows 包不需要（penelope 依赖 POSIX 的 pwd/termios）。
+  if [ "$goos" != "windows" ] && [ -d third_party/penelope ]; then
+    mkdir -p "$package_root/third_party"
+    cp -R third_party/penelope "$package_root/third_party/"
+  fi
   # 平台自带的 MCP 服务器（FOFA 资产测绘）：相对路径由 start.sh 的 cwd 解析
   [ -d mcp-servers ] && cp -R mcp-servers "$package_root/"
   cp config.example.json "$package_root/"
