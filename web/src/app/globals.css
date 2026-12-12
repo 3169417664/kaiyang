@@ -282,3 +282,16 @@ html {
     -webkit-print-color-adjust: exact;
   }
 }
+
+
+/* 开阳侧栏分组强调色（ARTEX 0.4.8 移植）：选中项用分组色的半透明底，
+   图标/文字保持可读；不改变原有 shadcn token。 */
+.nav-group-cyan { --navc: #16a6b6; }
+.nav-group-indigo { --navc: #3b5bdb; }
+.nav-group-amber { --navc: #d99a2b; }
+[data-sidebar="menu-button"][data-active="true"] {
+  background-color: color-mix(in oklab, var(--navc, #3b5bdb) 16%, transparent) !important;
+}
+[data-sidebar="menu-button"][data-active="true"] svg {
+  color: var(--navc, #3b5bdb);
+}

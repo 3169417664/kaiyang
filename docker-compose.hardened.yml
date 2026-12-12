@@ -25,9 +25,8 @@
 #      一键更新/回滚（selfupdate 要写二进制所在目录）不可用，请用镜像升级；
 #      运行期一键装工具（hostd）不可用（已用 POJUN_PREINSTALL_TOOLS=0 关掉），
 #      工具以镜像内置为准。
-#   4. no-new-privileges 与 bwrap 沙箱：默认档为 bubblewrap 放开了
-#      seccomp/apparmor=unconfined（bwrap 需要非特权 user namespace）。
-#      本档保留这两项，同时加 no-new-privileges；提权到 root 的路仍被堵死。
+#   4. no-new-privileges：禁止 setuid/能力升级；本档同时保留默认档的
+#      seccomp/apparmor 配置，提权到 root 的路仍被堵死。
 #   5. 出站限制不在 compose 能表达的范围内（Docker 无内置 per-container 出站
 #      防火墙）——请配合 KAIYANG 的出口代理/记录代理（EGRESS_PROXY）使用，
 #      见文档「出站白名单」一节。
@@ -42,7 +41,6 @@ services:
       - NET_RAW         # nmap SYN 扫描等 RAW socket
     security_opt:
       - no-new-privileges:true # setuid/能力升级一律无效（蜜罐 payload 常见提权路堵死）
-      # 保留默认档的两项：bwrap 任务级沙箱需要非特权 user namespace。
       - seccomp=unconfined
       - apparmor=unconfined
     read_only: true
