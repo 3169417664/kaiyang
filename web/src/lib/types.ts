@@ -1142,6 +1142,8 @@ export interface TrafficHost {
 /** 任务执行沙箱（bubblewrap）状态与三档设置。 */
 
 export interface Settings {
+  operator_directive?: string;
+  operator_directive_enabled?: boolean;
   notify_on_finding_created?: boolean;
   notify_on_task_completed?: boolean;
   notify_on_goal_achieved?: boolean;
