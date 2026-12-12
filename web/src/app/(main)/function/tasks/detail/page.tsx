@@ -266,11 +266,15 @@ function TaskDetailInner() {
       alive = false;
       clearInterval(t);
     };
-  }, [id, taskMissing]);
+  }, [id, taskMissing, task?.review_enabled]);
 
   // 待审意图数：失败静默重试（与拦截待审批同一套节奏）。
+  // 审核关闭时接口回 409（按设计），所以只在开启时才轮询——否则日志被刷满。
   React.useEffect(() => {
-    if (taskMissing) return;
+    if (taskMissing || !task?.review_enabled) {
+      setReviewPendingCount(0);
+      return;
+    }
     let alive = true;
     const load = () => {
       api
