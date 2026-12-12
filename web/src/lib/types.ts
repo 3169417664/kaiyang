@@ -3108,3 +3108,36 @@ export interface C2NativeEvent {
   message: string;
   created_at: string;
 }
+
+// ---- 内网立足点会话（ARTEX 0.4.8 移植）----
+export interface IntranetSession {
+  id: number;
+  task_id: number;
+  asset_id?: number;
+  name: string;
+  kind: string;
+  url: string;
+  host: string;
+  platform?: string;
+  status: "alive" | "dead" | "unknown" | string;
+  has_secret: boolean;
+  last_used_at?: string;
+  last_checked_at?: string;
+  last_error?: string;
+}
+
+export interface IntranetSessionCommand {
+  id: number;
+  session_id: number;
+  command: string;
+  stdout: string;
+  stderr?: string;
+  ms?: number;
+  ok?: boolean;
+  created_at?: string;
+}
+
+export interface IntranetSessionList {
+  sessions: IntranetSession[];
+  stats: { alive: number; dead: number; unknown: number };
+}

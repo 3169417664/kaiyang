@@ -96,6 +96,7 @@ export const sidebarItems: NavGroup[] = [
     items: [
       { id: "tasks", title: "任务", url: "/function/tasks", icon: Target, perm: "task:read" },
       { id: "webshells", title: "WebShell 台账", url: "/system/webshells", icon: TerminalSquare, perm: "webshell:read" },
+      { id: "intranet", title: "内网作战", url: "/intranet", icon: Network, perm: "task:read" },
       { id: "c2", title: "监听器 / C2", url: "/system/c2", icon: RadioTower, perm: "c2:read" },
       { id: "payload-lab", title: "载荷实验室", url: "/system/payload-lab", icon: Package, perm: "c2:read" },
     ],

@@ -5,6 +5,7 @@
 
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
+import type { IntranetSession, IntranetSessionCommand, IntranetSessionList } from "@/lib/types";
 import type {
   ActiveFindingRetest,
   RetestCandidate,
@@ -357,6 +358,20 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 export const api = {
   // 后端应用版本号（release 时由 ldflags 注入，默认 "dev"）。
   health: () => get<{ ok: boolean; status: string }>("/health"),
+  // ---- 内网立足点会话 ----
+  intranetSessions: (taskId?: number, status?: string) => {
+    const q = new URLSearchParams();
+    if (taskId) q.set("task_id", String(taskId));
+    if (status) q.set("status", status);
+    const qs = q.toString();
+    return get<IntranetSessionList>(`/sessions${qs ? "?" + qs : ""}`);
+  },
+  intranetSession: (id: number) => get<{ session: IntranetSession; commands: IntranetSessionCommand[] }>(`/sessions/${id}`),
+  intranetSessionCreate: (body: Record<string, unknown>) => post<{ id: number; session: IntranetSession }>("/sessions", body),
+  intranetSessionDelete: (id: number) => del<{ deleted: number }>(`/sessions/${id}`),
+  intranetSessionExec: (id: number, command: string, timeoutSeconds = 30) =>
+    post<{ session_id: number; stdout: string; stderr: string; duration_ms: number; timed_out: boolean }>(`/sessions/${id}/exec`, { command, timeout_seconds: timeoutSeconds }),
+  intranetSessionProbe: (id: number) => post<{ session_id: number; status: string; error?: string }>(`/sessions/${id}/probe`, {}),
   version: () => get<{ service: string; version: string }>("/version"),
 
   // ---- auth ----
