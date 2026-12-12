@@ -1172,6 +1172,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/fileop", s.fileopIntranetSession)
 	mux.HandleFunc("POST /api/sessions/{id}/list", s.listIntranetSessionDir)
 	mux.HandleFunc("POST /api/sessions/{id}/probe", s.probeIntranetSession)
+	// 外网→内网任务移交（ARTEX 0.4.8）：同一会话重复交接返回已有子任务。
+	mux.HandleFunc("POST /api/sessions/{id}/handoff", s.sessionHandoff)
+	// 未授权网段审批（ARTEX 0.4.8 期 4）：发现侧按 /24、/48 登记，人工批准后扩 scope。
+	mux.HandleFunc("GET /api/tasks/{id}/pending-scope", s.listPendingScope)
+	mux.HandleFunc("POST /api/tasks/{id}/pending-scope/approve-all", s.approveAllPendingScope)
+	mux.HandleFunc("POST /api/pending-scope/{id}/decide", s.decidePendingScope)
 
 	mux.HandleFunc("GET /api/webshells", s.listWebshells)
 	mux.HandleFunc("POST /api/webshells", s.createWebshell)
