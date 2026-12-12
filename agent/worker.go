@@ -68,6 +68,10 @@ type Worker struct {
 	workDir              string
 	proxyAddr            string
 	proxyCACert          string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	// taskProxyResolver 按 taskID 解析任务级出口（每任务独立 MITM）；返回空
+	// 地址时回落上面的全局 proxyAddr/proxyCACert。每 run 读取（隧道/录制状态
+	// 变化无需重建 agent）。nil = 没有任务级出口，行为与旧版一致。
+	taskProxyResolver func(taskID int64) (addr, caCert string)
 	webSearch            WebSearchOpts     // web_search tool backend selection (off by default)
 	tx                   *transcript.Store // raw LLM conversation persistence (nil = off)
 	window               int               // context window in tokens (for compaction)
@@ -271,6 +275,24 @@ func (w *Worker) compactionWindow() int {
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
+
+// SetTaskProxyResolver 注入任务级出口解析器（每任务独立 MITM 的地址+CA）。
+// resolver 返回空地址表示该任务没有任务级出口，回落 SetProxy 的全局出口。
+func (w *Worker) SetTaskProxyResolver(fn func(taskID int64) (string, string)) {
+	w.taskProxyResolver = fn
+}
+
+// proxyForTask 解析本次 run 的出口：任务级实例优先，未命中回落全局。
+// 纯读，便于测试；在 execute 入口调用一次，同一 run 内所有子进程/原生 HTTP
+// 共用同一出口，避免中途切换导致录制链断裂。
+func (w *Worker) proxyForTask(taskID int64) (addr, caCert string) {
+	if w.taskProxyResolver != nil {
+		if a, c := w.taskProxyResolver(taskID); strings.TrimSpace(a) != "" {
+			return a, c
+		}
+	}
+	return w.proxyAddr, w.proxyCACert
+}
 
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
@@ -651,8 +673,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		attribute.String("gen_ai.request.model", w.model),
 	)
 	defer span.End()
+	// 本 run 的出口：任务级 MITM（有隧道时经 socks 上游）优先，否则全局出口。
+	proxyAddr, proxyCACert := w.proxyForTask(taskID)
 	tsx := NewToolSet(ts, name)
-	tsx.SetEgressProxy(w.proxyAddr, w.proxyCACert) // 原生 http_request/session_login 与 Bash 同源出口
+	tsx.SetEgressProxy(proxyAddr, proxyCACert) // 原生 http_request/session_login 与 Bash 同源出口
 	tsx.SetTaskCredentialResolver(w.taskCredResolver)
 	tsx.SetProgramProfile(w.programProfile)
 	tsx.SetReviewEnabled(w.reviewEnabledFn)
@@ -705,7 +729,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// 血缘、意图 token 台账、coverage、related_tasks 等）不进 worker 视图，省掉每次
 	// 启动的重建计算与注入前缀。worker 只需要「别人发现了什么」做去重与联想。
 	overview := renderWorkerGraphOverview(tsx.workerOverviewData())
-	sysBody := workerSystemWith(w.agentKey, w.proxyAddr, w.proxyCACert, w.workDir, runDir, w.taskPromptOverride, w.promptOverlay())
+	sysBody := workerSystemWith(w.agentKey, proxyAddr, proxyCACert, w.workDir, runDir, w.taskPromptOverride, w.promptOverlay())
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}
@@ -771,8 +795,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
 		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
 		EnableWebFetch: true,
-		WebFetchProxy:  w.proxyAddr,
-		WebFetchCACert: w.proxyCACert,
+		WebFetchProxy:  proxyAddr,
+		WebFetchCACert: proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
 		EnableWebSearch:       w.webSearch.Enabled,
@@ -785,7 +809,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
 		// Bash/job 子进程：代理 + 本任务稳定分配的 UA（任务内不更换）。
-		BashEnv:    uaEnv(proxyEnv(w.proxyAddr, w.proxyCACert), w.uaForTask(taskID)),
+		BashEnv:    uaEnv(proxyEnv(proxyAddr, proxyCACert), w.uaForTask(taskID)),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,
