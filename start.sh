@@ -78,8 +78,13 @@ while :; do
 
 	case "$code" in
 		0)
-			echo "[kaiyang] 正常退出"
-			exit 0
+			# 正常退出也要「重启」而不是收工：kaiyang 自己退出（比如更新把二进制
+			# mv 走、进程被外部 TERM 过又没收到信号）后，若这里直接 exit 0，宿主机
+			# 会留着一个仍占端口的孤儿进程、systemd 却以为结束了，下一次拉起必然
+			# bind 失败。用户真正想停的场景由 stopping 分支（exit 0）处理。
+			echo "[kaiyang] 正常退出，重新拉起"
+			delay=1
+			crashes=0
 			;;
 		"$RESTART_CODE")
 			# 更新/回滚已就绪：重跑后 kaiyang 会在启动时完成换装（见 selfupdate.Bootstrap）。

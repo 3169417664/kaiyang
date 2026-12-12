@@ -533,6 +533,19 @@ deploy_binary(){
   [ -d "$src" ] || die "发行包结构异常: 找不到 $src"
 
   mkdir -p "$INSTALL_DIR"
+  # 升级时服务可能正在跑：先停掉再覆盖。不停的话新进程会被 systemd 拉起、
+  # 撞上旧进程占着的端口，连撞 5 次后单服务置 failed（2026-12-12 真机复现）。
+  local was_active=0
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    was_active=1
+    systemctl stop "$SERVICE" 2>/dev/null || true
+    # 等端口真正释放（start.sh 转发 SIGTERM 后本体可能还在优雅关闭）
+    for _ in $(seq 1 20); do
+      pgrep -f "^\./kaiyang" >/dev/null 2>&1 || pgrep -f "$INSTALL_DIR/kaiyang" >/dev/null 2>&1 || break
+      sleep 1
+    done
+    pkill -f "$INSTALL_DIR/kaiyang" 2>/dev/null || true
+  fi
   # 程序/skills 覆盖；config.json / jwt.key / data 不在 zip 里，天然不被动
   # 二进制不能直接 cp 覆盖正在运行的进程（Linux 报 ETXTBSY "Text file busy"），
   # 先落到同目录临时名再 rename——rename 对运行中的可执行文件是合法的。
@@ -692,6 +705,9 @@ WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
   systemctl enable "$SERVICE" 2>/dev/null || true
+  if [ "${was_active:-0}" = "1" ]; then
+    ok "已停掉在跑的旧服务，装完自动重启（如需停机升级可先 systemctl stop）"
+  fi
   # 升级场景下服务可能已经在跑：enable --now 不会重启它，必须显式 restart
   # 才会用上新换的二进制。
   systemctl restart "$SERVICE"

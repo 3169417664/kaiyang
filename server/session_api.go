@@ -579,9 +579,16 @@ func (s *Server) createIntranetSession(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = targetURL
 	}
+	// 绕过结论要进 Note：列表页不看 probe JSON，操作员得一眼看到「这个马还能不能执行」。
+	note := strings.TrimSpace(req.Note)
+	if info.Bypass != "" {
+		note = strings.TrimSpace(note + " [disable_functions 绕过: " + info.Bypass + " → " + info.BypassLib + "]")
+	} else if info.BypassNote != "" {
+		note = strings.TrimSpace(note + " [绕过探测: " + info.BypassNote + "]")
+	}
 	id, err := rt.store.Create(r.Context(), db.SessionCreate{
 		TaskID: req.TaskID, AssetID: req.AssetID, Name: name, Kind: info.Kind,
-		URL: targetURL, Host: host, Platform: info.Platform, Note: strings.TrimSpace(req.Note),
+		URL: targetURL, Host: host, Platform: info.Platform, Note: note,
 		Status: "alive", CredentialID: credID,
 	})
 	if err != nil {
