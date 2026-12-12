@@ -90,6 +90,9 @@ type Server struct {
 	listeners *listener.Manager
 	// vault 是凭据保险库（加密存储 SSH 跳板密码/私钥等）。
 	vault *vault.Store
+	// sessions 是内网会话运行时（移植自 ARTEX 0.4.8）。PG + vault 都可用时初始化；
+	// nil = 未启用，所有 /api/sessions 与 session_* 工具返回「未启用」。
+	sessions *sessionRuntime
 	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
 	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
 	// 所有 C2 API/工具返回「未启用」）。
@@ -270,6 +273,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			go s.c2native.ResumeRunning(s.ctx)
 		}
 	}
+	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
+	s.initSessions()
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
 		return agent.ConnectBack{Mode: cb.Mode, LHOST: cb.LHOST, LPORT: cb.LPORT, Via: cb.Via}
@@ -1154,6 +1159,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/credentials/intranet", s.getIntranetCredentials)
 	// WebShell 台账（上游 v0.4.124）：登记 / 列表 / 详情 / 编辑 / 删除 / 执行 /
 	// 探活 / 资产关联 / 审计。执行统一走 Manager 出口链。
+	// 内网会话（ARTEX 0.4.8 会话子系统移植）：RBAC 复用 task 权限（/sessions 前缀
+	// 已在 permissionForRequest 映射），operator+ 可读可执行，viewer 只读。
+	mux.HandleFunc("GET /api/sessions", s.listIntranetSessions)
+	mux.HandleFunc("POST /api/sessions", s.createIntranetSession)
+	mux.HandleFunc("GET /api/sessions/{id}", s.getIntranetSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteIntranetSession)
+	mux.HandleFunc("GET /api/sessions/{id}/commands", s.listIntranetSessionCommands)
+	mux.HandleFunc("POST /api/sessions/{id}/exec", s.execIntranetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/read", s.readIntranetSessionFile)
+	mux.HandleFunc("POST /api/sessions/{id}/write", s.writeIntranetSessionFile)
+	mux.HandleFunc("POST /api/sessions/{id}/fileop", s.fileopIntranetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/list", s.listIntranetSessionDir)
+	mux.HandleFunc("POST /api/sessions/{id}/probe", s.probeIntranetSession)
+
 	mux.HandleFunc("GET /api/webshells", s.listWebshells)
 	mux.HandleFunc("POST /api/webshells", s.createWebshell)
 	mux.HandleFunc("POST /api/webshells/probe-all", s.probeAllWebshells)

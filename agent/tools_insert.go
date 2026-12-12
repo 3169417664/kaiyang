@@ -774,6 +774,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// 原生 HTTP 执行器 + 会话复用（红队版 v0.7.0 下放）：直接发请求拿结构化结果，
 		// 登录态进任务级 cookie jar 跨意图复用——「登录→越权→回读」成为基本能力。
 		t.httpRequest(), t.sessionLogin(),
+		// 内网立足点会话（移植自 ARTEX 0.4.8）：列表/详情/执行/读写文件/探活。
+		// 执行与文件读写前由 server 运行时校验 task_scope，结果写回 fact/资产。
+		t.sessionList(), t.sessionGet(), t.sessionExec(), t.sessionRead(), t.sessionWrite(), t.sessionProbe(),
 		// PoC 脚手架（红队版 v0.7.0 下放）：按类别生成可运行的验证骨架。
 		t.pocScaffold(),
 		// 任务级后台作业（红队版 v0.7.0 下放）：长扫描跨意图存活。
@@ -841,6 +844,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// auth_request：用资产上已登记的凭据组装带认证的请求（横向/越权验证的前提）。
 		t.authRequest(),
 		t.httpRequest(), t.sessionLogin(),
+		// 内网立足点会话（移植自 ARTEX 0.4.8）：人机控制面同样可操作。
+		t.sessionList(), t.sessionGet(), t.sessionExec(), t.sessionRead(), t.sessionWrite(), t.sessionProbe(),
 		t.diffResponses(), t.diffResponses(),
 		// api_contract：读目标暴露的 API 契约文件，拿到比爬虫更准的接口清单。
 		t.apiContractTool(),

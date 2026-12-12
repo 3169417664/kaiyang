@@ -2362,3 +2362,47 @@ CREATE INDEX IF NOT EXISTS idx_oast_interactions_task ON oast_interactions(task_
 -- ══════════════════════════════════════════════════════════════════════════
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_score REAL NOT NULL DEFAULT 0;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_evidence TEXT NOT NULL DEFAULT '';
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-SESSION  内网会话子系统（移植自 ARTEX 0.4.8，P0 范围）
+-- 会话元数据与执行审计。连接密钥/口令统一存 vault（credential_id 指向
+-- credentials.id），本表不落明文；启动时从 status='alive' 恢复活会话。
+-- 表结构与 db/session.go 的 sessionSchema 常量保持同步（两处同步维护）。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS sessions (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT NOT NULL DEFAULT 0,
+    asset_id        BIGINT NOT NULL DEFAULT 0,
+    name            TEXT NOT NULL DEFAULT '',
+    kind            TEXT NOT NULL DEFAULT '',
+    url             TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    platform        TEXT NOT NULL DEFAULT 'linux',
+    note            TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'unknown', -- unknown/alive/dead
+    credential_id   BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at    TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    last_error      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_task ON sessions(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+
+CREATE TABLE IF NOT EXISTS webshell_commands (
+    id              BIGSERIAL PRIMARY KEY,
+    session_id      BIGINT NOT NULL DEFAULT 0,
+    task_id         BIGINT NOT NULL DEFAULT 0,
+    actor           TEXT NOT NULL DEFAULT '',
+    command         TEXT NOT NULL,
+    stdout_preview  TEXT NOT NULL DEFAULT '',
+    stderr_preview  TEXT NOT NULL DEFAULT '',
+    exit_code       INT NOT NULL DEFAULT 0,
+    duration_ms     BIGINT NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL DEFAULT 'ok',
+    error           TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_commands_session ON webshell_commands(session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_webshell_commands_task ON webshell_commands(task_id, id DESC);
