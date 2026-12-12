@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>开阳 KAIYANG · MULTI-STAR OPS — AI 自主渗透测试平台</title>
+  <meta name="description" content="开阳 KAIYANG 是以 Pojun 为执行底座、缝合 artex-ld 可控编排与 AntiFox 交付能力的 AI 自主渗透测试平台：多 Agent 推进、执行沙箱、蜜罐反制防护、全程证据留痕与中文报告。" />
+  <meta property="og:title" content="开阳 KAIYANG · MULTI-STAR OPS" />
+  <meta property="og:description" content="多星合一，合而为刃。AI 自主渗透测试平台。" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav" id="top">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top" aria-label="开阳 KAIYANG 首页">
+        <img src="assets/kaiyang-mark.svg" width="36" height="36" alt="" />
+        <span class="brand-text">
+          <strong>开阳 KAIYANG</strong>
+          <small>MULTI-STAR OPS</small>
+        </span>
+      </a>
+      <nav class="nav-links" id="navLinks" aria-label="主导航">
+        <a href="#capabilities">能力</a>
+        <a href="#architecture">架构</a>
+        <a href="#quickstart">快速开始</a>
+        <a href="#boundary">安全边界</a>
+        <a class="nav-cta" href="https://github.com/3169417664/kaiyang" rel="noopener">GitHub ↗</a>
+      </nav>
+      <button class="nav-toggle" id="navToggle" aria-label="展开菜单" aria-expanded="false">☰</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="dot"></span> AI 自主渗透测试平台</p>
+          <h1>多星合一<br /><em>合而为刃</em></h1>
+          <p class="lede">
+            以 Pojun 为执行底座，缝合 artex-ld 的可控编排与 AntiFox 的交付能力。
+            planner / worker / mainagent 多 Agent 自主推进，双图联动、意图队列、全程证据留痕。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/3169417664/kaiyang/releases/latest" rel="noopener">下载最新版本</a>
+            <a class="btn btn-ghost" href="https://github.com/3169417664/kaiyang" rel="noopener">查看源码</a>
+          </div>
+          <ul class="badges" aria-label="技术栈">
+            <li>Go 1.26</li>
+            <li>Next.js</li>
+            <li>PostgreSQL 16</li>
+            <li>AGPL-3.0</li>
+          </ul>
+        </div>
+
+        <div class="terminal" aria-label="任务执行示例">
+          <div class="terminal-bar">
+            <span class="tdot red"></span><span class="tdot amber"></span><span class="tdot green"></span>
+            <span class="terminal-title">kaiyang · task #12</span>
+          </div>
+          <pre class="terminal-body"><code><span class="t-dim">05:30:56</span> <span class="t-cyan">[planner]</span> task 12 规划中… (edge 触发)
+<span class="t-dim">05:31:37</span> <span class="t-cyan">[intent]</span>  #178 SQL 注入验证 → open
+<span class="t-dim">05:34:55</span> <span class="t-green">[worker]</span>  #178 done · 事实1 资产3 漏洞1
+<span class="t-dim">05:34:55</span> <span class="t-amber">[finding]</span> critical · UNION 读取全库数据
+<span class="t-dim">05:35:10</span> <span class="t-cyan">[intent]</span>  #179 文件包含 / 不安全生产 → open
+<span class="t-dim">05:39:25</span> <span class="t-green">[worker]</span>  #179 done · 事实2 资产8 漏洞2
+<span class="t-dim">05:39:47</span> <span class="t-cyan">[planner]</span> prove_goal · 证据 #196 / #198
+<span class="t-dim">05:39:51</span> <span class="t-dim">[engine]</span>  task 12 规划完成</code></pre>
+          <p class="terminal-note">示例输出 · 靶场授权测试记录</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">CAPABILITIES</p>
+          <h2>为真实红队流程而生</h2>
+          <p class="section-sub">不是“扫一遍出报告”的扫描器，而是能持续规划、执行、验证、交付的自主作战平台。</p>
+        </header>
+
+        <div class="cards">
+          <article class="card">
+            <div class="card-icon cyan">◎</div>
+            <h3>多 Agent 自主推进</h3>
+            <p>planner 是唯一意图生成者，worker 领取意图执行并写回双图；图一变就唤醒 planner，形成闭环。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon cyan">▣</div>
+            <h3>执行沙箱</h3>
+            <p>bubblewrap 一次性 namespace：系统只读、仅任务目录可写；纯 nmap/masscan 走 host lane，其余命令一律进沙箱。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon amber">◈</div>
+            <h3>蜜罐反制防护</h3>
+            <p>Honeyguard 覆盖 curl|bash、base64|sh、pickle、目标 pip/npm、git checkout 等 9 类诱导；隔离目录执行默认阻断。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon amber">◇</div>
+            <h3>OAST 带外回调</h3>
+            <p>为盲 SSRF、XXE、无回显注入铸造任务级 token；目标回连即证明请求成立，命中自动生成发现草稿。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon cyan">▤</div>
+            <h3>证据与交付</h3>
+            <p>MITM 流量录制、任务附件、截图与请求响应留痕；中文 docx 报告含复现步骤、证据与修复建议。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon cyan">◫</div>
+            <h3>多用户与审核</h3>
+            <p>admin / operator / viewer 三角色、路由级权限、登录锁定、审计日志；高危场景可开启意图审核。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon amber">⌁</div>
+            <h3>出口治理</h3>
+            <p>Clash / mihomo 内核、代理池熔断、SSH 跳板与严格出口：池全熔断时失败关闭，不允许真实 IP 直连泄漏。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon amber">▧</div>
+            <h3>攻防资产运营</h3>
+            <p>WebShell 台账、原生 C2 Beacon、Payload Lab 与宿主工具链；高危能力仅管理员可用，默认关闭。</p>
+          </article>
+          <article class="card">
+            <div class="card-icon cyan">▦</div>
+            <h3>知识库</h3>
+            <p>全局与任务级双层知识库；pgvector 语义检索，扩展缺失时自动降级关键词，Agent 按需检索。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="architecture">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">ARCHITECTURE</p>
+          <h2>双图驱动，意图闭环</h2>
+          <p class="section-sub">全局资产图 × 每任务探索图；意图在队列中流转，执行结果写回图与证据链。</p>
+        </header>
+
+        <div class="flow" role="img" aria-label="架构流程：planner 生成意图，worker 执行，写回双图与证据，mainagent 对话">
+          <div class="flow-node">
+            <span class="flow-tag">PLANNER</span>
+            <strong>规划</strong>
+            <small>只读态势 · 生成意图</small>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node accent">
+            <span class="flow-tag">INTENT QUEUE</span>
+            <strong>意图队列</strong>
+            <small>优先级 · 审核 · 领取</small>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">
+            <span class="flow-tag">WORKER</span>
+            <strong>执行</strong>
+            <small>工具调用 · 沙箱 · 取证</small>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">
+            <span class="flow-tag">DUAL GRAPH</span>
+            <strong>写回</strong>
+            <small>资产图 · 探索图 · 证据</small>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="stack-item"><span>执行面</span>Bash / HTTP / 会话复用 / WebShell / C2 / Payload Lab</div>
+          <div class="stack-item"><span>控制面</span>RBAC / 审核 / 拦截规则 / 审计 / LLM 路由与失败切换</div>
+          <div class="stack-item"><span>数据面</span>PostgreSQL 16 唯一存储 / pgvector / 流量录制 / 报告资产</div>
+          <div class="stack-item"><span>交付面</span>中文 docx / 复现步骤 / 截图与流量证据 / 修复建议</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="kicker">QUICK START</p>
+          <h2>一条命令开始</h2>
+          <p class="section-sub">依赖 PostgreSQL 16+；探索需配置 LLM（Anthropic / OpenAI / 兼容网关）。</p>
+        </header>
+
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-head"><span>Linux / macOS 一键安装</span><button class="copy" data-copy="curl -fsSL https://github.com/3169417664/kaiyang/releases/latest/download/install.sh | sudo bash">复制</button></div>
+            <pre><code>curl -fsSL https://github.com/3169417664/kaiyang/releases/latest/download/install.sh | sudo bash</code></pre>
+          </div>
+          <div class="code-card">
+            <div class="code-head"><span>Docker Compose</span><button class="copy" data-copy="docker compose up -d">复制</button></div>
+            <pre><code>docker compose up -d</code></pre>
+          </div>
+          <div class="code-card wide">
+            <div class="code-head"><span>源码构建（内嵌前端）</span><button class="copy" data-copy="cd web && npm ci && NEXT_EXPORT=1 npx next build
+cd .. && cp -r web/out/. server/webui/dist/
+CGO_ENABLED=0 go build -tags embedui -o kaiyang ./cmd/kaiyang">复制</button></div>
+            <pre><code>cd web &amp;&amp; npm ci &amp;&amp; NEXT_EXPORT=1 npx next build
+cd .. &amp;&amp; cp -r web/out/. server/webui/dist/
+CGO_ENABLED=0 go build -tags embedui -o kaiyang ./cmd/kaiyang</code></pre>
+          </div>
+        </div>
+        <p class="quick-note">首次启动访问 <code>/setup</code> 设置管理员密码；环境变量暂时保留 <code>POJUN_*</code> 前缀以兼容存量部署。</p>
+      </div>
+    </section>
+
+    <section class="section boundary" id="boundary">
+      <div class="wrap boundary-inner">
+        <div>
+          <p class="kicker">AUTHORIZED USE ONLY</p>
+          <h2>只用于你拥有或已获授权的目标</h2>
+          <p>
+            KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系统与隔离靶场。
+            禁止对未授权目标进行扫描、探测、利用或任何破坏性操作。高危能力默认关闭或仅管理员可用；
+            使用前请阅读仓库中的 <a href="https://github.com/3169417664/kaiyang/blob/main/SECURITY.md" rel="noopener">SECURITY.md</a>
+            与 <a href="https://github.com/3169417664/kaiyang/blob/main/LICENSE" rel="noopener">LICENSE</a>。
+          </p>
+        </div>
+        <ul class="boundary-list">
+          <li><span>宿主命令</span>仅管理员发起的运行可用</li>
+          <li><span>会话令牌</span>HttpOnly Cookie，服务端会话绑定</li>
+          <li><span>原生 C2</span>注册默认 pending，必须人工批准</li>
+          <li><span>执行沙箱</span>默认告警，可切强制拒绝</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="assets/kaiyang-mark.svg" width="28" height="28" alt="" />
+        <span>开阳 KAIYANG · MULTI-STAR OPS</span>
+      </div>
+      <nav class="footer-links" aria-label="页脚">
+        <a href="https://github.com/3169417664/kaiyang" rel="noopener">GitHub</a>
+        <a href="https://github.com/3169417664/kaiyang/releases" rel="noopener">Releases</a>
+        <a href="https://github.com/3169417664/kaiyang/blob/main/docs/%E9%83%A8%E7%BD%B2%E6%89%8B%E5%86%8C.md" rel="noopener">部署手册</a>
+        <a href="https://github.com/3169417664/kaiyang/blob/main/CHANGELOG.md" rel="noopener">更新日志</a>
+      </nav>
+      <p class="copyright">© <span id="year">2026</span> KAIYANG · AGPL-3.0 · 仅供授权安全测试</p>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
