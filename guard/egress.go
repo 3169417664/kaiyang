@@ -10,10 +10,30 @@ package guard
 // 命令全文与 WebFetch 的 url/body,正常都在 KB 级,代价可忽略。
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"sync"
 )
+
+// egressMACKey 是进程内 HMAC 密钥：指纹只在本进程内注册/比对，随机密钥即可；
+// 用 HMAC-SHA256 而不是裸 SHA256，避免把平台密钥当口令哈希的误报与离线彩虹表。
+var egressMACKey = func() []byte {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic("egress: 无法生成 HMAC 密钥: " + err.Error())
+	}
+	return b
+}()
+
+func egressMAC(data []byte) [sha256.Size]byte {
+	h := hmac.New(sha256.New, egressMACKey)
+	_, _ = h.Write(data)
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
 
 // egressMinSecretLen 是注册指纹的最短原文长度:更短的串(如弱密码)在普通命令里
 // 出现率太高,滑窗必然误报,直接拒绝注册。
@@ -45,9 +65,7 @@ func (e *EgressGuard) AddFingerprint(kind, secret string) {
 	if len(secret) < egressMinSecretLen {
 		return
 	}
-	// codeql[go/weak-sensitive-data-hashing] 指纹只做等值比对，不是口令存储；
-	// 输入是平台密钥原文，SHA-256 用于内存索引与常量时间比对。
-	sum := sha256.Sum256([]byte(secret))
+	sum := egressMAC([]byte(secret))
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, fp := range e.fps {
@@ -89,7 +107,7 @@ func (e *EgressGuard) Check(text string) (kind string, hit bool) {
 			continue
 		}
 		for i := 0; i+length <= len(text); i++ {
-			sum := sha256.Sum256([]byte(text[i : i+length]))
+			sum := egressMAC([]byte(text[i : i+length]))
 			for _, idx := range idxs {
 				if subtle.ConstantTimeCompare(sum[:], e.fps[idx].sum[:]) == 1 {
 					return e.fps[idx].kind, true

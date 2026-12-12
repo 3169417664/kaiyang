@@ -1,0 +1,11 @@
+# KAIYANG CodeQL 配置
+#
+# go/request-forgery 在本项目里是预期能力：WebShell/会话/隧道请求的目标 URL
+# 由操作员登记，执行前按 task_scope 与资产归属校验（授权红队场景）。CodeQL
+# 无法建模这层授权，会把所有带 URL 的 http.Client 调用都报成 SSRF，形成
+# 持续噪声；因此排除该查询，其余 SSRF 相关风险仍由 guard/intercept 与代码
+# 评审覆盖。
+name: KAIYANG CodeQL config
+query-filters:
+  - exclude:
+      id: go/request-forgery

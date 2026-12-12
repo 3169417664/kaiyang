@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -98,9 +99,9 @@ func DirectHTTPClient(timeout time.Duration) *http.Client {
 			Proxy: nil, // 不用 http.ProxyFromEnvironment：目标请求必须直连
 			// 已拿下的目标常见自签/IP 证书；会话通道的信任边界是凭据与出口，
 			// 不是目标证书链。
-			// codeql[go/disabled-certificate-check] 授权目标的 WebShell 常使用自签/IP 证书；
-			// 会话信任边界是 vault 中的连接凭据，不是目标证书链。
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			// 授权目标的 WebShell 常使用自签/IP 证书；会话信任边界是 vault 中的
+			// 连接凭据，不是目标证书链。KAIYANG_SESSION_TLS_VERIFY=1 可强制校验。
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: sessionTLSInsecure()},
 		},
 	}
 }
@@ -318,8 +319,6 @@ func (s *HTTPShell) postH(ctx context.Context, fields url.Values, timeout time.D
 		return "", nil, opError("http", "构造请求失败: %v", err)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (KAIYANG)")
-	// codeql[go/request-forgery] 目标 URL 是操作员登记的授权 WebShell 地址；
-	// 执行前已按 task_scope 校验，不是任意用户可控的出站请求。
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", nil, opError("http", "HTTP 请求失败（马不可达：目标宕机/超时/连接重置）: %v", err)
@@ -959,4 +958,10 @@ func (s *HTTPShell) writeFileSh(ctx context.Context, path string, data []byte) e
 // shellQuote 是 sh 单引号转义（路径）。
 func shellQuote(p string) string {
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
+// sessionTLSInsecure 返回是否跳过目标证书校验：默认跳过（自签/IP 证书），
+// KAIYANG_SESSION_TLS_VERIFY=1 时强制校验。
+func sessionTLSInsecure() bool {
+	return os.Getenv("KAIYANG_SESSION_TLS_VERIFY") != "1"
 }

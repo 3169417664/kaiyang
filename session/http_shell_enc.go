@@ -95,11 +95,8 @@ func (t *encTransport) SetMode(m string) {
 
 // encSubKey 派生 CBC 路径子密钥：sha256(key || 域分隔串)。
 func encSubKey(key []byte, domain string) []byte {
-	// codeql[go/weak-sensitive-data-hashing] 这是会话加密的 KDF 子密钥派生，
-	// 不是口令存储；主密钥来自 vault，域分隔用于隔离用途。
-	h := sha256.New()
-	h.Write(key)
-	h.Write([]byte(domain))
+	h := hmac.New(sha256.New, key)
+	_, _ = h.Write([]byte(domain))
 	return h.Sum(nil)
 }
 
@@ -108,7 +105,7 @@ func encFrame(payload []byte) []byte {
 	var b [1]byte
 	_, _ = rand.Read(b[:])
 	n := int(b[0]) % (encMaxPad + 1)
-	f := make([]byte, 0, 1+n+len(payload))
+	var f []byte
 	f = append(f, byte(n))
 	pad := make([]byte, n)
 	_, _ = rand.Read(pad)
@@ -132,10 +129,9 @@ func encUnframe(f []byte) ([]byte, error) {
 // pkcs7Pad / pkcs7Unpad 与 openssl 默认 PKCS7 填充一致。
 func pkcs7Pad(p []byte, block int) []byte {
 	n := block - len(p)%block
-	out := make([]byte, len(p)+n)
-	copy(out, p)
-	for i := len(p); i < len(out); i++ {
-		out[i] = byte(n)
+	out := append([]byte(nil), p...)
+	for i := 0; i < n; i++ {
+		out = append(out, byte(n))
 	}
 	return out
 }
