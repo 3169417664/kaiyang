@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +25,10 @@ const (
 	settingNotifyPublicBaseURL = "notify_public_base_url"
 	// settingNotifyDigestMinutes 是汇总模式的周期（分钟）。
 	settingNotifyDigestMinutes = "notify_digest_interval_min"
+	// 三类事件的全局开关；渠道 filter 里的同名 *bool 字段优先。
+	settingNotifyOnFindingCreated = "notify_on_finding_created"
+	settingNotifyOnTaskCompleted  = "notify_on_task_completed"
+	settingNotifyOnGoalAchieved   = "notify_on_goal_achieved"
 )
 
 const (
@@ -431,16 +437,32 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 		log.Printf("[notify] 解析资产名失败 finding=%d: %v", snap.FindingID, err)
 	}
 	item := notify.Item{
-		FindingID:  snap.FindingID,
-		Name:       snap.Name,
-		VulnClass:  snap.VulnClass,
-		Severity:   snap.Severity,
-		Summary:    snap.Summary,
-		Assets:     assets,
-		FromStatus: snap.FromStatus,
-		ToStatus:   snap.ToStatus,
+		FindingID:       snap.FindingID,
+		Name:            snap.Name,
+		VulnClass:       snap.VulnClass,
+		Severity:        snap.Severity,
+		Summary:         snap.Summary,
+		Assets:          assets,
+		FromStatus:      snap.FromStatus,
+		ToStatus:        snap.ToStatus,
+		TaskName:        snap.TaskName,
+		GoalsMet:        snap.GoalsMet,
+		GoalsTotal:      snap.GoalsTotal,
+		FindingsTotal:   snap.FindingsTotal,
+		FindingsSummary: snap.FindingsSummary,
+		AssetCount:      snap.AssetCount,
+		DurationSec:     snap.DurationSec,
+		GoalName:        snap.GoalName,
+		GoalIndex:       snap.GoalIndex,
+		GoalTotal:       snap.GoalTotal,
 	}
-	if baseURL != "" {
+	switch snap.Kind {
+	case notify.EventTaskCompleted:
+		item.IsTask = true
+	case notify.EventGoalAchieved:
+		item.IsGoal = true
+	}
+	if baseURL != "" && snap.Kind != notify.EventTaskCompleted && snap.Kind != notify.EventGoalAchieved {
 		// 详情页路由见 web/src/app/(main)/function/findings/detail/page.tsx，
 		// 它从 query 参数 id 读取漏洞 id。
 		item.DetailURL = fmt.Sprintf("%s/function/findings/detail?id=%d", baseURL, snap.FindingID)
@@ -552,4 +574,66 @@ func minF(a, b float64) float64 {
 		return a
 	}
 	return b
+}
+
+// notifyTaskCompleted 在任务进入 done 时写一条 task_completed 事件。摘要包含
+// 目标 x/y、漏洞分级、资产数与用时；任何查询失败都只降级该字段，不影响入队。
+func (m *Manager) notifyTaskCompleted(t *Task) {
+	if m == nil || m.pg == nil || t == nil {
+		return
+	}
+	dur := int64(0)
+	if t.CompletedAt > 0 {
+		dur = t.CompletedAt - t.CreatedAt
+	} else {
+		dur = time.Now().Unix() - t.CreatedAt
+	}
+	goalsMet, goalsTotal, findingsTotal, assetCount := 0, 0, 0, 0
+	_ = m.pg.QueryRow(`SELECT count(*), count(*) FILTER (WHERE state='met')
+FROM exploration_nodes WHERE exploration_id=$1 AND kind=$2`, t.ExpID, db.KindGoal).Scan(&goalsTotal, &goalsMet)
+	// 漏洞分级摘要：按 severity 聚合该任务的 findings。
+	summary := ""
+	var id int64
+	if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+		id = n
+		rows, err := m.pg.Query(`SELECT severity, count(*) FROM findings WHERE task_id=$1 GROUP BY severity`, id)
+		if err == nil {
+			defer rows.Close()
+			counts := map[string]int{}
+			for rows.Next() {
+				var sev string
+				var n int
+				if rows.Scan(&sev, &n) == nil {
+					counts[sev] += n
+				}
+			}
+			for _, n := range counts {
+				findingsTotal += n
+			}
+			var parts []string
+			for _, sev := range []string{"critical", "high", "medium", "low"} {
+				if counts[sev] > 0 {
+					parts = append(parts, fmt.Sprintf("%s %d", notify.SeverityLabel(sev), counts[sev]))
+				}
+			}
+			summary = strings.Join(parts, " / ")
+		}
+		_ = m.pg.QueryRow(`SELECT count(*) FROM assets WHERE $1 = ANY(task_ids)`, id).Scan(&assetCount)
+	}
+	snap := notify.Snapshot{
+		Kind:            notify.EventTaskCompleted,
+		TaskID:          id,
+		TaskName:        t.Name,
+		GoalsMet:        goalsMet,
+		GoalsTotal:      goalsTotal,
+		FindingsTotal:   findingsTotal,
+		FindingsSummary: summary,
+		AssetCount:      assetCount,
+		DurationSec:     dur,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, err := m.pg.AddNotificationEvent(ctx, notify.EventTaskCompleted, 0, snap); err != nil {
+		log.Printf("[notify] task %s 完成通知入队失败: %v", t.ID, err)
+	}
 }

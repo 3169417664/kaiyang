@@ -321,7 +321,18 @@ ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, from, re
 // SetNodeState updates any node's state (never deletes). content_version bumps
 // so a folded member's state flip invalidates its digest's cached body (§5.3).
 func (s *ExplorationStore) SetNodeState(id int64, state string) error {
+	// 首次进入 met 的 goal 节点触发 goal_achieved 通知（尽力而为，不影响状态更新）。
+	// 只在目标打通时多读一次；其它状态保持原有单条 UPDATE 的开销。
+	var goal *Node
+	if state == "met" {
+		if n, err := s.GetNode(id); err == nil && n != nil && n.Kind == KindGoal && n.State != "met" {
+			goal = n
+		}
+	}
 	_, err := s.db.Exec(`UPDATE exploration_nodes SET state=$1, blocked_reason=NULL, content_version=content_version+1 WHERE id=$2 AND exploration_id=$3`, state, id, s.expID)
+	if err == nil && goal != nil {
+		s.pushGoalAchieved(goal)
+	}
 	return err
 }
 

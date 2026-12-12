@@ -24,6 +24,13 @@ import (
 //  2. 过滤匹配永不报错：配置畸形一律按「命中」处理(见 notify.Match)。宁可多推，
 //     不可漏推。
 
+// 全局事件开关（settings 键）。渠道 filter 里的同名 *bool 字段优先。
+const (
+	settingNotifyOnFindingCreated = "notify_on_finding_created"
+	settingNotifyOnTaskCompleted  = "notify_on_task_completed"
+	settingNotifyOnGoalAchieved   = "notify_on_goal_achieved"
+)
+
 // ErrNotificationChannelNotFound 渠道不存在。
 var ErrNotificationChannelNotFound = errors.New("通知渠道不存在")
 
@@ -323,10 +330,16 @@ WHERE NOT fanned_out ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
 		eventID   int64
 		channelID int64
 	}
+	// 全局三级开关：渠道 filter 未显式设置的项继承这里（渠道级优先）。
+	global := notify.SwitchSet{
+		FindingCreated: d.GetBool(settingNotifyOnFindingCreated, true),
+		TaskCompleted:  d.GetBool(settingNotifyOnTaskCompleted, true),
+		GoalAchieved:   d.GetBool(settingNotifyOnGoalAchieved, false),
+	}
 	var toInsert []pending
 	for i, snap := range parsedSnaps {
 		for _, ch := range channels {
-			if !notify.Match(notify.ParseFilter(ch.Filter), snap) {
+			if !notify.MatchWithSwitches(notify.ParseFilter(ch.Filter), snap, global) {
 				continue
 			}
 			toInsert = append(toInsert, pending{eventID: events[i].ID, channelID: ch.ID})

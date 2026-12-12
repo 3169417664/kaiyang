@@ -22,6 +22,39 @@ type Filter struct {
 	VulnClassExclude []string `json:"vulnclass_exclude"`
 	// OnStatusChange 决定该渠道是否接收漏洞状态变更事件（仅 realtime 模式有意义）。
 	OnStatusChange bool `json:"on_status_change"`
+	// 0.4.8 新增的三个独立开关。nil 表示继承全局设置（渠道级优先于全局级）：
+	//   - OnFindingCreated 默认开（发现新漏洞）
+	//   - OnTaskCompleted 默认开（任务完成摘要）
+	//   - OnGoalAchieved 默认关（每达成一个目标发一条）
+	OnFindingCreated *bool `json:"on_finding_created,omitempty"`
+	OnTaskCompleted  *bool `json:"on_task_completed,omitempty"`
+	OnGoalAchieved   *bool `json:"on_goal_achieved,omitempty"`
+}
+
+// SwitchSet 是三类通知事件的生效开关。渠道未显式配置时沿用全局值。
+type SwitchSet struct {
+	FindingCreated bool
+	TaskCompleted  bool
+	GoalAchieved   bool
+}
+
+// DefaultSwitches 是产品的默认开关：新漏洞开、任务完成开、每目标默认关。
+func DefaultSwitches() SwitchSet {
+	return SwitchSet{FindingCreated: true, TaskCompleted: true, GoalAchieved: false}
+}
+
+// ResolveSwitches 用渠道级配置覆盖全局值（渠道级优先）。
+func ResolveSwitches(f Filter, global SwitchSet) SwitchSet {
+	if f.OnFindingCreated != nil {
+		global.FindingCreated = *f.OnFindingCreated
+	}
+	if f.OnTaskCompleted != nil {
+		global.TaskCompleted = *f.OnTaskCompleted
+	}
+	if f.OnGoalAchieved != nil {
+		global.GoalAchieved = *f.OnGoalAchieved
+	}
+	return global
 }
 
 // ParseFilter 解析渠道过滤配置。
@@ -71,10 +104,34 @@ func (f Filter) Validate() error {
 // **永不返回 error**，理由同 ParseFilter：任何内部异常都按「命中」处理。
 // 判定顺序：事件类型 → 级别门槛 → 任务/资产范围 → 漏洞类型关键词。
 func Match(f Filter, s Snapshot) bool {
-	// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
-	// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。
-	if s.Kind == EventFindingStatusChanged && !f.OnStatusChange {
-		return false
+	return MatchWithSwitches(f, s, DefaultSwitches())
+}
+
+// MatchWithSwitches 在 Match 的基础上叠加全局/渠道三级事件开关。
+// 渠道级 Filter 字段优先于 global；task/goal 事件只按任务范围过滤。
+func MatchWithSwitches(f Filter, s Snapshot, global SwitchSet) bool {
+	sw := ResolveSwitches(f, global)
+	switch s.Kind {
+	case EventFindingCreated:
+		if !sw.FindingCreated {
+			return false
+		}
+	case EventTaskCompleted:
+		if !sw.TaskCompleted {
+			return false
+		}
+		return len(f.TaskIDs) == 0 || slices.Contains(f.TaskIDs, s.TaskID)
+	case EventGoalAchieved:
+		if !sw.GoalAchieved {
+			return false
+		}
+		return len(f.TaskIDs) == 0 || slices.Contains(f.TaskIDs, s.TaskID)
+	case EventFindingStatusChanged:
+		// 状态变更事件只有显式开启的渠道才接收。默认关，因为绝大多数使用者
+		// 期望「推送」指的是「发现新漏洞」，而不是流水账式地跟进每个状态流转。
+		if !f.OnStatusChange {
+			return false
+		}
 	}
 	if !AtLeast(s.Severity, f.MinSeverity) {
 		return false

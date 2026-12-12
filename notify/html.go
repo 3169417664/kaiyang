@@ -77,6 +77,9 @@ func htmlBatchIntro(m Message) string {
 // htmlItem 渲染单个漏洞。full=true 时含摘要与回链（单条推送），
 // false 时压缩成一行（汇总列表）。
 func htmlItem(it Item, full bool) string {
+	if it.IsTaskEvent() || it.IsGoalEvent() {
+		return htmlEventItem(it, full)
+	}
 	color := htmlSeverityColor(it.Severity)
 	var b strings.Builder
 	if full {
@@ -137,4 +140,49 @@ func htmlEscapeAttr(s string) string {
 	s = htmlEscape(s)
 	s = strings.ReplaceAll(s, "\"", "&quot;")
 	return s
+}
+
+// htmlEventItem 渲染任务完成 / 单个目标达成事件（邮件与 Telegram HTML）。
+func htmlEventItem(it Item, full bool) string {
+	var b strings.Builder
+	if it.IsGoalEvent() {
+		name := it.GoalName
+		if name == "" {
+			name = "未命名目标"
+		}
+		fmt.Fprintf(&b, `<div style="border-left:4px solid #1677ff;padding:8px 0 8px 12px;margin-bottom:12px;">`)
+		fmt.Fprintf(&b, `<div style="font-weight:600;">目标达成 &middot; %s`, htmlEscape(name))
+		if it.GoalIndex > 0 && it.GoalTotal > 0 {
+			fmt.Fprintf(&b, "（%d/%d）", it.GoalIndex, it.GoalTotal)
+		}
+		b.WriteString(`</div>`)
+		if full && it.TaskName != "" {
+			fmt.Fprintf(&b, `<div><b>任务</b>：%s</div>`, htmlEscape(it.TaskName))
+		}
+		b.WriteString(`</div>`)
+		return b.String()
+	}
+	title := it.TaskName
+	if title == "" {
+		title = fmt.Sprintf("任务 #%d", it.FindingID)
+	}
+	fmt.Fprintf(&b, `<div style="border-left:4px solid #1677ff;padding:8px 0 8px 12px;margin-bottom:12px;">`)
+	fmt.Fprintf(&b, `<div style="font-weight:600;">任务完成 &middot; %s</div>`, htmlEscape(title))
+	if !full {
+		fmt.Fprintf(&b, `<div style="color:#595959;font-size:13px;">%s</div></div>`, htmlEscape(taskSummaryLine(it)))
+		return b.String()
+	}
+	fmt.Fprintf(&b, `<div><b>目标</b>：%d/%d 达成</div>`, it.GoalsMet, it.GoalsTotal)
+	fmt.Fprintf(&b, `<div><b>漏洞</b>：共 %d 条`, it.FindingsTotal)
+	if it.FindingsSummary != "" {
+		b.WriteString("（" + htmlEscape(it.FindingsSummary) + "）")
+	}
+	b.WriteString(`</div>`)
+	fmt.Fprintf(&b, `<div><b>资产</b>：%d 个</div>`, it.AssetCount)
+	fmt.Fprintf(&b, `<div><b>用时</b>：%s</div>`, htmlEscape(HumanDuration(it.DurationSec)))
+	if it.DetailURL != "" {
+		fmt.Fprintf(&b, `<div style="margin-top:6px;"><a href="%s" style="color:#1677ff;">查看任务</a></div>`, htmlEscapeAttr(it.DetailURL))
+	}
+	b.WriteString(`</div>`)
+	return b.String()
 }

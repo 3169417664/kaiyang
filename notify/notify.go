@@ -25,6 +25,8 @@ const (
 const (
 	EventFindingCreated       = "finding_created"
 	EventFindingStatusChanged = "finding_status_changed"
+	EventTaskCompleted        = "task_completed"
+	EventGoalAchieved         = "goal_achieved"
 )
 
 // InitKind 是 config 里为空的 kind 的兜底值。

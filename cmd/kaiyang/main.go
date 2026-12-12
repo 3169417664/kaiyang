@@ -55,6 +55,10 @@ func printBanner(addr string) {
 // whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
 // in a function that can *return* rather than os.Exit past its own defers.
 func main() {
+	// 运维子命令：只读预检，不启动服务。
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		os.Exit(runDoctor(os.Args[2:]))
+	}
 	os.Exit(run())
 }
 
@@ -68,6 +72,9 @@ func run() int {
 		tlsMode = flag.String("tls", "auto", "certificate mode override for this run: auto|off|selfsigned|import|acme (auto = persisted settings)")
 	)
 	flag.Parse()
+
+	// 外部工具钉版清单自检：只读、只告警，绝不阻断启动。
+	selfCheckTools(*dataDir)
 
 	// hand the build version to the server package so GET /api/health can report it
 	// to the frontend top bar.
