@@ -175,7 +175,7 @@ export default function HelpPage() {
         <ShieldCheckIcon />
         <AlertTitle>授权边界（先读这一条）</AlertTitle>
         <AlertDescription>
-          只对**书面授权**范围内的资产测试；任务范围（task_scope）就是授权边界，范围外资产必须先「纳入范围」经人工审批。
+          只对<strong>书面授权</strong>范围内的资产测试；任务范围（task_scope）就是授权边界，范围外资产必须先「纳入范围」经人工审批。
           凭据只进保险库、取值写审计；高危动作（起 C2/监听、载荷生成、部署隧道、执行会话命令）默认仅管理员。
           严格出口开启后目标流量不会从真实 IP 直连漏出。不要把平台生成的载荷投递到未授权目标。
         </AlertDescription>
@@ -408,7 +408,7 @@ export default function HelpPage() {
                 目标的 disable_functions 把 exec 系全禁了。平台会自动探测 LD_PRELOAD 绕过（需要 mail()+putenv() 可用），
                 探测结论在会话备注里；绕过不可用时改用 session_read/session_write 读写文件。
               </Faq>
-              <Faq q="rebound 监听起不来 / 目标回连不上">
+              <Faq q="反弹监听起不来 / 目标回连不上">
                 看三处：①「反连地址」要能被目标访问（NAT/VPS 场景在 VPS 跳板里配置回连主机）；
                 ②iface 默认 127.0.0.1，目标直连要改 0.0.0.0 或网卡 IP；③本机防火墙/云安全组放行该端口。
               </Faq>
