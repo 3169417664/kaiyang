@@ -125,11 +125,11 @@ type ToolSet struct {
 	sess SessionRuntime
 	// tunnels 是多层代理隧道运行时（server 注入；nil=回落进程级）。
 	tunnels TunnelRuntime
-	as     *db.AssetStore   // asset store (optional; nil = asset tools not available)
-	cs     *db.CompanyStore // company store (optional)
-	ts     *db.ExplorationStore
-	worker string
-	taskID int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	as      *db.AssetStore   // asset store (optional; nil = asset tools not available)
+	cs      *db.CompanyStore // company store (optional)
+	ts      *db.ExplorationStore
+	worker  string
+	taskID  int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the

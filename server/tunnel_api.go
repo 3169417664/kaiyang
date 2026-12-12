@@ -29,12 +29,12 @@ import (
 
 // tunnelRuntime 是 agent.TunnelRuntime 的 server 实现。
 type tunnelRuntime struct {
-	pg       *db.DB
-	store    *db.TunnelStore
-	sessions *db.SessionStore
-	assets   *db.AssetStore
-	mgr      *tunnel.Manager
-	portRange string
+	pg              *db.DB
+	store           *db.TunnelStore
+	sessions        *db.SessionStore
+	assets          *db.AssetStore
+	mgr             *tunnel.Manager
+	portRange       string
 	resolveCallback func() string
 }
 
@@ -184,7 +184,7 @@ func (rt *tunnelRuntime) DeployTunnel(ctx context.Context, req agent.TunnelDeplo
 		ListenHost: req.ListenHost, CallbackHost: cbHost,
 		TargetHost: req.TargetHost, TargetPort: req.TargetPort,
 		VerifyAddr: req.VerifyAddr,
-		PortMin: min, PortMax: max, UsedPorts: used, CanListen: tunnel.CanListen,
+		PortMin:    min, PortMax: max, UsedPorts: used, CanListen: tunnel.CanListen,
 		DataDir: rt.mgr.PlanDataDir(),
 	}
 	var plan *tunnel.Plan

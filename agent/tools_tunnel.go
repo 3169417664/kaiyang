@@ -117,13 +117,13 @@ func (t *ToolSet) tunnelDeploy() actool.CoreTool {
 			"依赖：settings tunnel_chisel_path（或 KAIYANG_CHISEL_PATH / data/tools/chisel）指向 Linux chisel。\n"+
 			"注意：MITM 上游热切换尚未实现（TODO），部署成功后仅记录 socks 入口。",
 		obj(map[string]any{
-			"kind":            str("隧道类型：socks（反向 socks5）| portfwd（单端口转发）"),
-			"via_session_id":  idp("部署所用立足点会话 id（session_list 获取）"),
-			"adapter":         str("适配器，默认 chisel；suo5 暂未实现"),
-			"listen_host":     str("平台监听绑定地址，默认 0.0.0.0"),
-			"target_host":     str("portfwd 必填：目标侧可达的主机/IP"),
-			"target_port":     intp("portfwd 必填：目标侧端口"),
-			"verify_addr":     str("socks 决定性验证目标 host:port（可选，默认平台回连地址）"),
+			"kind":           str("隧道类型：socks（反向 socks5）| portfwd（单端口转发）"),
+			"via_session_id": idp("部署所用立足点会话 id（session_list 获取）"),
+			"adapter":        str("适配器，默认 chisel；suo5 暂未实现"),
+			"listen_host":    str("平台监听绑定地址，默认 0.0.0.0"),
+			"target_host":    str("portfwd 必填：目标侧可达的主机/IP"),
+			"target_port":    intp("portfwd 必填：目标侧端口"),
+			"verify_addr":    str("socks 决定性验证目标 host:port（可选，默认平台回连地址）"),
 		}, "kind", "via_session_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			rt := t.tunnelRuntime()

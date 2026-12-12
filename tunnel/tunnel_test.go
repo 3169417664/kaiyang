@@ -20,9 +20,9 @@ import (
 
 func TestParsePortRange(t *testing.T) {
 	cases := []struct {
-		in      string
-		min,max int
-		wantErr bool
+		in       string
+		min, max int
+		wantErr  bool
 	}{
 		{"", 20000, 21000, false},
 		{"30000-30010", 30000, 30010, false},
@@ -285,8 +285,8 @@ type fakeSession struct {
 	cmds []string
 }
 
-func (f *fakeSession) ID() int64      { return f.id }
-func (f *fakeSession) Kind() string   { return f.kind }
+func (f *fakeSession) ID() int64                  { return f.id }
+func (f *fakeSession) Kind() string               { return f.kind }
 func (f *fakeSession) Test(context.Context) error { return nil }
 func (f *fakeSession) Exec(_ context.Context, cmd string, _ time.Duration) (string, string, error) {
 	f.mu.Lock()

@@ -80,12 +80,12 @@ func AllocatePort(min, max int, used map[int]bool, canListen func(port int) bool
 // Plan 是完整部署计划 = deploy_params 持久化内容。所有进程/文件台账字段
 // 都回写进来，保证 teardown 与重拉不丢参数。
 type Plan struct {
-	Kind         string   `json:"kind"`            // socks | portfwd
-	Adapter      string   `json:"adapter"`         // chisel | suo5
-	TaskID       int64    `json:"task_id"`         // 归属任务
-	ViaSessionID int64    `json:"via_session_id"`  // 经哪个立足点部署
-	ListenHost   string   `json:"listen_host"`     // 平台侧监听绑定地址
-	ListenPort   int      `json:"listen_port"`     // 平台侧监听端口（目标回连口）
+	Kind         string   `json:"kind"`           // socks | portfwd
+	Adapter      string   `json:"adapter"`        // chisel | suo5
+	TaskID       int64    `json:"task_id"`        // 归属任务
+	ViaSessionID int64    `json:"via_session_id"` // 经哪个立足点部署
+	ListenHost   string   `json:"listen_host"`    // 平台侧监听绑定地址
+	ListenPort   int      `json:"listen_port"`    // 平台侧监听端口（目标回连口）
 	SocksPort    int      `json:"socks_port,omitempty"`
 	LocalPort    int      `json:"local_port,omitempty"`
 	TargetHost   string   `json:"target_host,omitempty"`
