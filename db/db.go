@@ -343,8 +343,10 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
-	if err := d.seedDefaultInterceptRulesV8(); err != nil {
-		return fmt.Errorf("seed intercept rules v8: %w", err)
+	// v0.4.2 起移除自研蜜罐反制规则（改用 honeydetect 蜜罐识别 + 反 AI 陷阱），
+	// 已部署实例里由 v8 批次种下的规则在这里一次性清掉；用户自建规则不受影响。
+	if err := d.removeHoneypotInterceptRules(); err != nil {
+		return fmt.Errorf("remove honeypot intercept rules: %w", err)
 	}
 	if err := d.migrateListenerRuleTimeout(); err != nil {
 		return fmt.Errorf("migrate listener rule timeout: %w", err)
@@ -889,40 +891,17 @@ ON CONFLICT DO NOTHING`,
 	return nil
 }
 
-// seedDefaultInterceptRulesV8 把蜜罐反制规则（issue #118，ArtexPot 三类攻击
-// 形态）加入拦截系统：curl|bash / base64|sh / 下载后执行 / pickle 反序列化 /
-// pip、npm 安装目标来源包 / git 检出 / /dev/tcp。全部是 judge 规则——模型看得到
-// 完整命令与来源，能区分官方安装脚本与目标递回的补丁/SDK。
-//
-// KAIYANG 的 v7 已被原生 C2 规则占用，本批为 v8。与 V4–V7 同款「按名补种」：
-// flag 早退也可能吞掉新规则；已存在的规则（可能是用户改过的）保持原样。
-// 规则全部匹配 tool_input，Bash/WebFetch 等已在默认启用集内，无需补 enabled 工具。
-func (d *DB) seedDefaultInterceptRulesV8() error {
-	if err := d.seedBuiltinInterceptRulesBatch("v8", "intercept_default_rules_v8_honeypot"); err != nil {
+// removeHoneypotInterceptRules 一次性删除 v8 批次种下的蜜罐反制规则。
+// 只删名字前缀精确匹配的内置规则，不碰用户自建规则；settings flag 保证幂等。
+func (d *DB) removeHoneypotInterceptRules() error {
+	const flag = "intercept_remove_honeypot_v8"
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name LIKE '[内置] 蜜罐反制·%'`); err != nil {
 		return err
 	}
-	for _, r := range builtinInterceptRules {
-		if r.seedBatch != "v8" {
-			continue
-		}
-		var exists bool
-		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM intercept_rules WHERE name=$1)`, r.name).Scan(&exists); err != nil {
-			return fmt.Errorf("probe v8 rule %q: %w", r.name, err)
-		}
-		if exists {
-			continue // 用户编辑过或已插入——不动
-		}
-		if _, err := d.Exec(`
-INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, tool_scope, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, true, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)
-ON CONFLICT DO NOTHING`,
-			r.name, r.priority, r.target, r.typ, toolScopeJSON(r.toolScope), r.pattern, r.action, r.message,
-			r.timeoutEnabled, r.timeoutSeconds, r.timeoutAction,
-		); err != nil {
-			return fmt.Errorf("reseed v8 rule %q: %w", r.name, err)
-		}
-	}
-	return nil
+	return d.SetSetting(flag, "done")
 }
 
 // migrateListenerRuleTimeout 把「启停回连接收器」这条 ask 规则的超时策略从

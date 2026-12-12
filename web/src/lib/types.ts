@@ -266,6 +266,8 @@ export interface Asset {
   status_code?: number;
   content_length?: number;
   page_title?: string;
+  honeypot_score?: number;
+  honeypot_evidence?: string;
   technologies?: string[];
   auth?: Record<string, unknown>[];
   method?: string;
@@ -1138,16 +1140,11 @@ export interface TrafficHost {
 // ---- App settings (runtime toggles) ----
 
 /** 任务执行沙箱（bubblewrap）状态与三档设置。 */
-export interface SandboxStatus {
-  mode: "off" | "warn" | "enforce";
-  host_lane: boolean;
-  bwrap_path?: string;
-  bwrap_ok: boolean;
-  bwrap_error?: string;
-  task_root?: string;
-}
 
 export interface Settings {
+  notify_on_finding_created?: boolean;
+  notify_on_task_completed?: boolean;
+  notify_on_goal_achieved?: boolean;
   traffic_capture: boolean;
   peak_valley_enabled?: boolean; // 峰谷价调度（默认关）；高峰期自动暂停任务
   peak_start?: string; // 高峰开始时间 HH:MM（默认 22:00）
@@ -3113,4 +3110,66 @@ export interface C2NativeEvent {
   category: string;
   message: string;
   created_at: string;
+}
+
+// ---- 内网立足点会话（ARTEX 0.4.8 移植）----
+export interface IntranetSession {
+  id: number;
+  task_id: number;
+  asset_id?: number;
+  name: string;
+  kind: string;
+  url: string;
+  host: string;
+  platform?: string;
+  status: "alive" | "dead" | "unknown" | string;
+  has_secret: boolean;
+  last_used_at?: string;
+  last_checked_at?: string;
+  last_error?: string;
+}
+
+export interface IntranetSessionCommand {
+  id: number;
+  session_id: number;
+  command: string;
+  stdout: string;
+  stderr?: string;
+  ms?: number;
+  ok?: boolean;
+  created_at?: string;
+}
+
+export interface IntranetSessionList {
+  sessions: IntranetSession[];
+  stats: { alive: number; dead: number; unknown: number };
+}
+
+// 待授权网段（pending_scope）
+export interface PendingScope {
+  id: number;
+  task_id: number;
+  kind: string;
+  value: string;
+  status: "pending" | "approved" | "dismissed" | string;
+  hits: number;
+  first_seen?: string;
+  last_seen?: string;
+  decided_at?: string;
+}
+
+export interface TunnelView {
+  id: number;
+  task_id: number;
+  kind: string;
+  adapter: string;
+  listen_host: string;
+  listen_port: number;
+  target_host?: string;
+  target_port?: number;
+  via_session_id: number;
+  entry?: string;
+  state: "deploying" | "alive" | "error" | "stopped" | string;
+  error?: string;
+  created_at?: string;
 }

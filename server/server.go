@@ -31,7 +31,6 @@ import (
 	"github.com/3169417664/kaiyang/llmpool"
 	"github.com/3169417664/kaiyang/llmrec"
 	"github.com/3169417664/kaiyang/report"
-	"github.com/3169417664/kaiyang/sandbox"
 	"github.com/3169417664/kaiyang/telemetry"
 	"github.com/3169417664/kaiyang/tlsmgr"
 	"github.com/3169417664/kaiyang/traffic"
@@ -91,15 +90,18 @@ type Server struct {
 	listeners *listener.Manager
 	// vault 是凭据保险库（加密存储 SSH 跳板密码/私钥等）。
 	vault *vault.Store
+	// sessions 是内网会话运行时（移植自 ARTEX 0.4.8）。PG + vault 都可用时初始化；
+	// nil = 未启用，所有 /api/sessions 与 session_* 工具返回「未启用」。
+	sessions *sessionRuntime
+	// tunnels 是多层代理隧道运行时（移植自 ARTEX 0.4.8）。依赖 PG + 会话子系统；
+	// nil = 未启用，/api/tunnels 与 tunnel_* 工具返回「未启用」。
+	tunnels *tunnelRuntime
 	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
 	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
 	// 所有 C2 API/工具返回「未启用」）。
 	c2native *c2native.Manager
 	// egress 是 SSH 跳板管理器：本地 SOCKS5 → 跳板机出网。
 	egress *egress.Manager
-	// sandbox 是任务命令的 bubblewrap 执行器（off/warn/enforce 三档）。
-	// nil = 未初始化（测试/极简启动），Norma 回退宿主 bash。
-	sandbox *sandbox.Runner
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -229,6 +231,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[provKey]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
 	s.jwtKey.Store(key)
+	s.refreshEgressFingerprints()
 	// 资源自适应在设置页开启时可能修改 GOMAXPROCS/GOMEMLIMIT；先记下进程
 	// 启动值（Go 1.25+ 默认按 cgroup 配额算），关闭时才能原样恢复。
 	s.captureBaseRuntime()
@@ -256,7 +259,6 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// oast_poll 调用返回未启用错误。
 	agent.SetOAST(m.OAST())
 	s.egress = egress.NewManager()
-	s.initSandbox()
 	if m.pg != nil {
 		if vs, verr := vault.Open(keyDir, dataDir, m.pg); verr != nil {
 			log.Printf("[vault] 初始化失败（凭据保险库不可用）: %v", verr)
@@ -274,6 +276,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			go s.c2native.ResumeRunning(s.ctx)
 		}
 	}
+	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
+	s.initSessions()
+	s.initTunnels()
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
 		return agent.ConnectBack{Mode: cb.Mode, LHOST: cb.LHOST, LPORT: cb.LPORT, Via: cb.Via}
@@ -607,6 +612,7 @@ func maxTokensResolver(cfg agent.Config) func() int {
 // applyLLM (re)builds the planner/worker/main-agent from cfg and installs them on
 // the running engine as the GLOBAL active pair. Safe to call at runtime (UI configures LLM).
 func (s *Server) applyLLM(cfg agent.Config) error {
+	s.refreshEgressFingerprints()
 	var prov llm.Provider
 	// A persisted active profile must use the same cached provider as task chains
 	// and Agent bindings, otherwise each path owns a separate rate limiter.
@@ -1105,9 +1111,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
-	// 任务执行沙箱（bubblewrap）三档设置与自检状态；admin-only（见 rbac_enforce）。
-	mux.HandleFunc("GET /api/sandbox", s.getSandbox)
-	mux.HandleFunc("PUT /api/sandbox", s.putSandbox)
 	// 资源自适应（v0.4.123，默认关闭）：容量探测、计划查看与手工重算。
 	mux.HandleFunc("GET /api/resource", s.resourceGet)
 	mux.HandleFunc("PUT /api/resource", s.resourcePut)
@@ -1160,6 +1163,32 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/credentials/intranet", s.getIntranetCredentials)
 	// WebShell 台账（上游 v0.4.124）：登记 / 列表 / 详情 / 编辑 / 删除 / 执行 /
 	// 探活 / 资产关联 / 审计。执行统一走 Manager 出口链。
+	// 内网会话（ARTEX 0.4.8 会话子系统移植）：RBAC 复用 task 权限（/sessions 前缀
+	// 已在 permissionForRequest 映射），operator+ 可读可执行，viewer 只读。
+	mux.HandleFunc("GET /api/sessions", s.listIntranetSessions)
+	mux.HandleFunc("POST /api/sessions", s.createIntranetSession)
+	mux.HandleFunc("GET /api/sessions/{id}", s.getIntranetSession)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteIntranetSession)
+	mux.HandleFunc("GET /api/sessions/{id}/commands", s.listIntranetSessionCommands)
+	mux.HandleFunc("POST /api/sessions/{id}/exec", s.execIntranetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/read", s.readIntranetSessionFile)
+	mux.HandleFunc("POST /api/sessions/{id}/write", s.writeIntranetSessionFile)
+	mux.HandleFunc("POST /api/sessions/{id}/fileop", s.fileopIntranetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/list", s.listIntranetSessionDir)
+	mux.HandleFunc("POST /api/sessions/{id}/probe", s.probeIntranetSession)
+	// 外网→内网任务移交（ARTEX 0.4.8）：同一会话重复交接返回已有子任务。
+	mux.HandleFunc("POST /api/sessions/{id}/handoff", s.sessionHandoff)
+	// 未授权网段审批（ARTEX 0.4.8 期 4）：发现侧按 /24、/48 登记，人工批准后扩 scope。
+	mux.HandleFunc("GET /api/tasks/{id}/pending-scope", s.listPendingScope)
+	mux.HandleFunc("POST /api/tasks/{id}/pending-scope/approve-all", s.approveAllPendingScope)
+	mux.HandleFunc("POST /api/pending-scope/{id}/decide", s.decidePendingScope)
+	// 多层代理隧道（ARTEX 0.4.8 移植）：部署/列表/探活/回收。全部按任务隔离并
+	// 校验会话归属与 task_scope；RBAC 跟随 task 读写权限。
+	mux.HandleFunc("GET /api/tunnels", s.listTunnels)
+	mux.HandleFunc("POST /api/tunnels", s.createTunnel)
+	mux.HandleFunc("POST /api/tunnels/{id}/probe", s.probeTunnel)
+	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.teardownTunnel)
+
 	mux.HandleFunc("GET /api/webshells", s.listWebshells)
 	mux.HandleFunc("POST /api/webshells", s.createWebshell)
 	mux.HandleFunc("POST /api/webshells/probe-all", s.probeAllWebshells)
@@ -4134,6 +4163,10 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		// 三类事件默认值：新漏洞开、任务完成开、每目标达成关。渠道可单独覆盖。
+		"notify_on_finding_created": s.m.pg.GetBool(settingNotifyOnFindingCreated, true),
+		"notify_on_task_completed":  s.m.pg.GetBool(settingNotifyOnTaskCompleted, true),
+		"notify_on_goal_achieved":   s.m.pg.GetBool(settingNotifyOnGoalAchieved, false),
 		// 漏洞情报/回连配置(net_context 工具读取展示给 agent)
 		"egress_hint":     egressHint(s.m.pg),
 		"egress_port_map": egressPortMap(s.m.pg),
@@ -4285,6 +4318,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
+		// 三类事件的全局开关（渠道级优先）。
+		NotifyOnFindingCreated *bool `json:"notify_on_finding_created"`
+		NotifyOnTaskCompleted  *bool `json:"notify_on_task_completed"`
+		NotifyOnGoalAchieved   *bool `json:"notify_on_goal_achieved"`
 		// 漏洞情报/回连:对外可达地址说明与端口映射说明(自由文本,net_context
 		// 工具读取展示给 agent)。null=不改,空串=清空。
 		EgressHint    *string `json:"egress_hint"`
@@ -4405,6 +4442,24 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnFindingCreated != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnFindingCreated, *req.NotifyOnFindingCreated); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnTaskCompleted != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnTaskCompleted, *req.NotifyOnTaskCompleted); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.NotifyOnGoalAchieved != nil {
+		if err := s.m.pg.SetBool(settingNotifyOnGoalAchieved, *req.NotifyOnGoalAchieved); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

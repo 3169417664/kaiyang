@@ -47,6 +47,11 @@ import { formatBacklog, StatTile } from "./_components/stat-tile";
 // _components/channel-form.tsx，投递记录在 _components/delivery-list.tsx——
 // 拆开是因为它们各自能被单独读懂，而挤在一个文件里时这个页面接近 1100 行。
 export default function NotifyPage() {
+  const [globalSwitches, setGlobalSwitches] = React.useState({
+    notify_on_finding_created: true,
+    notify_on_task_completed: true,
+    notify_on_goal_achieved: false,
+  });
   const [meta, setMeta] = React.useState<NotificationMeta | null>(null);
   const [channels, setChannels] = React.useState<NotificationChannel[]>([]);
   const [tab, setTab] = React.useState<"channels" | "deliveries">("channels");
@@ -80,6 +85,14 @@ export default function NotifyPage() {
       .then(setChannels)
       .catch((e) => toast.error(`读取渠道列表失败：${(e as Error).message}`));
   }, []);
+  React.useEffect(() => {
+    api.settings().then((st) => setGlobalSwitches({
+      notify_on_finding_created: st.notify_on_finding_created ?? true,
+      notify_on_task_completed: st.notify_on_task_completed ?? true,
+      notify_on_goal_achieved: st.notify_on_goal_achieved ?? false,
+    })).catch(() => {});
+  }, []);
+
   React.useEffect(() => {
     load();
   }, [load]);
@@ -356,6 +369,28 @@ export default function NotifyPage() {
         </CardContent>
       </Card>
 
+      <Card className="mb-4">
+        <CardHeader><CardTitle className="text-base">事件开关</CardTitle></CardHeader>
+        <CardContent className="flex flex-wrap gap-6 text-sm">
+          {([
+            ["notify_on_finding_created", "发现新漏洞时推送"],
+            ["notify_on_task_completed", "任务目标达成时推送"],
+            ["notify_on_goal_achieved", "每个目标达成各推一条"],
+          ] as const).map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2">
+              <Switch
+                checked={globalSwitches[key]}
+                onCheckedChange={async (v) => {
+                  setGlobalSwitches((s) => ({ ...s, [key]: v }));
+                  try { await api.setSettings({ [key]: v } as Partial<import("@/lib/types").Settings>); }
+                  catch (e) { toast.error((e as Error).message || "保存失败"); }
+                }}
+              />
+              {label}
+            </label>
+          ))}
+        </CardContent>
+      </Card>
       <Tabs value={tab} onValueChange={(v) => setTab(v as "channels" | "deliveries")} className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="channels">渠道</TabsTrigger>

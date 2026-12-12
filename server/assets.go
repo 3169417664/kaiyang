@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/3169417664/kaiyang/honeydetect"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -483,6 +485,7 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 			// service other
 			Port        int    `json:"port"`
 			ServiceName string `json:"service_name"`
+			Banner      string `json:"banner"`
 			// endpoint
 			Method string           `json:"method"`
 			Params []map[string]any `json:"params"`
@@ -540,6 +543,24 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			errs = append(errs, errEntry{Index: i, Error: err.Error()})
 			continue
+		}
+		if a.Type == "service" && err == nil {
+			view := honeydetect.ServiceView{Banner: a.Banner, Port: a.Port}
+			if a.URL != "" {
+				view.Title = a.PageTitle
+				if u, e := url.Parse(a.URL); e == nil {
+					if p := u.Port(); p != "" {
+						fmt.Sscanf(p, "%d", &view.Port)
+					} else if u.Scheme == "https" {
+						view.Port = 443
+					} else if u.Scheme == "http" {
+						view.Port = 80
+					}
+				}
+			}
+			if score, evidence := honeydetect.Evaluate(view); score > 0 {
+				_ = as.SetHoneypotScore(id, score, evidence)
+			}
 		}
 		if req.TaskID > 0 {
 			_ = as.SetTaskAssetSource(req.TaskID, id, "api", "通过资产 API 登记", nil)

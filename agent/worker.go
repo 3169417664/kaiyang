@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3169417664/kaiyang/agent/chainskel"
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/3169417664/kaiyang/telemetry"
@@ -94,6 +95,9 @@ type Worker struct {
 	// path. Read per run so a profile/task toggle takes effect without rebuilding
 	// the agent. nil = streaming (default).
 	nonStreamingFn func() bool
+	// uaFn 按任务返回稳定分配的客户端 UA（settings web_ua_pool，
+	// hash(taskID)%len）。每 run 读取；nil/空 = 不注入。
+	uaFn func(taskID int64) string
 	// noaEnabledFn resolves whether this run uses the experimental noa context-
 	// compression mechanism. Read per run, like nonStreaming. nil = off (built-in
 	// compaction).
@@ -141,6 +145,26 @@ func hasWorkerChatMessage(messages []llm.Message, requestID string) bool {
 func (w *Worker) SetNonStreaming(fn func() bool) { w.nonStreamingFn = fn }
 
 func (w *Worker) nonStreaming() bool { return w.nonStreamingFn != nil && w.nonStreamingFn() }
+
+// SetUAResolver wires the per-task stable client UA resolver. nil/unset or an
+// empty result means no UA env is injected. Read per run.
+func (w *Worker) SetUAResolver(fn func(taskID int64) string) { w.uaFn = fn }
+
+func (w *Worker) uaForTask(taskID int64) string {
+	if w.uaFn == nil {
+		return ""
+	}
+	return w.uaFn(taskID)
+}
+
+// uaEnv appends the task-stable UA as KAIYANG_UA (and legacy ARTEX_UA for
+// existing skills/scripts). Empty UA leaves env untouched.
+func uaEnv(env []string, ua string) []string {
+	if ua == "" {
+		return env
+	}
+	return append(env, "KAIYANG_UA="+ua, "ARTEX_UA="+ua)
+}
 
 // SetNoaEnabled wires a resolver deciding whether runs use the experimental noa
 // context-compression mechanism. nil/unset = off (built-in compaction). Read per
@@ -694,6 +718,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// 意图块 → 意图锚定资产块 → 相关既有事实 → 启动指令，依次追加到 system 尾部
 	//（与 constraintBlock 同一套追加法）。
 	sysBody += renderIntentTask(intent)
+	sysBody += chainskel.ForIntent(intent.Payload)
+	sysBody += chainskel.RefsGuideForIntent(intent.Payload)
 	ids := intentAssetIDs(intent)
 	if as != nil {
 		if len(ids) > 0 {
@@ -758,7 +784,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		// Bash/job 子进程：代理 + 本任务稳定分配的 UA（任务内不更换）。
+		BashEnv:    uaEnv(proxyEnv(w.proxyAddr, w.proxyCACert), w.uaForTask(taskID)),
 		WorkingDir: runDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,

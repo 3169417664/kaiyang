@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/3169417664/kaiyang/agent/chainskel"
 	"log"
 	"net/http"
 	"slices"
@@ -165,7 +166,11 @@ func (s *Server) findingRetestTools() []actool.CoreTool {
 						}
 					}
 				}
-				return jsonResult(map[string]any{"retest": r, "current_constraints": constraints})
+				checklist := ""
+				if f != nil {
+					checklist = chainskel.VerifierChecklist(f.VulnClass)
+				}
+				return jsonResult(map[string]any{"retest": r, "current_constraints": constraints, "verifier_checklist": checklist})
 			}),
 		wrTool("record_finding_retest_result", "为当前复测会话保存唯一结论；原漏洞证据与报告保持不变。会话成功结束且结论为 fixed 时，系统自动将漏洞状态改为已修复；其他结论保留原状态。必须提供本次实际检查的证据，无法确认时写明阻塞原因。",
 			objSchema(map[string]any{

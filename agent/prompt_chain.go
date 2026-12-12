@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"github.com/3169417664/kaiyang/agent/chainskel"
 	"strings"
 	"unicode/utf8"
 
@@ -308,8 +309,8 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("engagement_framing", "交战框定", engagementFraming),
 			code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 			code("blackboard", "规划黑板", blackboardPlannerGuidance),
-			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
-			code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
+			code("honeypot_discipline", "蜜罐处置纪律", plannerHoneypotRules),
+			code("meta_rules", "反问纪律（meta 铁律）", chainskel.PlannerMetaRules),
 		}
 
 	case "worker":
@@ -324,8 +325,8 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("engagement_framing", "交战框定", engagementFraming),
 			code("impact_verification", "影响验证", impactVerificationGuidance),
 			code("foothold_fact", "立足点事实口径", footholdFactGuidance),
-			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
-			code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
+			code("anti_trap", "反 AI 蜜罐红线", workerAntiTrapRules),
+			code("meta_rules", "观测真伪与卡住自检", chainskel.WorkerMetaRules),
 			hostToolsSegment(o),
 		}
 
@@ -335,8 +336,6 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("engagement_framing", "交战框定", engagementFraming),
 			code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 			code("src_task_book", "SRC 任务书", srcTaskBookGuidance),
-			code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
-			code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
 			hostToolsSegment(o),
 		}
 
@@ -362,8 +361,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 				code("impact_verification", "影响验证", impactVerificationGuidance),
 				code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 				code("src_report_annex", "SRC 报告附录", srcReportAnnex),
-				code("untrusted_output", "不可信工具输出边界", untrustedOutputGuidance),
-				code("honeypot_guard", "蜜罐反制防护", honeypotCountermeasureGuidance),
+				code("anti_trap", "反 AI 蜜罐红线", workerAntiTrapRules),
 			)
 		case "reporter":
 			out = append(out,

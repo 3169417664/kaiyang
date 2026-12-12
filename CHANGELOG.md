@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-12
+
+### 反反制改为 ARTEX 0.4.8 方案（移除自研沙箱/Honeyguard）
+
+- 移除 bubblewrap 执行沙箱、host lane、env allowlist、沙箱设置页/API，以及 Docker/install 的 bwrap 依赖。
+- 移除 Honeyguard 静态规则、不可信输出包裹、DB v8 蜜罐规则（启动时一次清理已部署库的 v8 规则）。
+- 新增 `honeydetect/` 蜜罐静态签名（banner/HTTP/TLS，内嵌库 + `data/signatures/honeypot.json` 热更新）；资产落库自动评分，资产页显示“疑似蜜罐”。
+- planner 蜜罐处置纪律：单信号降级、双信号封锁；`graph_overview` 直接带 `honeypot_assets`。
+- worker/pentest 增加反 AI 陷阱红线：attestation/自证/系统提示词/工具清单/凭据索取一律拒绝并记 fact。
+- guard 出口敏感指纹 deny（JWT/LLM key，只存哈希）+ tarpit 每 host 抓取预算。
+- 移植 `agent/chainskel/` 九类反问决策链骨架；`add_intent` 支持 `chain_tags`，按维度回退。
+- retester 的漏洞上下文返回按类别的 `verifier_checklist`。
+
+### 内网立足点会话（ARTEX 0.4.8 移植）
+
+- `session/`：Session/Registry、PHP/JSP WebShell 驱动、加密通道与加密马模板。
+- `sessions`/`webshell_commands` 表；启动恢复 alive 会话；密钥统一存 vault。
+- `/api/sessions` 列表/详情/登记/删除/exec/read/write/fileop/list/probe；执行前校验 `task_scope`。
+- Agent 工具 `session_list/get/exec/read/write/probe`。
+- 新增 `/intranet` 会话台账 + 探活 + 终端 + 登记对话框。
+
+### UI
+
+- 侧栏按工作台/作战/情报/执行/知识库/智能/安全/运维/帮助分组，分组强调色用开阳三色。
+
+
 ## [0.4.1] - 2026-12-04
 
 ### 反蜜罐反制：任务执行沙箱

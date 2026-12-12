@@ -628,6 +628,15 @@ export default function AssetsPage() {
                     <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[10px]">
                       {svc || "—"}
                     </Badge>
+                    {a.honeypot_score ? (
+                      <Badge
+                        variant="destructive"
+                        className="ml-1 font-mono text-[10px]"
+                        title={a.honeypot_evidence || "静态签名命中"}
+                      >
+                        疑似蜜罐 {Math.round(a.honeypot_score * 100)}%
+                      </Badge>
+                    ) : null}
                   </TableCell>
                   <TableCell className="max-w-[14rem] truncate font-mono text-xs" title={a.domain || a.url}>
                     {domainCell}

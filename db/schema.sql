@@ -826,6 +826,24 @@ CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
 
+-- 期 4（ARTEX 0.4.8 移植）：内网被动侦察发现的【未授权网段】登记（按 /24、/48
+-- 聚合）。人工批准（approved）后才写进 task_scope 扩范围；拒绝（dismissed）后
+-- 同一条目不再累计 hits，防同一网段反复侦察造成的重复骚扰。
+-- UNIQUE(task_id, kind, value) 是幂等 upsert 的冲突键。
+CREATE TABLE IF NOT EXISTS pending_scope (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL,
+    kind        TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
+    hits        INT NOT NULL DEFAULT 1,
+    first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at  TIMESTAMPTZ,
+    UNIQUE (task_id, kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_pending_scope_task ON pending_scope(task_id, status, id);
+
 -- =====================================================================
 -- E. Agents / 提示词模板 / 变量目录
 -- =====================================================================
@@ -2356,3 +2374,79 @@ CREATE TABLE IF NOT EXISTS oast_interactions (
 );
 CREATE INDEX IF NOT EXISTS idx_oast_interactions_token ON oast_interactions(token, id);
 CREATE INDEX IF NOT EXISTS idx_oast_interactions_task ON oast_interactions(task_id, id);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-HONEYDETECT  蜜罐静态签名评分（移植自 ARTEX 0.4.8 二开）
+-- ══════════════════════════════════════════════════════════════════════════
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_score REAL NOT NULL DEFAULT 0;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_evidence TEXT NOT NULL DEFAULT '';
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-SESSION  内网会话子系统（移植自 ARTEX 0.4.8，P0 范围）
+-- 会话元数据与执行审计。连接密钥/口令统一存 vault（credential_id 指向
+-- credentials.id），本表不落明文；启动时从 status='alive' 恢复活会话。
+-- 表结构与 db/session.go 的 sessionSchema 常量保持同步（两处同步维护）。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS sessions (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT NOT NULL DEFAULT 0,
+    asset_id        BIGINT NOT NULL DEFAULT 0,
+    name            TEXT NOT NULL DEFAULT '',
+    kind            TEXT NOT NULL DEFAULT '',
+    url             TEXT NOT NULL DEFAULT '',
+    host            TEXT NOT NULL DEFAULT '',
+    platform        TEXT NOT NULL DEFAULT 'linux',
+    note            TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'unknown', -- unknown/alive/dead
+    credential_id   BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at    TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    last_error      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_task ON sessions(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+
+CREATE TABLE IF NOT EXISTS webshell_commands (
+    id              BIGSERIAL PRIMARY KEY,
+    session_id      BIGINT NOT NULL DEFAULT 0,
+    task_id         BIGINT NOT NULL DEFAULT 0,
+    actor           TEXT NOT NULL DEFAULT '',
+    command         TEXT NOT NULL,
+    stdout_preview  TEXT NOT NULL DEFAULT '',
+    stderr_preview  TEXT NOT NULL DEFAULT '',
+    exit_code       INT NOT NULL DEFAULT 0,
+    duration_ms     BIGINT NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL DEFAULT 'ok',
+    error           TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_webshell_commands_session ON webshell_commands(session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_webshell_commands_task ON webshell_commands(task_id, id DESC);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-TUNNEL  多层代理隧道台账（移植自 ARTEX 0.4.8，P1 最小范围）
+-- deploy_params 存完整部署计划（含 platform/remote pid、auth、远端路径），
+-- teardown 与后续断链重拉都靠它。与 db/tunnels.go 的 tunnelSchema 保持同步。
+-- ══════════════════════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS tunnels (
+    id             BIGSERIAL PRIMARY KEY,
+    task_id        BIGINT NOT NULL DEFAULT 0,
+    kind           TEXT NOT NULL CHECK(kind IN ('socks','portfwd')),
+    adapter        TEXT NOT NULL DEFAULT 'chisel',
+    listen_host    TEXT NOT NULL DEFAULT '',
+    listen_port    INT  NOT NULL DEFAULT 0,
+    target_host    TEXT NOT NULL DEFAULT '',
+    target_port    INT  NOT NULL DEFAULT 0,
+    via_session_id BIGINT NOT NULL DEFAULT 0,
+    remote_pid     INT  NOT NULL DEFAULT 0,
+    deploy_params  JSONB NOT NULL DEFAULT '{}',
+    state          TEXT NOT NULL DEFAULT 'deploying'
+                   CHECK(state IN ('deploying','alive','error','stopped')),
+    last_check     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_tunnels_task ON tunnels(task_id);
+CREATE INDEX IF NOT EXISTS idx_tunnels_state ON tunnels(state);

@@ -94,6 +94,12 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if p == "/tasks/batch" {
 		return "task:write", true
 	}
+	// 未授权网段审批（ARTEX 0.4.8 期 4）：列表跟随 task:read；decide /
+	// approve-all 是写操作，operator+（task:write）。顶层 /pending-scope 未映射
+	// 会落到默认 admin-only，所以必须显式列出。
+	if strings.HasPrefix(p, "/pending-scope") {
+		return crudPerm(method, "task"), true
+	}
 	// 超时任务重启（issue #110）：显式一等操作，operator+（task:write）。
 	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/restart") {
 		return "task:write", true
@@ -130,7 +136,7 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	case strings.HasPrefix(p, "/listeners"), strings.HasPrefix(p, "/c2"):
 		return crudPerm(method, "c2"), true
 	case strings.HasPrefix(p, "/settings"), strings.HasPrefix(p, "/resource"),
-		strings.HasPrefix(p, "/tls"), strings.HasPrefix(p, "/sandbox"):
+		strings.HasPrefix(p, "/tls"):
 		// 资源计划与 TLS/证书都属于管理面：读写都归 config 权限（默认 admin）。
 		return crudPerm(method, "config"), true
 	case strings.HasPrefix(p, "/cleanup"):
@@ -173,7 +179,8 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 		strings.HasPrefix(p, "/task-categories"), strings.HasPrefix(p, "/task-templates"),
 		strings.HasPrefix(p, "/task-archives"), strings.HasPrefix(p, "/active"),
 		strings.HasPrefix(p, "/chat"), strings.HasPrefix(p, "/conversations"),
-		strings.HasPrefix(p, "/sessions"), strings.HasPrefix(p, "/side-questions"),
+		strings.HasPrefix(p, "/sessions"), strings.HasPrefix(p, "/tunnels"),
+		strings.HasPrefix(p, "/side-questions"),
 		strings.HasPrefix(p, "/commands"), strings.HasPrefix(p, "/llm-records"):
 		return crudPerm(method, "task"), true
 	case p == "/traffic/retention":

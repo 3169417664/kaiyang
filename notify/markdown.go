@@ -78,6 +78,16 @@ func markdownTitle(m Message) string {
 		return "漏洞通知"
 	}
 	it := m.Items[0]
+	if it.IsTaskEvent() {
+		name := it.TaskName
+		if name == "" {
+			name = fmt.Sprintf("任务 #%d", it.FindingID)
+		}
+		return "任务完成 · " + OneLine(name, 0)
+	}
+	if it.IsGoalEvent() {
+		return "目标达成 · " + OneLine(it.GoalName, 0)
+	}
 	return fmt.Sprintf("[%s] %s", SeverityLabel(it.Severity), OneLine(it.Title(), 0))
 }
 
@@ -165,6 +175,10 @@ func markdownBatchIntro(m Message, items []Item, total int) string {
 // 单行化 + 转义。回链是管理员配置的 public_base_url 拼出来的，不是不可信内容，
 // 且必须是可点的链接，所以原样输出。
 func writeItem(b *strings.Builder, it Item, prefix string, single bool) {
+	if it.IsTaskEvent() || it.IsGoalEvent() {
+		writeEventItem(b, it, prefix, single)
+		return
+	}
 	line := fmt.Sprintf("%s**%s · %s**", prefix, SeverityLabel(it.Severity), markdownText(it.Title(), 0))
 	if !single {
 		// 汇总模式：单行呈现，资产与摘要压缩后跟在后面。
@@ -199,5 +213,72 @@ func writeItem(b *strings.Builder, it Item, prefix string, single bool) {
 	}
 	if it.DetailURL != "" {
 		fmt.Fprintf(b, "[查看详情](%s)\n", it.DetailURL)
+	}
+}
+
+// writeEventItem 渲染任务完成 / 单个目标达成事件。任务完成摘要必须包含
+// 目标 x/y、漏洞分级、资产数与用时；目标事件给出目标名与序号。
+func writeEventItem(b *strings.Builder, it Item, prefix string, single bool) {
+	if it.IsGoalEvent() {
+		name := it.GoalName
+		if name == "" {
+			name = "未命名目标"
+		}
+		line := fmt.Sprintf("%s**目标达成 · %s**", prefix, markdownText(name, 0))
+		if it.GoalIndex > 0 && it.GoalTotal > 0 {
+			line += fmt.Sprintf("（%d/%d）", it.GoalIndex, it.GoalTotal)
+		}
+		b.WriteString(line + "\n")
+		if single && it.TaskName != "" {
+			fmt.Fprintf(b, "**任务**：%s\n", markdownText(it.TaskName, 0))
+		}
+		return
+	}
+	title := it.TaskName
+	if title == "" {
+		title = fmt.Sprintf("任务 #%d", it.FindingID)
+	}
+	b.WriteString(fmt.Sprintf("%s**任务完成 · %s**\n", prefix, markdownText(title, 0)))
+	if !single {
+		b.WriteString(taskSummaryLine(it) + "\n")
+		return
+	}
+	fmt.Fprintf(b, "**目标**：%d/%d 达成\n", it.GoalsMet, it.GoalsTotal)
+	fmt.Fprintf(b, "**漏洞**：共 %d 条", it.FindingsTotal)
+	if it.FindingsSummary != "" {
+		b.WriteString("（" + markdownText(it.FindingsSummary, 0) + "）")
+	}
+	b.WriteString("\n")
+	fmt.Fprintf(b, "**资产**：%d 个\n", it.AssetCount)
+	fmt.Fprintf(b, "**用时**：%s\n", HumanDuration(it.DurationSec))
+	if it.DetailURL != "" {
+		fmt.Fprintf(b, "[查看任务](%s)\n", it.DetailURL)
+	}
+}
+
+// taskSummaryLine 是汇总消息里任务事件的一行摘要。
+func taskSummaryLine(it Item) string {
+	s := fmt.Sprintf("目标 %d/%d · 漏洞 %d 条", it.GoalsMet, it.GoalsTotal, it.FindingsTotal)
+	if it.FindingsSummary != "" {
+		s += "（" + it.FindingsSummary + "）"
+	}
+	return s + fmt.Sprintf(" · 资产 %d · 用时 %s", it.AssetCount, HumanDuration(it.DurationSec))
+}
+
+// HumanDuration 把秒数渲染成「1h2m3s / 2m3s / 45s」。
+func HumanDuration(sec int64) string {
+	if sec < 0 {
+		sec = 0
+	}
+	h := sec / 3600
+	m := (sec % 3600) / 60
+	s := sec % 60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%dm%ds", h, m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm%ds", m, s)
+	default:
+		return fmt.Sprintf("%ds", s)
 	}
 }

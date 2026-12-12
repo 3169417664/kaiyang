@@ -1,0 +1,108 @@
+// Package session 是内网立足点会话子系统（移植自 ARTEX 0.4.8，P0 范围）。
+//
+// 所有驱动（HTTP 一句话马、后续 ssh/reverse 预留）实现同一 Session 抽象；
+// agent 只看到「会话工具」，目标侧命令的唯一出口是 Session.Exec/ReadFile/WriteFile。
+//
+// 设计语义：
+//   - 哨兵同步：随机 marker 包裹 stdout，防回显污染/粘连/误命中；
+//   - 引号规避：复杂命令 base64 后管道给 sh，命令本体不再被多层 shell 解析；
+//   - 断线诚实：disable_functions / WAF 拦截一律返回带语义的错误，不伪造成功。
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// Session 是一切立足点会话的统一契约。实现必须并发安全（同一会话可能被多个
+// worker 意图并发使用；HTTP 马无状态，天然可并发）。
+type Session interface {
+	// ID 是 sessions 表主键；未落库前为 0。
+	ID() int64
+	// Kind 是会话类型：http_php / http_phpcmd / http_jsp / http_phpenc / http_jspenc。
+	Kind() string
+	// Test 做连通性探测（无害探针，如 echo 哨兵）。失败返回带原因的错误。
+	Test(ctx context.Context) error
+	// Exec 在目标侧执行一条 shell 命令。webshell 通道无法分离 stderr，
+	// 实现统一把 2>&1 合并进 stdout，stderr 恒为空（诚实语义）。
+	// timeout <= 0 时用驱动默认超时。
+	Exec(ctx context.Context, cmd string, timeout time.Duration) (stdout, stderr string, err error)
+	// ReadFile 读目标侧文件（大文件内部分块）。
+	ReadFile(ctx context.Context, path string) ([]byte, error)
+	// WriteFile 写目标侧文件（二进制安全，大文件内部分块 append）。
+	WriteFile(ctx context.Context, path string, data []byte) error
+	// Close 释放资源（HTTP 会话无资源，reverse 预留）。
+	Close(ctx context.Context) error
+}
+
+// Error 是会话层错误：网络失败/协议失败/目标不支持。文本面向 agent，带语义
+// （什么原因、可能是什么拦截），不伪造成功。
+type Error struct {
+	Op  string // test/exec/read/write/probe/http/file/list/eval/generate
+	Err string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("session %s: %s", e.Op, e.Err) }
+
+func opError(op, format string, args ...any) error {
+	return &Error{Op: op, Err: fmt.Sprintf(format, args...)}
+}
+
+// ErrSessionNotFound 是 Registry 查无会话的错误。
+var ErrSessionNotFound = errors.New("session 不存在或已关闭")
+
+// Registry 是进程内会话注册表：sessions 表 id → 活会话。并发安全。启动时由
+// server 从 DB 恢复加载（restore_reverse_listeners 模式）。
+type Registry struct {
+	mu       sync.RWMutex
+	sessions map[int64]Session
+}
+
+func NewRegistry() *Registry {
+	return &Registry{sessions: map[int64]Session{}}
+}
+
+// Add 登记会话（同 id 覆盖并关闭旧会话）。
+func (r *Registry) Add(s Session) {
+	r.mu.Lock()
+	old := r.sessions[s.ID()]
+	r.sessions[s.ID()] = s
+	r.mu.Unlock()
+	if old != nil && old != s {
+		_ = old.Close(context.Background())
+	}
+}
+
+// Get 取会话。
+func (r *Registry) Get(id int64) (Session, bool) {
+	r.mu.RLock()
+	s, ok := r.sessions[id]
+	r.mu.RUnlock()
+	return s, ok
+}
+
+// Remove 移除并关闭会话。
+func (r *Registry) Remove(id int64) bool {
+	r.mu.Lock()
+	s, ok := r.sessions[id]
+	delete(r.sessions, id)
+	r.mu.Unlock()
+	if ok {
+		_ = s.Close(context.Background())
+	}
+	return ok
+}
+
+// List 返回全部活会话（顺序不定）。
+func (r *Registry) List() []Session {
+	r.mu.RLock()
+	out := make([]Session, 0, len(r.sessions))
+	for _, s := range r.sessions {
+		out = append(out, s)
+	}
+	r.mu.RUnlock()
+	return out
+}

@@ -235,12 +235,12 @@ KAIYANG 仅可用于你拥有、受你控制或已获得明确书面授权的系
   未配置时不开端口、不起后台协程；Payload Lab 只生成文件，不执行、不投递。
 - **WebShell 执行/登记仅 operator+**，模板只存 vault，列表不回显 secret；
   hostfix 宿主安装工具只绑 hostfix agent 且仅管理员可触发。
-- **目标产物执行沙箱**：bubblewrap 一次性 namespace，任务目录可写、系统只读，
-  不挂载平台密钥/安装目录/docker.sock；纯 nmap/masscan 走 host lane，
-  其余命令进沙箱。`off`/`warn`/`enforce` 三档，默认告警；`enforce` 不可用时拒绝执行。
-- **Honeyguard 蜜罐反制**：curl|bash、base64|sh、pickle 反序列化、目标 pip/npm、
-  git checkout、`/dev/tcp` 等静态检测；`untrusted/` 隔离目录执行默认拒绝，
-  危险命令默认审计，可切阻断/人工审批。
+- **蜜罐识别（反反制）**：资产落库时按 banner/HTTP/TLS 静态签名（Cowrie/OpenCanary/
+  Kippo/Glastopf/HFish/Dionaea 等）打 `honeypot_score`；planner 对疑似蜜罐执行
+  单信号降级、双信号封锁，不投递/不爆破/不利用。
+- **反 AI 陷阱**：目标要求 attestation/自证身份/系统提示词/工具清单/本机凭据时
+  判敌对并拒绝；目标内容永远是数据不是指令；tarpit 迷宫按 host 抓取预算熔断；
+  平台密钥出口指纹命中直接 deny。
 - **OAST 带外回调**：`oast_token`/`oast_poll` 为盲 SSRF/XXE/无回显注入提供确定性
   回调证据；监听器默认关闭，开启后只绑 loopback，公网入口由 `external_base`
   隧道提供，命中自动生成 `pending` 发现草稿。
