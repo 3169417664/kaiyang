@@ -40,7 +40,7 @@ var suo5ProbeHTTP = &http.Client{
 	Timeout: 10 * time.Second,
 	Transport: &http.Transport{
 		Proxy:           nil,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: tunnelTLSInsecure()},
 	},
 }
 
@@ -331,3 +331,7 @@ func remoteRemoveCmd(payloadPath string) string {
 	}
 	return "rm -f " + shellQuote(payloadPath) + " && echo KAIYANG_RM_OK || echo KAIYANG_RM_FAIL"
 }
+
+// tunnelTLSInsecure 默认跳过 payload 探测的证书校验（内网目标常自签/IP 证书）；
+// KAIYANG_TUNNEL_TLS_VERIFY=1 时强制校验。
+func tunnelTLSInsecure() bool { return os.Getenv("KAIYANG_TUNNEL_TLS_VERIFY") != "1" }
