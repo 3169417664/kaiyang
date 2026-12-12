@@ -5,7 +5,7 @@
 
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
-import type { IntranetSession, IntranetSessionCommand, IntranetSessionList } from "@/lib/types";
+import type { IntranetSession, IntranetSessionCommand, IntranetSessionList, PendingScope } from "@/lib/types";
 import type {
   ActiveFindingRetest,
   RetestCandidate,
@@ -372,6 +372,12 @@ export const api = {
   intranetSessionExec: (id: number, command: string, timeoutSeconds = 30) =>
     post<{ session_id: number; stdout: string; stderr: string; duration_ms: number; timed_out: boolean }>(`/sessions/${id}/exec`, { command, timeout_seconds: timeoutSeconds }),
   intranetSessionProbe: (id: number) => post<{ session_id: number; status: string; error?: string }>(`/sessions/${id}/probe`, {}),
+  pendingScopes: (taskId: number, all = false) =>
+    get<{ items: PendingScope[] }>(`/tasks/${taskId}/pending-scope${all ? "?all=1" : ""}`),
+  pendingScopeDecide: (id: number, action: "approve" | "dismiss") =>
+    post<PendingScope>(`/pending-scope/${id}/decide`, { action }),
+  pendingScopeApproveAll: (taskId: number) =>
+    post<{ approved: number }>(`/tasks/${taskId}/pending-scope/approve-all`, {}),
   version: () => get<{ service: string; version: string }>("/version"),
 
   // ---- auth ----

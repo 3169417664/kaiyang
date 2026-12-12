@@ -3141,3 +3141,16 @@ export interface IntranetSessionList {
   sessions: IntranetSession[];
   stats: { alive: number; dead: number; unknown: number };
 }
+
+// 待授权网段（pending_scope）
+export interface PendingScope {
+  id: number;
+  task_id: number;
+  kind: string;
+  value: string;
+  status: "pending" | "approved" | "dismissed" | string;
+  hits: number;
+  first_seen?: string;
+  last_seen?: string;
+  decided_at?: string;
+}

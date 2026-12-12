@@ -93,6 +93,9 @@ type Server struct {
 	// sessions 是内网会话运行时（移植自 ARTEX 0.4.8）。PG + vault 都可用时初始化；
 	// nil = 未启用，所有 /api/sessions 与 session_* 工具返回「未启用」。
 	sessions *sessionRuntime
+	// tunnels 是多层代理隧道运行时（移植自 ARTEX 0.4.8）。依赖 PG + 会话子系统；
+	// nil = 未启用，/api/tunnels 与 tunnel_* 工具返回「未启用」。
+	tunnels *tunnelRuntime
 	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
 	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
 	// 所有 C2 API/工具返回「未启用」）。
@@ -275,6 +278,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	}
 	// 内网会话子系统：建表 + 恢复 status=alive 的会话（依赖 PG 与 vault）。
 	s.initSessions()
+	s.initTunnels()
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
 		return agent.ConnectBack{Mode: cb.Mode, LHOST: cb.LHOST, LPORT: cb.LPORT, Via: cb.Via}
@@ -1178,6 +1182,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/pending-scope", s.listPendingScope)
 	mux.HandleFunc("POST /api/tasks/{id}/pending-scope/approve-all", s.approveAllPendingScope)
 	mux.HandleFunc("POST /api/pending-scope/{id}/decide", s.decidePendingScope)
+	// 多层代理隧道（ARTEX 0.4.8 移植）：部署/列表/探活/回收。全部按任务隔离并
+	// 校验会话归属与 task_scope；RBAC 跟随 task 读写权限。
+	mux.HandleFunc("GET /api/tunnels", s.listTunnels)
+	mux.HandleFunc("POST /api/tunnels", s.createTunnel)
+	mux.HandleFunc("POST /api/tunnels/{id}/probe", s.probeTunnel)
+	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.teardownTunnel)
 
 	mux.HandleFunc("GET /api/webshells", s.listWebshells)
 	mux.HandleFunc("POST /api/webshells", s.createWebshell)

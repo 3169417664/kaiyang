@@ -19,9 +19,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { IntranetSession, IntranetSessionCommand } from "@/lib/types";
+import type { IntranetCredential, IntranetSession, IntranetSessionCommand, PendingScope } from "@/lib/types";
 
 const statusTone: Record<string, string> = {
   alive: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
@@ -38,6 +39,9 @@ export default function IntranetPage() {
   const [command, setCommand] = React.useState("id; uname -a");
   const [output, setOutput] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [creds, setCreds] = React.useState<IntranetCredential[]>([]);
+  const [scopeTask, setScopeTask] = React.useState("");
+  const [pendingScopes, setPendingScopes] = React.useState<PendingScope[]>([]);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -53,6 +57,12 @@ export default function IntranetPage() {
   }, []);
 
   React.useEffect(() => { void load(); }, [load]);
+
+  React.useEffect(() => {
+    api.intranetCredentials({ limit: 200 })
+      .then((r) => setCreds(r.credentials ?? []))
+      .catch(() => setCreds([]));
+  }, []);
 
   async function openSession(s: IntranetSession) {
     setSelected(s);
@@ -116,6 +126,99 @@ export default function IntranetPage() {
         </div>
       </div>
 
+      <Tabs defaultValue="sessions" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="sessions">会话</TabsTrigger>
+          <TabsTrigger value="creds">凭据</TabsTrigger>
+          <TabsTrigger value="tunnels">隧道</TabsTrigger>
+          <TabsTrigger value="pending">待授权</TabsTrigger>
+        </TabsList>
+        <TabsContent value="tunnels">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">隧道台账</CardTitle>
+              <CardDescription>隧道编排子系统接入中（chisel/suo5）；部署后此处显示监听、验证状态与拆除。</CardDescription>
+            </CardHeader>
+            <CardContent><p className="py-8 text-center text-muted-foreground text-sm">暂未启用</p></CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="pending">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">待授权网段</CardTitle>
+              <CardDescription>侦察发现 scope 外 IP 时按 /24、/48 聚合；批准后即时写入 task_scope。</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex gap-2">
+                <Input placeholder="任务 ID" value={scopeTask} onChange={(e) => setScopeTask(e.target.value)} className="max-w-40" />
+                <Button variant="outline" onClick={async () => {
+                  if (!scopeTask) return;
+                  try {
+                    const r = await api.pendingScopes(Number(scopeTask));
+                    setPendingScopes(r.items ?? []);
+                  } catch (e) { toast.error((e as Error).message || "加载失败"); }
+                }}>加载</Button>
+                <Button variant="secondary" onClick={async () => {
+                  if (!scopeTask) return;
+                  try {
+                    const r = await api.pendingScopeApproveAll(Number(scopeTask));
+                    toast.success(`已批准 ${r.approved ?? 0} 条`);
+                    const rr = await api.pendingScopes(Number(scopeTask));
+                    setPendingScopes(rr.items ?? []);
+                  } catch (e) { toast.error((e as Error).message || "批准失败"); }
+                }}>全部批准</Button>
+              </div>
+              <Table>
+                <TableHeader><TableRow><TableHead>网段</TableHead><TableHead>命中</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {pendingScopes.length === 0 ? <TableRow><TableCell colSpan={4} className="py-6 text-center text-muted-foreground text-sm">暂无待授权项</TableCell></TableRow> :
+                    pendingScopes.map((p) => (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-mono text-xs">{p.value}</TableCell>
+                        <TableCell className="font-mono text-xs">{p.hits}</TableCell>
+                        <TableCell><Badge variant={p.status === "pending" ? "secondary" : "default"}>{p.status}</Badge></TableCell>
+                        <TableCell className="text-right">
+                          {p.status === "pending" ? (
+                            <span className="inline-flex gap-1">
+                              <Button size="sm" onClick={async () => { await api.pendingScopeDecide(p.id, "approve"); const r = await api.pendingScopes(Number(scopeTask)); setPendingScopes(r.items ?? []); }}>批准</Button>
+                              <Button size="sm" variant="outline" onClick={async () => { await api.pendingScopeDecide(p.id, "dismiss"); const r = await api.pendingScopes(Number(scopeTask)); setPendingScopes(r.items ?? []); }}>忽略</Button>
+                            </span>
+                          ) : <span className="text-muted-foreground text-xs">已处置</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="creds">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">内网凭据</CardTitle>
+              <CardDescription>只读展示 discovered / verified 关系；secret 永不回显。</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader><TableRow><TableHead>资产</TableHead><TableHead>账号</TableHead><TableHead>域</TableHead><TableHead>类型</TableHead><TableHead>关系</TableHead><TableHead>目标</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {creds.length === 0 ? <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground text-sm">暂无凭据</TableCell></TableRow> :
+                    creds.map((c) => (
+                      <TableRow key={`${c.asset_id}-${c.credential_id}`}>
+                        <TableCell className="text-xs">{c.asset_name || `#${c.asset_id}`}</TableCell>
+                        <TableCell className="font-mono text-xs">{c.username || "—"}</TableCell>
+                        <TableCell className="font-mono text-xs">{c.domain || "—"}</TableCell>
+                        <TableCell className="font-mono text-xs">{c.cred_type}</TableCell>
+                        <TableCell><Badge variant={c.relation === "verified" ? "default" : "secondary"}>{c.relation}</Badge></TableCell>
+                        <TableCell className="max-w-[16rem] truncate font-mono text-xs">{c.target}</TableCell>
+                      </TableRow>
+                    ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="sessions">
       <Card>
         <CardHeader>
           <CardTitle className="text-base">会话台账</CardTitle>
@@ -206,6 +309,8 @@ export default function IntranetPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
