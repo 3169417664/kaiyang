@@ -4490,7 +4490,16 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.OperatorDirective != nil {
-		if err := s.m.pg.SetSetting(settingOperatorDirective, strings.TrimSpace(*req.OperatorDirective)); err != nil {
+		directive := strings.TrimSpace(*req.OperatorDirective)
+		// 乱码防呆：这段文本会原样拼进每个执行 Agent 的系统提示，一旦是
+		// 「UTF-8 被按 GBK 解码」的产物（典型表现：U+FFFD 或一串生僻字），
+		// 等于往提示词里塞垃圾，而且保存后没人会再检查。2026-12-12 在测试机上
+		// 就出现过一次——旧构建写坏了占位符，用户点了保存，乱码从此一直生效。
+		if bad, why := looksMojibake(directive); bad {
+			writeErr(w, 400, "运营指令疑似乱码（"+why+"）：请粘贴正确的中文文本再保存")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingOperatorDirective, directive); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -5389,4 +5398,36 @@ func zipDocxFiles(stage, zipPath string) error {
 		_, _ = f.Write(data)
 	}
 	return nil
+}
+
+// looksMojibake 粗筛「UTF-8 文本被按 GBK/GB18030 解码」剩下的产物。
+//
+// 判据（任一命中即认为不可用，宁可让用户重贴一遍）：
+//   - 含 U+FFFD 替换字符：说明解码时已经丢字节，数据不可逆；
+//   - 连续的「CJK 兼容区/私用区/生僻组合」超出正常中文文本的比例：
+//     正常中文以常用字为主，乱码会大量落在扩展区与符号区。
+//
+// 只用于管理员填写的一段自由文本，不做通用编码检测。
+func looksMojibake(s string) (bool, string) {
+	if s == "" {
+		return false, ""
+	}
+	runes := []rune(s)
+	bad := 0
+	for _, r := range runes {
+		switch {
+		case r == '�':
+			return true, "包含替换字符 U+FFFD，字节已丢失"
+		case r >= 0xE000 && r <= 0xF8FF: // 私用区
+			bad++
+		case r >= 0x3400 && r <= 0x4DBF: // CJK 扩展 A（生僻字，正常运营指令极少用）
+			bad++
+		case r >= 0xF900 && r <= 0xFAFF: // CJK 兼容区
+			bad++
+		}
+	}
+	if len(runes) >= 8 && float64(bad)/float64(len(runes)) > 0.3 {
+		return true, "生僻/私用字符占比过高"
+	}
+	return false, ""
 }
