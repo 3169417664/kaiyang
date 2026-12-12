@@ -2097,6 +2097,7 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 	if err != nil || !won {
 		return won, err
 	}
+	var finished *Task
 	m.mu.Lock()
 	if t := m.tasks[id]; t != nil {
 		t.updateLifecycle(func(state *taskLifecycleState) {
@@ -2105,8 +2106,14 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 				state.CompletedAt = time.Now().Unix()
 			}
 		})
+		if status == "done" {
+			finished = t
+		}
 	}
 	m.mu.Unlock()
+	if finished != nil {
+		m.notifyTaskCompleted(finished)
+	}
 	return true, nil
 }
 
