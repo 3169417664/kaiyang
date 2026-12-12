@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/3169417664/kaiyang/db"
+	"github.com/3169417664/kaiyang/honeydetect"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -128,6 +129,7 @@ type assetInputItem struct {
 	FaviconMMH3   string           `json:"favicon_mmh3"`
 	Auth          []map[string]any `json:"auth"`
 	ServiceName   string           `json:"service_name"`
+	Banner        string           `json:"banner"`     // 可选：协议 banner/Server 头，用于蜜罐静态签名
 	ServiceIP     string           `json:"service_ip"` // optional enrichment IP
 
 	// ---- service (other) ----
@@ -345,6 +347,11 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 							IP:            svcIP,
 							TaskID:        taskID,
 						})
+						if err == nil {
+							t.evaluateHoneypot(id, honeydetect.ServiceView{
+								Port: urlPort(item.URL), Banner: item.Banner, Title: item.PageTitle,
+							})
+						}
 					} else {
 						id, err = t.as.UpsertOtherService(db.UpsertOtherServiceReq{
 							Domain:      item.Domain,
@@ -354,6 +361,11 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 							Auth:        item.Auth,
 							TaskID:      taskID,
 						})
+						if err == nil {
+							t.evaluateHoneypot(id, honeydetect.ServiceView{
+								Port: item.Port, Banner: item.Banner,
+							})
+						}
 					}
 
 				case "endpoint":

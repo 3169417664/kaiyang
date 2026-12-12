@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/3169417664/kaiyang/agent/chainskel"
 	"net"
 	"net/url"
 	"regexp"
@@ -612,6 +613,12 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		hsum = append(hsum, hint)
 	}
 	out["hints"] = hsum
+	// 蜜罐静态签名命中（L1）：planner 每轮直接看到疑似蜜罐资产，按固定纪律降级交互。
+	if t.as != nil {
+		if hs, err := t.as.ListHoneypotAssets(20); err == nil && len(hs) > 0 {
+			out["honeypot_assets"] = hs
+		}
+	}
 	// v0.4.100 终态经验：每个终态意图由引擎确定性地写一条 lesson（不是模型自述）。
 	// planner 每轮直接看到最近窗口，不必再 get_worker_trace 才知道上次为什么失败。
 	if t.ts != nil {
@@ -1374,7 +1381,8 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 // intentItem 是 add_intent 批量/单条的一条探索方向。
 type intentItem struct {
 	Summary   string            `json:"summary"`
-	Dimension string            `json:"dimension,omitempty"` // 攻击链续跳：继任意图的维度（injection/authz/…）
+	Dimension string            `json:"dimension,omitempty"`  // 攻击链续跳：继任意图的维度（injection/authz/…）
+	ChainTags []string          `json:"chain_tags,omitempty"` // 反问决策链类别（1-2 个，见 chainskel.Categories）
 	AssetIDs  []json.RawMessage `json:"asset_ids"`
 	ParentIDs []json.RawMessage `json:"parent_ids"`
 	Priority  int               `json:"priority"`
@@ -1411,6 +1419,13 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	summary := clampIntentSummary(it.Summary)
 	if strings.TrimSpace(summary) == "" {
 		return 0, fmt.Errorf("summary 不能为空")
+	}
+	tags := chainskel.NormalizeChainTags(it.ChainTags)
+	if len(tags) == 0 {
+		tags = chainTagsFromDimension(it.Dimension)
+	}
+	if err := chainskel.ValidateChainTags(tags); err != nil {
+		return 0, err
 	}
 	// 意图粒度闸门（v0.4.44）：意图 summary 不能是任务 description/goal 的复读——
 	// 第一轮最常见错误就是 planner 把总目标原封不动包成一条意图派下去，worker
@@ -1518,6 +1533,9 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if dim := intentDimension(it.Dimension, summary); dim != "" {
 		payload["dimension"] = dim
 	}
+	if len(tags) > 0 {
+		payload["chain_tags"] = tags
+	}
 	if h := strings.TrimSpace(it.Hypothesis); h != "" {
 		payload["hypothesis"] = h
 	}
@@ -1623,6 +1641,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			"requires_intents": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "【仅严格串行链使用】本方向依赖的先决意图 id：这些意图跑出结果前，本意图不会被 worker 领取（平台开关关闭时仅作记录）。只在上一步的**实际产出**是下一步输入时填；平行覆盖类方向不要填，否则会白白等待。"},
 			"hypothesis":       str("【建议填】本方向的假设：依据哪条 fact 的什么推测（引用 fact id）。worker 会以它为验证目标，你下轮判「有没有产出」也有对照锚。"),
 			"success_criteria": str("【建议填】怎么算成了/没成：期望拿到的 fact/finding 形态（如「拿到 admin cookie 的请求响应」/「证实参数 X 不可注入的输出」）。"),
+			"chain_tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "反问决策链类别（0-2 个，拿不准留空由引擎按 summary/dimension 自动匹配）：web/ad/app/priv/pwn/recon/rev/pivot/meta。例如 Web 注入填 [\"web\"]，内网横向填 [\"pivot\"]，提权填 [\"priv\"]。"},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.reviewEnabledFn != nil && t.reviewEnabledFn() {

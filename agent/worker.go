@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3169417664/kaiyang/agent/chainskel"
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/3169417664/kaiyang/telemetry"
@@ -694,6 +695,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// 意图块 → 意图锚定资产块 → 相关既有事实 → 启动指令，依次追加到 system 尾部
 	//（与 constraintBlock 同一套追加法）。
 	sysBody += renderIntentTask(intent)
+	sysBody += chainskel.ForIntent(intent.Payload)
+	sysBody += chainskel.RefsGuideForIntent(intent.Payload)
 	ids := intentAssetIDs(intent)
 	if as != nil {
 		if len(ids) > 0 {

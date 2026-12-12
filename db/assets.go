@@ -1661,3 +1661,59 @@ func (s *AssetStore) scanAssetsWithAuth(rows *sql.Rows) ([]*Asset, error) {
 	_ = s.Credentials().PopulateAuth(out)
 	return out, nil
 }
+
+// SetHoneypotScore 回写资产的蜜罐静态签名评分与证据（取更高分，证据去重合并）。
+func (s *AssetStore) SetHoneypotScore(id int64, score float64, evidence []string) error {
+	if id <= 0 || score <= 0 {
+		return nil
+	}
+	ev := strings.TrimSpace(strings.Join(evidence, "; "))
+	_, err := s.db.Exec(`
+UPDATE assets
+   SET honeypot_score = GREATEST(honeypot_score, $2),
+       honeypot_evidence = CASE
+           WHEN $3 = '' THEN honeypot_evidence
+           WHEN honeypot_evidence = '' THEN $3
+           WHEN position($3 in honeypot_evidence) > 0 THEN honeypot_evidence
+           ELSE honeypot_evidence || '; ' || $3
+       END
+ WHERE id = $1`, id, score, ev)
+	return err
+}
+
+// HoneypotAsset 是蜜罐静态签名命中的资产摘要（planner 态势用）。
+type HoneypotAsset struct {
+	ID       int64   `json:"id"`
+	Type     string  `json:"type"`
+	Label    string  `json:"label"`
+	Score    float64 `json:"score"`
+	Evidence string  `json:"evidence"`
+}
+
+// ListHoneypotAssets 返回静态签名命中的资产（按分数降序，最多 limit 条）。
+func (s *AssetStore) ListHoneypotAssets(limit int) ([]HoneypotAsset, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`
+SELECT id, type,
+       COALESCE(NULLIF(url,''), NULLIF(domain,''), NULLIF(ip,''), NULLIF(app_name,''), '') AS label,
+       honeypot_score, honeypot_evidence
+  FROM assets
+ WHERE honeypot_score > 0
+ ORDER BY honeypot_score DESC, id DESC
+ LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]HoneypotAsset, 0, limit)
+	for rows.Next() {
+		var a HoneypotAsset
+		if err := rows.Scan(&a.ID, &a.Type, &a.Label, &a.Score, &a.Evidence); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

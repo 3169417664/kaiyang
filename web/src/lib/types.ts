@@ -266,6 +266,8 @@ export interface Asset {
   status_code?: number;
   content_length?: number;
   page_title?: string;
+  honeypot_score?: number;
+  honeypot_evidence?: string;
   technologies?: string[];
   auth?: Record<string, unknown>[];
   method?: string;
@@ -1138,14 +1140,6 @@ export interface TrafficHost {
 // ---- App settings (runtime toggles) ----
 
 /** 任务执行沙箱（bubblewrap）状态与三档设置。 */
-export interface SandboxStatus {
-  mode: "off" | "warn" | "enforce";
-  host_lane: boolean;
-  bwrap_path?: string;
-  bwrap_ok: boolean;
-  bwrap_error?: string;
-  task_root?: string;
-}
 
 export interface Settings {
   traffic_capture: boolean;

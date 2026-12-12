@@ -22,6 +22,7 @@ import (
 	pgdb "github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/enrich"
 	"github.com/3169417664/kaiyang/guard"
+	"github.com/3169417664/kaiyang/honeydetect"
 	"github.com/3169417664/kaiyang/intercept"
 	"github.com/3169417664/kaiyang/mihomo"
 	"github.com/3169417664/kaiyang/port_oast"
@@ -316,6 +317,7 @@ type Manager struct {
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
+	egressGuard *guard.EgressGuard     // 出口敏感指纹集合（进程内共享）
 	oast        *port_oast.OAST        // 带外回调监听器（config oast.enabled=false 时为 nil）
 	mihomo      *mihomo.Manager        // 本机 Clash.Meta 内核（订阅 YAML → mixed-port → 代理池入口）
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
@@ -769,7 +771,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// 额度表是纯展示功能：建表失败只告警，不能让平台起不来。
 	ensureLLMQuotaSchema(pg)
 	mihomoMgr := mihomo.New(dir)
-	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr}
+	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr, egressGuard: guard.NewEgressGuard()}
+	// 蜜罐静态签名库：优先 data/signatures/honeypot.json（可热更新），缺失时用内嵌库。
+	honeydetect.SetSignaturesPath(filepath.Join(dir, "signatures", "honeypot.json"))
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
 	if proxyAddr != "" {
 		// 录制端口被占时向后顺延（升级瞬间旧进程未退出、本机已有代理占 8788 等），
@@ -1468,7 +1472,7 @@ func unixNanoOrZero(t *time.Time) int64 {
 	return t.UnixNano()
 }
 
-func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor) *Task {
+func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor, eg *guard.EgressGuard) *Task {
 	t := &Task{
 		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
 		Name:       pt.Name,
@@ -1490,7 +1494,7 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		WorkerCount: pt.WorkerCount, AssetMode: pt.AssetMode, PreAgent: pt.PreAgent,
 		PlannerPromptOverride: pt.PlannerPromptOverride, WorkerPromptOverride: pt.WorkerPromptOverride,
 		CreatedBy: pt.CreatedBy,
-		Store:     store, Guard: honeypotGuard(ic), notify: make(chan struct{}, 1),
+		Store:     store, Guard: newGuard(ic, eg), notify: make(chan struct{}, 1),
 	}
 	t.autopilot.Store(pt.Autopilot)
 	return t
@@ -1543,7 +1547,7 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	if err != nil {
 		return nil, err
 	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.egressGuard)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID
@@ -1742,7 +1746,7 @@ func (m *Manager) LoadExisting() []*Task {
 		if _, ok := m.tasks[id]; ok {
 			continue
 		}
-		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.egressGuard)
 		m.tasks[id] = t
 		loaded = append(loaded, t)
 	}

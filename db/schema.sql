@@ -2356,3 +2356,9 @@ CREATE TABLE IF NOT EXISTS oast_interactions (
 );
 CREATE INDEX IF NOT EXISTS idx_oast_interactions_token ON oast_interactions(token, id);
 CREATE INDEX IF NOT EXISTS idx_oast_interactions_task ON oast_interactions(task_id, id);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-HONEYDETECT  蜜罐静态签名评分（移植自 ARTEX 0.4.8 二开）
+-- ══════════════════════════════════════════════════════════════════════════
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_score REAL NOT NULL DEFAULT 0;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS honeypot_evidence TEXT NOT NULL DEFAULT '';
