@@ -94,6 +94,7 @@ type Engine struct {
 	mu      sync.RWMutex
 	path    string
 	modTime time.Time
+	size    int64
 	sigs    []Signature
 }
 
@@ -110,12 +111,13 @@ func (e *Engine) signatures() []Signature {
 			e.sigs = parseSignatures(embeddedSignatures)
 		}
 		e.modTime = time.Time{}
+		e.size = 0
 		sigs := e.sigs
 		e.mu.Unlock()
 		return sigs
 	}
 	e.mu.RLock()
-	if !e.needsReload(fi.ModTime()) {
+	if !e.needsReload(fi.ModTime(), fi.Size()) {
 		sigs := e.sigs
 		e.mu.RUnlock()
 		return sigs
@@ -128,7 +130,7 @@ func (e *Engine) signatures() []Signature {
 	if sigs == nil {
 		sigs = parseSignatures(embeddedSignatures)
 	}
-	e.sigs, e.modTime = sigs, fi.ModTime()
+	e.sigs, e.modTime, e.size = sigs, fi.ModTime(), fi.Size()
 	return e.sigs
 }
 
@@ -155,7 +157,9 @@ func parseSignatures(data []byte) []Signature {
 }
 
 // needsReload 报告缓存的签名是否落后于该 mtime(读锁内快速路径)。
-func (e *Engine) needsReload(mt time.Time) bool { return !mt.Equal(e.modTime) }
+func (e *Engine) needsReload(mt time.Time, size int64) bool {
+	return !mt.Equal(e.modTime) || size != e.size
+}
 
 // Evaluate 对视图 v 跑全部签名,返回命中签名中的最高置信度与命中证据
 // (每条 "name(product, confidence)");无命中返回 0 分、空证据。
