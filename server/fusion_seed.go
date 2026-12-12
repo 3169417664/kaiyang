@@ -58,6 +58,23 @@ func (s *Server) seedFusion() {
 			WHERE nkey=$3 AND COALESCE(default_planner_template_id,0)=0`, pt.ID, wt.ID, name)
 	}
 	s.upgradeBuiltinTemplateBodies(names, plannerBase, workerBase)
+
+	// ARTEX 0.4.8 提示词原文作为**可选**模板入库（不设默认）：它的编排纪律更严
+	// （必须产出/否定复核/串行分步），但工具名与语义按 ARTEX 写，直接换默认会让
+	// 现网行为悄悄变化。放模板库里让用户按任务挑，是唯一不越权的做法。
+	for _, preset := range []struct{ kind, nkey string }{
+		{"planner", "artex-048-planner"},
+		{"worker", "artex-048-worker"},
+	} {
+		ps := agent.PromptPresets(preset.kind)
+		if len(ps) == 0 {
+			continue
+		}
+		p := ps[0]
+		if err := s.m.pg.SeedPromptTemplate(preset.kind, p.Name, preset.nkey, p.Template, false); err != nil {
+			log.Printf("[seed] %s 模板 %s: %v", preset.kind, p.Name, err)
+		}
+	}
 }
 
 // seedFusionAgents 必须在 orchestration tools seed 之后调用，否则工具绑定找不到行。
