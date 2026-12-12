@@ -157,6 +157,7 @@ func TestNewBuiltinSkillsAreBoundByDefault(t *testing.T) {
 func TestEveryShippedSkillIsBoundOrExplicitlyOptOut(t *testing.T) {
 	optOut := map[string]string{
 		"scopesentry": "依赖外部 ScopeSentry MCP 配置，按需开启",
+		"_domains":    "知识域母目录，本身不是技能（没有 SKILL.md），供其他技能按路径引用",
 	}
 	dirs, err := os.ReadDir(filepath.Join("..", "skills"))
 	if err != nil {
