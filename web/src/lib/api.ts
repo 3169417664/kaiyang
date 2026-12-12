@@ -5,7 +5,7 @@
 
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
-import type { IntranetSession, IntranetSessionCommand, IntranetSessionList, PendingScope } from "@/lib/types";
+import type { IntranetSession, IntranetSessionCommand, IntranetSessionList, PendingScope, TunnelView } from "@/lib/types";
 import type {
   ActiveFindingRetest,
   RetestCandidate,
@@ -378,6 +378,10 @@ export const api = {
     post<PendingScope>(`/pending-scope/${id}/decide`, { action }),
   pendingScopeApproveAll: (taskId: number) =>
     post<{ approved: number }>(`/tasks/${taskId}/pending-scope/approve-all`, {}),
+  tunnels: (taskId: number) => get<{ tunnels: TunnelView[]; count: number }>(`/tunnels?task_id=${taskId}`),
+  tunnelCreate: (body: Record<string, unknown>) => post<{ tunnel: TunnelView }>("/tunnels", body),
+  tunnelProbe: (id: number, taskId: number) => post<{ tunnel_id: number; state: string }>(`/tunnels/${id}/probe?task_id=${taskId}`, {}),
+  tunnelTeardown: (id: number, taskId: number) => post<{ ok: boolean }>(`/tunnels/${id}/teardown?task_id=${taskId}`, {}),
   version: () => get<{ service: string; version: string }>("/version"),
 
   // ---- auth ----

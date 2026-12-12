@@ -22,7 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { IntranetCredential, IntranetSession, IntranetSessionCommand, PendingScope } from "@/lib/types";
+import type { IntranetCredential, IntranetSession, IntranetSessionCommand, PendingScope, TunnelView } from "@/lib/types";
 
 const statusTone: Record<string, string> = {
   alive: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
@@ -42,6 +42,9 @@ export default function IntranetPage() {
   const [creds, setCreds] = React.useState<IntranetCredential[]>([]);
   const [scopeTask, setScopeTask] = React.useState("");
   const [pendingScopes, setPendingScopes] = React.useState<PendingScope[]>([]);
+  const [tunnelTask, setTunnelTask] = React.useState("");
+  const [tunnels, setTunnels] = React.useState<TunnelView[]>([]);
+  const [tunForm, setTunForm] = React.useState({ via_session_id: "", kind: "socks", adapter: "chisel", target_host: "", target_port: "" });
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -137,9 +140,57 @@ export default function IntranetPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">隧道台账</CardTitle>
-              <CardDescription>隧道编排子系统接入中（chisel/suo5）；部署后此处显示监听、验证状态与拆除。</CardDescription>
+              <CardDescription>chisel / suo5 多层代理；部署后在跳板侧实测通过才标 alive。</CardDescription>
             </CardHeader>
-            <CardContent><p className="py-8 text-center text-muted-foreground text-sm">暂未启用</p></CardContent>
+            <CardContent className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <Input placeholder="任务 ID" value={tunnelTask} onChange={(e) => setTunnelTask(e.target.value)} className="max-w-36" />
+                <Button variant="outline" onClick={async () => {
+                  if (!tunnelTask) return;
+                  try { const r = await api.tunnels(Number(tunnelTask)); setTunnels(r.tunnels ?? []); }
+                  catch (e) { toast.error((e as Error).message || "加载失败"); }
+                }}>加载</Button>
+                <Input placeholder="会话 ID" value={tunForm.via_session_id} onChange={(e) => setTunForm((f) => ({ ...f, via_session_id: e.target.value }))} className="max-w-32" />
+                <Input placeholder="kind (socks/portfwd)" value={tunForm.kind} onChange={(e) => setTunForm((f) => ({ ...f, kind: e.target.value }))} className="max-w-40" />
+                <Input placeholder="adapter (chisel/suo5)" value={tunForm.adapter} onChange={(e) => setTunForm((f) => ({ ...f, adapter: e.target.value }))} className="max-w-40" />
+                <Input placeholder="target_host" value={tunForm.target_host} onChange={(e) => setTunForm((f) => ({ ...f, target_host: e.target.value }))} className="max-w-40" />
+                <Input placeholder="target_port" value={tunForm.target_port} onChange={(e) => setTunForm((f) => ({ ...f, target_port: e.target.value }))} className="max-w-28" />
+                <Button onClick={async () => {
+                  if (!tunnelTask || !tunForm.via_session_id) { toast.error("任务 ID 与会话 ID 必填"); return; }
+                  try {
+                    await api.tunnelCreate({
+                      task_id: Number(tunnelTask), via_session_id: Number(tunForm.via_session_id),
+                      kind: tunForm.kind, adapter: tunForm.adapter,
+                      target_host: tunForm.target_host, target_port: Number(tunForm.target_port || 0),
+                    });
+                    toast.success("部署成功");
+                    const r = await api.tunnels(Number(tunnelTask)); setTunnels(r.tunnels ?? []);
+                  } catch (e) { toast.error((e as Error).message || "部署失败"); }
+                }}>部署</Button>
+              </div>
+              <Table>
+                <TableHeader><TableRow><TableHead>ID</TableHead><TableHead>类型</TableHead><TableHead>入口</TableHead><TableHead>目标</TableHead><TableHead>会话</TableHead><TableHead>状态</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {tunnels.length === 0 ? <TableRow><TableCell colSpan={7} className="py-6 text-center text-muted-foreground text-sm">暂无隧道</TableCell></TableRow> :
+                    tunnels.map((t) => (
+                      <TableRow key={t.id}>
+                        <TableCell className="font-mono text-xs">{t.id}</TableCell>
+                        <TableCell className="font-mono text-xs">{t.adapter}/{t.kind}</TableCell>
+                        <TableCell className="font-mono text-xs">{t.entry || `${t.listen_host}:${t.listen_port}`}</TableCell>
+                        <TableCell className="font-mono text-xs">{t.target_host ? `${t.target_host}:${t.target_port}` : "—"}</TableCell>
+                        <TableCell className="font-mono text-xs">#{t.via_session_id}</TableCell>
+                        <TableCell><Badge variant={t.state === "alive" ? "default" : "secondary"}>{t.state}</Badge>{t.error ? <div className="max-w-40 truncate text-[10px] text-red-500" title={t.error}>{t.error}</div> : null}</TableCell>
+                        <TableCell className="text-right">
+                          <span className="inline-flex gap-1">
+                            <Button size="sm" variant="outline" onClick={async () => { try { await api.tunnelProbe(t.id, Number(tunnelTask)); const r = await api.tunnels(Number(tunnelTask)); setTunnels(r.tunnels ?? []); } catch (e) { toast.error((e as Error).message || "探活失败"); } }}>探活</Button>
+                            <Button size="sm" variant="outline" onClick={async () => { try { await api.tunnelTeardown(t.id, Number(tunnelTask)); const r = await api.tunnels(Number(tunnelTask)); setTunnels(r.tunnels ?? []); } catch (e) { toast.error((e as Error).message || "拆除失败"); } }}>拆除</Button>
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                </TableBody>
+              </Table>
+            </CardContent>
           </Card>
         </TabsContent>
         <TabsContent value="pending">

@@ -3154,3 +3154,19 @@ export interface PendingScope {
   last_seen?: string;
   decided_at?: string;
 }
+
+export interface TunnelView {
+  id: number;
+  task_id: number;
+  kind: string;
+  adapter: string;
+  listen_host: string;
+  listen_port: number;
+  target_host?: string;
+  target_port?: number;
+  via_session_id: number;
+  entry?: string;
+  state: "deploying" | "alive" | "error" | "stopped" | string;
+  error?: string;
+  created_at?: string;
+}
