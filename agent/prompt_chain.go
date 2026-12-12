@@ -326,6 +326,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("impact_verification", "影响验证", impactVerificationGuidance),
 			code("foothold_fact", "立足点事实口径", footholdFactGuidance),
 			code("anti_trap", "反 AI 蜜罐红线", workerAntiTrapRules),
+			code("operator_directive", "运营方执行策略", operatorDirectiveBlock("worker")),
 			code("meta_rules", "观测真伪与卡住自检", chainskel.WorkerMetaRules),
 			hostToolsSegment(o),
 		}
@@ -336,6 +337,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("engagement_framing", "交战框定", engagementFraming),
 			code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 			code("src_task_book", "SRC 任务书", srcTaskBookGuidance),
+			code("operator_directive", "运营方执行策略", operatorDirectiveBlock("mainagent")),
 			hostToolsSegment(o),
 		}
 
@@ -370,6 +372,9 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			)
 		case "retester":
 			out = append(out, code("engagement_framing", "交战框定", engagementFraming))
+		}
+		if block := operatorDirectiveBlock(agentKey); block != "" {
+			out = append(out, code("operator_directive", "运营方执行策略", block))
 		}
 		return out
 	}

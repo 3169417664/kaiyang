@@ -258,6 +258,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// 这里把实例注入 agent 工具层；nil（未启用/启动失败）时 oast_token/
 	// oast_poll 调用返回未启用错误。
 	agent.SetOAST(m.OAST())
+	s.initOperatorDirective()
 	s.egress = egress.NewManager()
 	if m.pg != nil {
 		if vs, verr := vault.Open(keyDir, dataDir, m.pg); verr != nil {
@@ -4164,9 +4165,11 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
 		// 三类事件默认值：新漏洞开、任务完成开、每目标达成关。渠道可单独覆盖。
-		"notify_on_finding_created": s.m.pg.GetBool(settingNotifyOnFindingCreated, true),
-		"notify_on_task_completed":  s.m.pg.GetBool(settingNotifyOnTaskCompleted, true),
-		"notify_on_goal_achieved":   s.m.pg.GetBool(settingNotifyOnGoalAchieved, false),
+		"notify_on_finding_created":  s.m.pg.GetBool(settingNotifyOnFindingCreated, true),
+		"notify_on_task_completed":   s.m.pg.GetBool(settingNotifyOnTaskCompleted, true),
+		"notify_on_goal_achieved":    s.m.pg.GetBool(settingNotifyOnGoalAchieved, false),
+		"operator_directive":         func() string { v, _, _ := s.m.pg.GetSetting(settingOperatorDirective); return v }(),
+		"operator_directive_enabled": s.m.pg.GetBool(settingOperatorDirectiveOn, false),
 		// 漏洞情报/回连配置(net_context 工具读取展示给 agent)
 		"egress_hint":     egressHint(s.m.pg),
 		"egress_port_map": egressPortMap(s.m.pg),
@@ -4319,9 +4322,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
 		// 三类事件的全局开关（渠道级优先）。
-		NotifyOnFindingCreated *bool `json:"notify_on_finding_created"`
-		NotifyOnTaskCompleted  *bool `json:"notify_on_task_completed"`
-		NotifyOnGoalAchieved   *bool `json:"notify_on_goal_achieved"`
+		NotifyOnFindingCreated *bool   `json:"notify_on_finding_created"`
+		NotifyOnTaskCompleted  *bool   `json:"notify_on_task_completed"`
+		NotifyOnGoalAchieved   *bool   `json:"notify_on_goal_achieved"`
+		OperatorDirective      *string `json:"operator_directive"`
+		OperatorDirectiveOn    *bool   `json:"operator_directive_enabled"`
 		// 漏洞情报/回连:对外可达地址说明与端口映射说明(自由文本,net_context
 		// 工具读取展示给 agent)。null=不改,空串=清空。
 		EgressHint    *string `json:"egress_hint"`
@@ -4454,6 +4459,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.NotifyOnTaskCompleted != nil {
 		if err := s.m.pg.SetBool(settingNotifyOnTaskCompleted, *req.NotifyOnTaskCompleted); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.OperatorDirective != nil {
+		if err := s.m.pg.SetSetting(settingOperatorDirective, strings.TrimSpace(*req.OperatorDirective)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.OperatorDirectiveOn != nil {
+		if err := s.m.pg.SetSetting(settingOperatorDirectiveOn, strconv.FormatBool(*req.OperatorDirectiveOn)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

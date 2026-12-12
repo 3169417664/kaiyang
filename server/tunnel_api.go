@@ -53,7 +53,7 @@ func (s *Server) initTunnels() {
 	suo5Path := resolveTunnelBinary(s.m.pg, "tunnel_suo5_path", "KAIYANG_SUO5_PATH",
 		filepath.Join(s.dataDir, "tools", "suo5"))
 	payloadsDir := resolveTunnelDir(s.m.pg, "tunnel_suo5_payloads_dir", "KAIYANG_SUO5_PAYLOADS_DIR",
-		filepath.Join(s.dataDir, "suo5"))
+		filepath.Join(s.dataDir, "tools", "suo5-payloads"))
 	portRange, ok, _ := s.m.pg.GetSetting("tunnel_port_range")
 	if !ok || strings.TrimSpace(portRange) == "" {
 		portRange = tunnel.DefaultPortRange
@@ -70,6 +70,11 @@ func (s *Server) initTunnels() {
 	if err != nil {
 		log.Printf("[tunnel] 初始化失败（隧道子系统不可用）: %v", err)
 		return
+	}
+	// 隧道状态变化（部署/探活/拆除）→ 对应任务 MITM 上游热切换。无实例时
+	// Refresh 是 no-op（懒建语义），不会因为台账变化凭空建代理。
+	mgr.OnStateChange = func(taskID int64) {
+		s.m.RefreshTaskProxy(s.ctx, taskID)
 	}
 	rt := &tunnelRuntime{
 		pg: s.m.pg, store: db.NewTunnelStore(s.m.pg),
@@ -133,11 +138,14 @@ func (rt *tunnelRuntime) DeployTunnel(ctx context.Context, req agent.TunnelDeplo
 	if adapter == "" {
 		adapter = tunnel.AdapterChisel
 	}
-	if adapter == tunnel.AdapterSuo5 {
-		return nil, fmt.Errorf("suo5 adapter 尚未实现（TODO P1.1）：当前仅支持 adapter=chisel")
-	}
-	if adapter != tunnel.AdapterChisel {
-		return nil, fmt.Errorf("不支持的 adapter %q（仅 chisel）", adapter)
+	switch adapter {
+	case tunnel.AdapterChisel:
+	case tunnel.AdapterSuo5:
+		if kind != tunnel.KindSocks {
+			return nil, fmt.Errorf("suo5 仅支持 kind=socks（HTTP 隧道）；单端口转发请用 adapter=chisel")
+		}
+	default:
+		return nil, fmt.Errorf("不支持的 adapter %q（仅 chisel / suo5）", adapter)
 	}
 	if req.TaskID <= 0 {
 		return nil, fmt.Errorf("task_id 必填")
@@ -175,23 +183,36 @@ func (rt *tunnelRuntime) DeployTunnel(ctx context.Context, req agent.TunnelDeplo
 	if err != nil {
 		return nil, fmt.Errorf("读取端口占用失败: %w", err)
 	}
-	cbHost := rt.resolveCallback()
-	if strings.TrimSpace(cbHost) == "" {
-		return nil, fmt.Errorf("无法解析平台回连地址（ResolveConnectBack 为空）")
-	}
-	base := tunnel.PlanOpts{
-		TaskID: req.TaskID, ViaSessionID: req.ViaSessionID,
-		ListenHost: req.ListenHost, CallbackHost: cbHost,
-		TargetHost: req.TargetHost, TargetPort: req.TargetPort,
-		VerifyAddr: req.VerifyAddr,
-		PortMin:    min, PortMax: max, UsedPorts: used, CanListen: tunnel.CanListen,
-		DataDir: rt.mgr.PlanDataDir(),
-	}
 	var plan *tunnel.Plan
-	if kind == tunnel.KindSocks {
-		plan, err = tunnel.PlanSocks(&base)
+	if adapter == tunnel.AdapterSuo5 {
+		if strings.TrimSpace(rec.URL) == "" {
+			return nil, fmt.Errorf("会话 #%d 未记录 webshell URL，无法部署 suo5（请重新登记会话）", rec.ID)
+		}
+		plan, err = tunnel.PlanSuo5(&tunnel.Suo5PlanOpts{
+			TaskID: req.TaskID, ViaSessionID: req.ViaSessionID,
+			ShellURL: rec.URL, SessionKind: rec.Kind,
+			VerifyAddr: req.VerifyAddr,
+			PortMin:    min, PortMax: max, UsedPorts: used, CanListen: tunnel.CanListen,
+			DataDir: rt.mgr.PlanDataDir(),
+		})
 	} else {
-		plan, err = tunnel.PlanPortfwd(&base)
+		cbHost := rt.resolveCallback()
+		if strings.TrimSpace(cbHost) == "" {
+			return nil, fmt.Errorf("无法解析平台回连地址（ResolveConnectBack 为空）")
+		}
+		base := tunnel.PlanOpts{
+			TaskID: req.TaskID, ViaSessionID: req.ViaSessionID,
+			ListenHost: req.ListenHost, CallbackHost: cbHost,
+			TargetHost: req.TargetHost, TargetPort: req.TargetPort,
+			VerifyAddr: req.VerifyAddr,
+			PortMin:    min, PortMax: max, UsedPorts: used, CanListen: tunnel.CanListen,
+			DataDir: rt.mgr.PlanDataDir(),
+		}
+		if kind == tunnel.KindSocks {
+			plan, err = tunnel.PlanSocks(&base)
+		} else {
+			plan, err = tunnel.PlanPortfwd(&base)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -224,7 +245,14 @@ func (rt *tunnelRuntime) ProbeTunnel(ctx context.Context, id, taskID int64, acto
 	if err != nil {
 		return nil, err
 	}
-	if err := rt.checkAssetScope(rec.TaskID, rec.ViaSessionID); err != nil {
+	sess, err := rt.sessions.Get(ctx, rec.ViaSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("读取会话失败: %w", err)
+	}
+	if sess == nil {
+		return nil, fmt.Errorf("会话 #%d 不存在，无法校验 task_scope", rec.ViaSessionID)
+	}
+	if err := rt.checkAssetScope(rec.TaskID, sess.AssetID); err != nil {
 		return nil, err
 	}
 	rep, err := rt.mgr.Probe(ctx, id)

@@ -75,10 +75,14 @@ type Manager struct {
 	startProc StartProcess
 	// OnListenStart/OnListenStop 是端口台账钩子（预留给端口审计）。
 	OnListenStart func(port int)
+	// OnStateChange 在隧道状态变化（部署成功/探活/拆除）后回调，参数是任务 ID。
+	// server 用它热切换该任务级 MITM 实例的上游；nil 安全，测试可不设。
+	OnStateChange func(taskID int64)
 
 	// 测试可缩短的时序。
 	StartupWait   time.Duration
 	CallbackWait  time.Duration
+	Suo5UpWait    time.Duration
 	DialEvery     time.Duration
 	VerifyTimeout time.Duration
 }
@@ -111,6 +115,7 @@ func NewManager(o Options) (*Manager, error) {
 		startProc:     o.StartProcess,
 		StartupWait:   defaultStartupWait,
 		CallbackWait:  defaultCallbackWait,
+		Suo5UpWait:    defaultSuo5UpWait,
 		DialEvery:     defaultDialEvery,
 		VerifyTimeout: defaultVerifyTimeout,
 	}
@@ -272,7 +277,16 @@ func (m *Manager) Deploy(ctx context.Context, p *Plan) (*db.TunnelRecord, error)
 	if err := m.store.UpdateState(ctx, id, db.TunnelAlive, ""); err != nil {
 		log.Printf("[tunnel] 状态回写失败（id=%d）: %v", id, err)
 	}
+	m.notifyStateChange(p.TaskID)
 	return m.store.Get(ctx, id)
+}
+
+// notifyStateChange 在状态落库后通知状态变化（任务级 MITM 上游热切换）。
+// 回调只做轻量重算，不阻塞这里；nil 安全。
+func (m *Manager) notifyStateChange(taskID int64) {
+	if m.OnStateChange != nil {
+		m.OnStateChange(taskID)
+	}
 }
 
 func (m *Manager) deployInto(ctx context.Context, id int64, sess session.Session, p *Plan) error {
@@ -513,6 +527,7 @@ func (m *Manager) Probe(ctx context.Context, id int64) (*HealthReport, error) {
 		_ = m.store.UpdateState(ctx, id, db.TunnelAlive, "")
 		rep.State = db.TunnelAlive
 	}
+	m.notifyStateChange(rec.TaskID)
 	return rep, nil
 }
 
@@ -536,7 +551,9 @@ func (m *Manager) Teardown(ctx context.Context, id int64) error {
 			m.removePayload(ctx, sess, &p)
 		}
 		m.killServer(id, &p)
-		return m.store.UpdateState(ctx, id, db.TunnelStopped, "")
+		err = m.store.UpdateState(ctx, id, db.TunnelStopped, "")
+		m.notifyStateChange(rec.TaskID)
+		return err
 	}
 	if p.RemotePID > 0 {
 		if sess, ok := m.sessions.Get(p.ViaSessionID); ok {
@@ -552,7 +569,9 @@ func (m *Manager) Teardown(ctx context.Context, id int64) error {
 	if p.AuthFile != "" {
 		_ = os.Remove(p.AuthFile)
 	}
-	return m.store.UpdateState(ctx, id, db.TunnelStopped, "")
+	err = m.store.UpdateState(ctx, id, db.TunnelStopped, "")
+	m.notifyStateChange(rec.TaskID)
+	return err
 }
 
 // Cleanup 回收一批隧道（任务删除/进程退出时用）。taskID=0 收全部未终结。

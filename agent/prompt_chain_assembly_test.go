@@ -53,7 +53,7 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		keys := []string{"profile_prompt", "body", "skill_index", "traffic_tools", "egress_proxy",
 			"artifact_spec", "scanner_first", "tool_opsec", "skill_routing", "exec_face_worker",
 			"engagement_framing", "impact_verification", "foothold_fact",
-			"anti_trap", "meta_rules", "host_tools"}
+			"anti_trap", "operator_directive", "meta_rules", "host_tools"}
 		assertKeys(t, segs, keys)
 		if (hosttools.SummaryText() != "") != segByKey(segs, "host_tools").Present {
 			t.Fatal("host_tools presence must follow the host inventory")

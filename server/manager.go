@@ -317,6 +317,7 @@ type Manager struct {
 	pg          *pgdb.DB
 	assets      *pgdb.AssetStore
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
+	taskProxy   *taskProxyManager      // per-task MITM proxies (lazy, hot-swappable upstream)
 	egressGuard *guard.EgressGuard     // 出口敏感指纹集合（进程内共享）
 	oast        *port_oast.OAST        // 带外回调监听器（config oast.enabled=false 时为 nil）
 	mihomo      *mihomo.Manager        // 本机 Clash.Meta 内核（订阅 YAML → mixed-port → 代理池入口）
@@ -772,6 +773,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	ensureLLMQuotaSchema(pg)
 	mihomoMgr := mihomo.New(dir)
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg), mihomo: mihomoMgr, egressGuard: guard.NewEgressGuard()}
+	// 任务级 MITM 上游热切换：隧道台账为数据源，全局出口代理作为无隧道回落。
+	// 端口池 settings task_proxy_port_range（默认 21100-21199），非法回落默认。
+	tpRange, _, _ := pg.GetSetting("task_proxy_port_range")
+	tpMin, tpMax := parseTaskProxyPortRange(tpRange)
+	m.taskProxy = newTaskProxyManager(dir, pgdb.NewTunnelStore(pg), m.GlobalProxy, tpMin, tpMax)
 	// 蜜罐静态签名库：优先 data/signatures/honeypot.json（可热更新），缺失时用内嵌库。
 	honeydetect.SetSignaturesPath(filepath.Join(dir, "signatures", "honeypot.json"))
 	m.lifeCtx, m.lifeCancel = context.WithCancel(context.Background())
@@ -1430,12 +1436,18 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 			return err
 		}
 	}
+	// 无隧道任务的回落上游随全局出口变化：热切换现有任务实例。
+	m.RefreshAllTaskProxies(context.Background())
 	// Keep the browser MCP's egress in sync with the new global proxy too.
 	m.syncBrowserMCPProxy()
 	return nil
 }
 
 func (m *Manager) Close() error {
+	// 任务实例先关：taskProxy.Close 会取自己的锁并回调 tr.Close，不碰 m.mu；
+	// 放在 m.mu 之外，避免与 ForTask（持 taskProxy 锁 → GlobalProxy 取 m.mu）
+	// 形成锁序反转。
+	m.CloseAllTaskProxies()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lifeCancel != nil {
@@ -2297,6 +2309,9 @@ func (m *Manager) forgetTask(id string, numericID int64) {
 		}
 	}
 	m.mu.Unlock()
+	// 任务删除/归档：销毁该任务的 MITM 实例（端口注销，记录目录保留）。
+	// 放在 m.mu 之外，与 Close 的锁序保持一致。
+	m.CloseTaskProxy(numericID)
 }
 
 type stagedTaskPath struct {
