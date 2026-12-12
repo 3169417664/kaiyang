@@ -15,4 +15,8 @@ query-filters:
 # SSRF/弱哈希/日志明文，既不能修（改了就不是可用的 POC），也没意义（平台从不
 # 执行它们）。真正的执行面在 agent/ server/ session/ tunnel/ 等包，全部照常扫描。
 paths-ignore:
+  # 三种写法都写上：CodeQL 的路径过滤按 glob 匹配，裸目录名不保证递归命中
+  # （上一版只写 `skills` 时 Go 分析仍然报了 skills/ 下的 POC 文件）。
   - skills
+  - skills/**
+  - '**/skills/**'

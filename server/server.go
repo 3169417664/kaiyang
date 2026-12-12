@@ -96,6 +96,9 @@ type Server struct {
 	// tunnels 是多层代理隧道运行时（移植自 ARTEX 0.4.8）。依赖 PG + 会话子系统；
 	// nil = 未启用，/api/tunnels 与 tunnel_* 工具返回「未启用」。
 	tunnels *tunnelRuntime
+	// reverse 是 penelope 反弹 shell handler（移植自 ARTEX 0.4.8 期 5）。依赖 PG +
+	// 会话子系统；nil = 未启用，/api/reverse 与 reverse_listen 返回「未启用」。
+	reverse *PenelopeHandler
 	// c2native 是原生 C2 管理器（HTTP Beacon + 脚本植入体）。只有 PG 与
 	// vault 都可用时才初始化；nil = 未启用（不起端口、不起 goroutine，
 	// 所有 C2 API/工具返回「未启用」）。
@@ -283,6 +286,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.registerReconTool()
 	s.registerVPS()
 	s.initTunnels()
+	// 反弹 shell handler：把上期 kind=reverse 的 alive 会话如实标 dead（进程内存
+	// 态不可恢复），并注入 reverse_listen 的进程级实现。
+	s.initReverse(m.dir)
 	agent.SetConnectBackResolver(func(port int) agent.ConnectBack {
 		cb := s.ResolveConnectBack(port)
 		return agent.ConnectBack{Mode: cb.Mode, LHOST: cb.LHOST, LPORT: cb.LPORT, Via: cb.Via}
@@ -1122,6 +1128,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/vps/{id}", s.updateVPS)
 	mux.HandleFunc("DELETE /api/vps/{id}", s.deleteVPS)
 	mux.HandleFunc("POST /api/vps/{id}/check", s.checkVPS)
+	// 反弹 shell handler（penelope）：操作面等同 C2，RBAC 映射到 c2 模块。
+	mux.HandleFunc("GET /api/reverse/status", s.reverseStatus)
+	mux.HandleFunc("POST /api/reverse/listen", s.reverseListen)
+	mux.HandleFunc("POST /api/reverse/stop", s.reverseStop)
 	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
 	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
 	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)

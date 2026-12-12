@@ -761,6 +761,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.assetMapSearch(),
 		// vps_exec：在平台托管的 VPS 上执行命令（跳板/监听宿主，私钥不进上下文）。
 		t.vpsExec(),
+		// reverse_listen：确保平台侧 penelope handler 在监听，返回回连 payload；
+		// 目标回连后会话自动进 sessions 台账（kind=reverse），后续用 session_exec 操作。
+		t.reverseListen(),
 		// js_audit（v0.4.59）：SPA/webpack 前端源码泄露审计——任务 18（Vue 站点）
 		// 实测对 .js.map 泄漏完全漏检；sourcemap 还原=原始源码+密钥+接口清单。
 		t.jsAudit(),
@@ -838,6 +841,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.assetMapSearch(),
 		// vps_exec：在平台托管的 VPS 上执行命令（跳板/监听宿主，私钥不进上下文）。
 		t.vpsExec(),
+		// reverse_listen：反弹监听（mainagent 与 worker 同款；同步进来的会话归属任务）。
+		t.reverseListen(),
 		// js_audit（v0.4.59）：SPA/webpack 源码泄露审计（mainagent 与 worker 同款）。
 		t.jsAudit(),
 		// miniapp_audit（v0.4.99）：微信小程序解包产物目录审计（mainagent 与 worker 同款）。

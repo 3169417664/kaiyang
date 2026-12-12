@@ -117,6 +117,12 @@ func (rt *sessionRuntime) startupProbe(id int64) {
 
 // restoreDriver 只按 DB 记录 + vault secret 重建驱动，不登记 Registry。
 func (rt *sessionRuntime) restoreDriver(ctx context.Context, rec *db.SessionRecord) (*isess.HTTPShell, error) {
+	// reverse（penelope）会话只活在 penelope 进程内存里：平台重启后 MCP 端点与
+	// token 已随旧进程消失，没有任何可恢复的连接参数。这里如实报错，由
+	// initSessions/initReverse 把记录标 dead——绝不能造一个「看起来活着」的驱动。
+	if strings.EqualFold(strings.TrimSpace(rec.Kind), reverseSessionKind) {
+		return nil, errors.New("reverse 会话不可恢复（penelope 进程内存态）；让目标重新回连，新会话会自动登记")
+	}
 	sec, err := rt.secret(ctx, rec)
 	if err != nil {
 		return nil, err
@@ -133,6 +139,11 @@ func (rt *sessionRuntime) restoreDriver(ctx context.Context, rec *db.SessionReco
 
 // secret 从 vault 取回连接参数。credential_id 缺失说明记录不完整。
 func (rt *sessionRuntime) secret(ctx context.Context, rec *db.SessionRecord) (*isess.Secret, error) {
+	// reverse 会话的 CredentialID 恒为 0（penelope 无口令/无可恢复连接参数）。
+	// 提前返回语义化错误，避免把「本来就没有凭据」误报成「记录不完整」。
+	if strings.EqualFold(strings.TrimSpace(rec.Kind), reverseSessionKind) {
+		return nil, errors.New("reverse 会话无 vault 凭据（进程内存态，不可恢复）")
+	}
 	if rec.CredentialID <= 0 {
 		return nil, errors.New("会话缺少凭据引用（credential_id=0）")
 	}
@@ -198,6 +209,13 @@ func (rt *sessionRuntime) checkScope(rec *db.SessionRecord) error {
 		return errors.New("会话未绑定任务，拒绝操作")
 	}
 	if rec.AssetID <= 0 {
+		// reverse 会话的资产是按回连源 IP best-effort 匹配的：目标经 NAT/多跳
+		// 回连时可能匹配不到任何资产。此时无法做资产级校验，但仍要求会话归属
+		// 任务（上面已校验 TaskID>0）——工具调用本身已经过任务上下文授权。
+		// 这是明确的放宽，不是漏检：没有 TaskID 的 reverse 会话依旧被拒绝。
+		if strings.EqualFold(strings.TrimSpace(rec.Kind), reverseSessionKind) {
+			return nil
+		}
 		return errors.New("会话未关联资产，无法校验 task_scope；请先绑定资产")
 	}
 	got, err := rt.assets.GetByIDsInScope(rec.TaskID, []int64{rec.AssetID})

@@ -135,6 +135,9 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 		return crudPerm(method, "hostenv"), true
 	case strings.HasPrefix(p, "/listeners"), strings.HasPrefix(p, "/c2"):
 		return crudPerm(method, "c2"), true
+	case strings.HasPrefix(p, "/reverse"):
+		// 反弹 shell handler 等价 C2 能力（拉起受管进程 + 接收目标回连）。
+		return crudPerm(method, "c2"), true
 	case strings.HasPrefix(p, "/vps"):
 		// VPS 台账含 SSH 私钥/口令：读写都按 config 权限（默认 admin）。
 		return crudPerm(method, "config"), true
