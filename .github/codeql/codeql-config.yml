@@ -15,6 +15,9 @@ query-filters:
   # InsecureSkipVerify 都报成结论；真正的风险由 guard/intercept 与评审覆盖。
   - exclude:
       id: go/insecure-tls
+  # disabled-certificate-check 是同一个风险的另一个查询 id（校验关掉的行为）。
+  - exclude:
+      id: go/disabled-certificate-check
 
 # skills/ 是随包分发的第三方技能库与 POC 参考代码（ARTEX 0.4.8 原文、CTF/靶场
 # 利用脚本、逆向练习）。它们是**被分析的数据**而不是本平台代码：对攻击载荷报
@@ -26,3 +29,8 @@ paths-ignore:
   - skills
   - skills/**
   - '**/skills/**'
+  # third_party 是原样内置的第三方源码（penelope 0.21、norma 等）：它们的问题
+  # 应向上游报告，平台不改；分析它们只会淹没自己代码的告警。
+  - third_party
+  - third_party/**
+  - '**/third_party/**'

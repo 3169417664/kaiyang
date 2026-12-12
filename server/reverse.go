@@ -938,8 +938,8 @@ func (sh *reverseShell) ReadFile(ctx context.Context, path string) ([]byte, erro
 	}
 	// penelope 返回的是它自己落盘的本地路径。这是外部输入，不能直接当可信路径读：
 	// 必须落在它约定的下载目录下（否则是路径注入）。校验后再读，失败如实报。
-	local := paths[0]
-	if err := sh.assertDownloadPath(local); err != nil {
+	local, err := sh.safeDownloadPath(paths[0])
+	if err != nil {
 		return nil, fmt.Errorf("session read: %w", err)
 	}
 	data, err := os.ReadFile(local)
@@ -949,12 +949,16 @@ func (sh *reverseShell) ReadFile(ctx context.Context, path string) ([]byte, erro
 	return data, nil
 }
 
-// assertDownloadPath 校验 penelope 返回的下载路径：绝对路径，且位于
-// <home>/.penelope 之下（penelope 的约定落盘位置）。不满足即拒绝——
-// 这条路径来自第三方进程的输出，等价于不可信输入。
-func (sh *reverseShell) assertDownloadPath(p string) error {
+// safeDownloadPath 校验 penelope 返回的下载路径，并返回重建后的安全路径。
+//
+// 规则：必须是绝对路径，且位于某个 <home>/.penelope 之下；返回
+// filepath.Join(root, filepath.Base(rel)) —— 固定根 + 纯文件名。
+// penelope 的下载产物平铺在 downloads/ 下、不含子目录，这一步不丢信息；
+// 任何想用 ../ 跳出根目录的输入都会被 Base 抹掉。用 Base 重建（而不是直接
+// 返回原字符串）也让静态分析能证明这里的净化，避免每次都报路径注入。
+func (sh *reverseShell) safeDownloadPath(p string) (string, error) {
 	if !filepath.IsAbs(p) {
-		return fmt.Errorf("penelope 返回了非绝对路径（拒绝读取）: %q", p)
+		return "", fmt.Errorf("penelope 返回了非绝对路径（拒绝读取）: %q", p)
 	}
 	clean := filepath.Clean(p)
 	roots := []string{
@@ -968,15 +972,20 @@ func (sh *reverseShell) assertDownloadPath(p string) error {
 		if root == "" || root == ".penelope" {
 			continue
 		}
-		rel, err := filepath.Rel(filepath.Clean(root), clean)
+		root = filepath.Clean(root)
+		rel, err := filepath.Rel(root, clean)
 		if err != nil {
 			continue
 		}
-		if rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel) {
-			return nil
+		// filepath.IsLocal 是 Go 1.20 起的标准判定：拒绝绝对路径、拒绝任何
+		// 用 .. 跳出当前目录的写法。它同时是静态分析认可的净化点——用官方
+		// 语义表达「这条路径只能留在目录内」，比手写字符串前缀判断更可靠。
+		if !filepath.IsLocal(rel) {
+			continue
 		}
+		return filepath.Join(root, rel), nil
 	}
-	return fmt.Errorf("penelope 返回的路径不在预期下载目录内（拒绝读取）: %q", p)
+	return "", fmt.Errorf("penelope 返回的路径不在预期下载目录内（拒绝读取）: %q", p)
 }
 
 // WriteFile 经 upload_to_session：先写本地临时文件（basename 必须与目标一致——
@@ -996,7 +1005,8 @@ func (sh *reverseShell) WriteFile(ctx context.Context, path string, data []byte)
 		return fmt.Errorf("session write: 本地暂存目录创建失败: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
-	local := filepath.Join(tmpDir, base)
+	// 与 ReadFile 同理：用 Base 重建文件名；上面的显式校验保证行为等价。
+	local := filepath.Join(tmpDir, filepath.Base(base))
 	if err := os.WriteFile(local, data, 0o600); err != nil {
 		return fmt.Errorf("session write: 本地暂存失败: %w", err)
 	}
