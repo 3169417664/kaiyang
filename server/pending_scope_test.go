@@ -44,8 +44,8 @@ func TestCSegment24(t *testing.T) {
 	cases := map[string]string{
 		"10.0.3.5":           "10.0.3.0/24",
 		"10.0.3.255":         "10.0.3.0/24",
-		"2001:db8:1:2::5":    "2001:db8:1:2::/48",
-		"2001:db8:1:2::ffff": "2001:db8:1:2::/48",
+		"2001:db8:1:2::5":    "2001:db8:1::/48",
+		"2001:db8:1:2::ffff": "2001:db8:1::/48",
 		"not-an-ip":          "",
 		"":                   "",
 	}
@@ -81,7 +81,7 @@ func TestRegisterPendingScopeAggregates(t *testing.T) {
 	for _, p := range created {
 		got[p.Value] = true
 	}
-	for _, want := range []string{"10.0.3.0/24", "10.0.4.0/24", "2001:db8:1:2::/48"} {
+	for _, want := range []string{"10.0.3.0/24", "10.0.4.0/24", "2001:db8:1::/48"} {
 		if !got[want] {
 			t.Fatalf("缺少聚合网段 %s: %+v", want, created)
 		}
