@@ -158,9 +158,9 @@ func fileSHA256(path string) (string, error) {
 }
 
 // ChiselPath / Suo5Path / PlanDataDir 暴露已校验路径（空 = 缺失）。
-func (m *Manager) ChiselPath() string   { return m.chiselPath }
-func (m *Manager) Suo5Path() string     { return m.suo5Path }
-func (m *Manager) PlanDataDir() string  { return m.dataDir }
+func (m *Manager) ChiselPath() string  { return m.chiselPath }
+func (m *Manager) Suo5Path() string    { return m.suo5Path }
+func (m *Manager) PlanDataDir() string { return m.dataDir }
 
 // CanListen 试绑平台端口（端口分配的真实检查）。
 func CanListen(port int) bool {
@@ -442,13 +442,13 @@ func (m *Manager) verify(ctx context.Context, sess session.Session, p *Plan) err
 
 // HealthReport 是 POST /api/tunnels/{id}/probe 的结果。
 type HealthReport struct {
-	TunnelID  int64  `json:"tunnel_id"`
-	State     string `json:"state"`
-	Entry     string `json:"entry"`
-	EntryOK   bool   `json:"entry_ok"`
-	DecisiveOK bool  `json:"decisive_ok"`
-	Decisive  string `json:"decisive,omitempty"`
-	Error     string `json:"error,omitempty"`
+	TunnelID   int64  `json:"tunnel_id"`
+	State      string `json:"state"`
+	Entry      string `json:"entry"`
+	EntryOK    bool   `json:"entry_ok"`
+	DecisiveOK bool   `json:"decisive_ok"`
+	Decisive   string `json:"decisive,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // Probe 探活一条隧道：进程/入口/隧道内决定性拨测；失败标 error。
