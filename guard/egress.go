@@ -45,6 +45,8 @@ func (e *EgressGuard) AddFingerprint(kind, secret string) {
 	if len(secret) < egressMinSecretLen {
 		return
 	}
+	// codeql[go/weak-sensitive-data-hashing] 指纹只做等值比对，不是口令存储；
+	// 输入是平台密钥原文，SHA-256 用于内存索引与常量时间比对。
 	sum := sha256.Sum256([]byte(secret))
 	e.mu.Lock()
 	defer e.mu.Unlock()

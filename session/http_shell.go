@@ -98,7 +98,9 @@ func DirectHTTPClient(timeout time.Duration) *http.Client {
 			Proxy: nil, // 不用 http.ProxyFromEnvironment：目标请求必须直连
 			// 已拿下的目标常见自签/IP 证书；会话通道的信任边界是凭据与出口，
 			// 不是目标证书链。
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // codeql[go/disabled-certificate-check]
+			// codeql[go/disabled-certificate-check] 授权目标的 WebShell 常使用自签/IP 证书；
+			// 会话信任边界是 vault 中的连接凭据，不是目标证书链。
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 	}
 }
@@ -316,6 +318,8 @@ func (s *HTTPShell) postH(ctx context.Context, fields url.Values, timeout time.D
 		return "", nil, opError("http", "构造请求失败: %v", err)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (KAIYANG)")
+	// codeql[go/request-forgery] 目标 URL 是操作员登记的授权 WebShell 地址；
+	// 执行前已按 task_scope 校验，不是任意用户可控的出站请求。
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", nil, opError("http", "HTTP 请求失败（马不可达：目标宕机/超时/连接重置）: %v", err)

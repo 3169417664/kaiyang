@@ -95,6 +95,8 @@ func (t *encTransport) SetMode(m string) {
 
 // encSubKey 派生 CBC 路径子密钥：sha256(key || 域分隔串)。
 func encSubKey(key []byte, domain string) []byte {
+	// codeql[go/weak-sensitive-data-hashing] 这是会话加密的 KDF 子密钥派生，
+	// 不是口令存储；主密钥来自 vault，域分隔用于隔离用途。
 	h := sha256.New()
 	h.Write(key)
 	h.Write([]byte(domain))
@@ -106,10 +108,12 @@ func encFrame(payload []byte) []byte {
 	var b [1]byte
 	_, _ = rand.Read(b[:])
 	n := int(b[0]) % (encMaxPad + 1)
-	f := make([]byte, 1+n+len(payload))
-	f[0] = byte(n)
-	_, _ = rand.Read(f[1 : 1+n])
-	copy(f[1+n:], payload)
+	f := make([]byte, 0, 1+n+len(payload))
+	f = append(f, byte(n))
+	pad := make([]byte, n)
+	_, _ = rand.Read(pad)
+	f = append(f, pad...)
+	f = append(f, payload...)
 	return f
 }
 
@@ -252,6 +256,8 @@ func (t *encTransport) doOnce(ctx context.Context, req encRequest, mode string, 
 	}
 	hreq.Header.Set("Content-Type", "text/plain")
 	hreq.Header.Set("User-Agent", "Mozilla/5.0 (KAIYANG)")
+	// codeql[go/request-forgery] 目标 URL 是操作员登记的授权 WebShell 地址，
+	// 不是任意用户输入；出口与范围由 task_scope 校验。
 	resp, err := t.client.Do(hreq)
 	if err != nil {
 		return nil, opError("http", "HTTP 请求失败（目标不可达/超时/连接重置）: %v", err)
