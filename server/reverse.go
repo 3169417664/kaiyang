@@ -823,9 +823,12 @@ func (h *PenelopeHandler) registerPenSession(ctx context.Context, penID int) err
 	if err != nil {
 		return fmt.Errorf("落库失败: %w", err)
 	}
+	h.mu.Lock()
+	home := h.homeDir
+	h.mu.Unlock()
 	sh := &reverseShell{
 		id: dbID, penID: ps.ID, name: ps.Name,
-		user: ps.User, os: ps.OS, caller: mcpCallFunc(h.mcpCall),
+		user: ps.User, os: ps.OS, homeDir: home, caller: mcpCallFunc(h.mcpCall),
 	}
 	if h.reg != nil {
 		h.reg.Add(sh)
@@ -854,12 +857,15 @@ func freeLoopbackPort() (int, error) {
 // exec_in_session；ReadFile 经 download_from_session（penelope 落本地后读回）；
 // WriteFile 经 upload_to_session（先写本地临时文件，remote_path 必须是目录）。
 type reverseShell struct {
-	id     int64
-	penID  int
-	name   string
-	user   string
-	os     string
-	caller mcpCaller
+	id    int64
+	penID int
+	name  string
+	user  string
+	os    string
+	// homeDir 是 penelope 进程的 HOME（socket 通道专用；留空表示用真实 HOME）。
+	// 下载文件必须落在这个 HOME 的 .penelope 下，见 assertDownloadPath。
+	homeDir string
+	caller  mcpCaller
 
 	execMu sync.Mutex // 同会话执行串行：shell 有状态（cwd），并发 exec 会串台
 }
@@ -930,11 +936,47 @@ func (sh *reverseShell) ReadFile(ctx context.Context, path string) ([]byte, erro
 	if len(paths) > 1 {
 		return nil, fmt.Errorf("session read: %q 匹配到 %d 个文件，请给精确路径", path, len(paths))
 	}
-	data, err := os.ReadFile(paths[0])
+	// penelope 返回的是它自己落盘的本地路径。这是外部输入，不能直接当可信路径读：
+	// 必须落在它约定的下载目录下（否则是路径注入）。校验后再读，失败如实报。
+	local := paths[0]
+	if err := sh.assertDownloadPath(local); err != nil {
+		return nil, fmt.Errorf("session read: %w", err)
+	}
+	data, err := os.ReadFile(local)
 	if err != nil {
 		return nil, fmt.Errorf("session read: 本地下载文件读取失败: %w", err)
 	}
 	return data, nil
+}
+
+// assertDownloadPath 校验 penelope 返回的下载路径：绝对路径，且位于
+// <home>/.penelope 之下（penelope 的约定落盘位置）。不满足即拒绝——
+// 这条路径来自第三方进程的输出，等价于不可信输入。
+func (sh *reverseShell) assertDownloadPath(p string) error {
+	if !filepath.IsAbs(p) {
+		return fmt.Errorf("penelope 返回了非绝对路径（拒绝读取）: %q", p)
+	}
+	clean := filepath.Clean(p)
+	roots := []string{
+		filepath.Join(sh.homeDir, ".penelope"),
+		filepath.Join(os.Getenv("HOME"), ".penelope"),
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, filepath.Join(h, ".penelope"))
+	}
+	for _, root := range roots {
+		if root == "" || root == ".penelope" {
+			continue
+		}
+		rel, err := filepath.Rel(filepath.Clean(root), clean)
+		if err != nil {
+			continue
+		}
+		if rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel) {
+			return nil
+		}
+	}
+	return fmt.Errorf("penelope 返回的路径不在预期下载目录内（拒绝读取）: %q", p)
 }
 
 // WriteFile 经 upload_to_session：先写本地临时文件（basename 必须与目标一致——
@@ -943,6 +985,11 @@ func (sh *reverseShell) WriteFile(ctx context.Context, path string, data []byte)
 	dir, base := splitRemotePath(path)
 	if base == "" {
 		return fmt.Errorf("session write: 非法目标路径 %q", path)
+	}
+	// base 来自调用方给的远端路径，直接 Join 到本地临时目录会被 ../ 穿透。
+	// 只接受纯文件名（不含分隔符、不是 . / ..）。
+	if base == "." || base == ".." || strings.ContainsAny(base, `/\`) || filepath.Base(base) != base {
+		return fmt.Errorf("session write: 目标文件名非法 %q", base)
 	}
 	tmpDir, err := os.MkdirTemp("", "kaiyang-reverse-up-*")
 	if err != nil {

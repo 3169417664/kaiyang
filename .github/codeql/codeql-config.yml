@@ -9,6 +9,12 @@ name: KAIYANG CodeQL config
 query-filters:
   - exclude:
       id: go/request-forgery
+  # 同上：目标（授权范围内的 WebShell / 自签 HTTPS 资产）普遍使用自签名或 IP 证书，
+  # 平台把「是否校验目标证书」做成运行时开关（KAIYANG_SESSION_TLS_VERIFY=1 强制校验），
+  # 信任边界是 vault 里的凭据而不是目标证书链。CodeQL 看不到这层决策，会把每个
+  # InsecureSkipVerify 都报成结论；真正的风险由 guard/intercept 与评审覆盖。
+  - exclude:
+      id: go/insecure-tls
 
 # skills/ 是随包分发的第三方技能库与 POC 参考代码（ARTEX 0.4.8 原文、CTF/靶场
 # 利用脚本、逆向练习）。它们是**被分析的数据**而不是本平台代码：对攻击载荷报

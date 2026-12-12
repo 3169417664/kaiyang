@@ -310,20 +310,53 @@ func TestReverseShellTestSentinel(t *testing.T) {
 }
 
 func TestReverseShellReadFile(t *testing.T) {
-	dir := t.TempDir()
+	// penelope 把下载文件放在 <HOME>/.penelope/sessions/<name>/downloads/ 下；
+	// 这里按真实布局构造，验证「允许目录内的路径可读」。
+	home := t.TempDir()
+	dir := filepath.Join(home, ".penelope", "sessions", "s1", "downloads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	local := filepath.Join(dir, "etc_passwd")
 	if err := os.WriteFile(local, []byte("root:x:0:0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string][]string{"downloaded": {local}})
 	fc := &fakeCaller{t: t, reply: func(string, map[string]any) (string, error) { return string(body), nil }}
-	sh := &reverseShell{id: 1, penID: 5, caller: fc}
+	sh := &reverseShell{id: 1, penID: 5, homeDir: home, caller: fc}
 	data, err := sh.ReadFile(context.Background(), "/etc/passwd")
 	if err != nil || string(data) != "root:x:0:0\n" {
 		t.Fatalf("read: %q %v", data, err)
 	}
 	if fc.args[0]["remote_path"] != "/etc/passwd" {
 		t.Fatalf("args = %v", fc.args[0])
+	}
+}
+
+// 路径注入：penelope 返回目录外的路径必须拒绝读取（CodeQL go/path-injection）。
+func TestReverseShellReadFileRejectsForeignPath(t *testing.T) {
+	home := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string][]string{"downloaded": {outside}})
+	fc := &fakeCaller{t: t, reply: func(string, map[string]any) (string, error) { return string(body), nil }}
+	sh := &reverseShell{id: 1, penID: 5, homeDir: home, caller: fc}
+	if _, err := sh.ReadFile(context.Background(), "/etc/passwd"); err == nil {
+		t.Fatal("目录外路径必须被拒绝")
+	}
+}
+
+// 写文件：文件名含路径分隔符必须拒绝（否则 Join 可被 ../ 穿透）。
+func TestReverseShellWriteFileRejectsTraversal(t *testing.T) {
+	fc := &fakeCaller{t: t, reply: func(string, map[string]any) (string, error) {
+		return `{"uploaded":["/tmp/x"]}`, nil
+	}}
+	sh := &reverseShell{id: 1, penID: 5, caller: fc}
+	// splitRemotePath 取最后一段作文件名，".." 就是能穿透 Join 的形态。
+	if err := sh.WriteFile(context.Background(), "/tmp/..", []byte("y")); err == nil {
+		t.Fatal("文件名 .. 必须被拒绝")
 	}
 }
 
