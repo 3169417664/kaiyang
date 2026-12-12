@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
 ### 资产与测绘
 
 - 资产页新增「按企业筛选」下拉：列表与 CSV 导出同源过滤，可与 DSL 组合。
@@ -22,6 +24,11 @@
 
 ### 内网作战补全
 
+- **反弹 shell handler（penelope）**：受管进程 + `reverse_listen`；兼容 penelope
+  0.21 的 Unix socket MCP 与旧版 HTTP MCP 两条通道；用 `script(1)` 分配 pty
+  （0.21 导入期强依赖 TTY）；回连会话自动登记为 `kind=reverse`，可直接
+  `session_exec`；停监听或进程退出时会话如实标 dead。penelope 0.21.0 随包分发
+  （`third_party/penelope`，GPL-3.0）。
 - VPS 跳板：`vps_hosts` 台账 + `vps_exec` 工具（SSH，私钥/口令平台托管、
   接口掩码、TOFU 主机密钥校验），系统配置新增「VPS 跳板」卡。
 - disable_functions 绕过探测（LD_PRELOAD）：内嵌 freestanding x86_64 .so，
