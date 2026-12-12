@@ -25,6 +25,7 @@ RUN_USER="kaiyang"
 VERSION="latest"
 MODE="${MODE:-}"
 WITH_TOOLS=0
+WITH_KB=1
 LISTEN_ADDR="${LISTEN_ADDR:-:8787}"
 PROXY_ADDR="${PROXY_ADDR:-127.0.0.1:8788}"
 PG_SUPER="${PG_SUPER:-postgres}"
@@ -65,6 +66,7 @@ POJUN 安装脚本
   --mode=binary|docker   二进制（默认，推荐）或 Docker。不给则交互选择
                          （管道执行 curl ... | bash 时同样会从 /dev/tty 交互）
   --with-tools           顺装常用渗透工具（Docker 形态下工具随镜像固定，见说明）
+  --with-kb / --no-kb    是否顺带知识库全量包（默认下载，约 26MB；首次启动自动导入）
 
 通用:
   --version=VER          版本，默认 latest（如 v0.3.20）
@@ -95,6 +97,8 @@ for arg in "$@"; do
   case "$arg" in
     --mode=*)          MODE="${arg#--mode=}" ;;
     --with-tools)      WITH_TOOLS=1 ;;
+    --with-kb)         WITH_KB=1 ;;
+    --no-kb)           WITH_KB=0 ;;
     --version=*)       VERSION="${arg#--version=}" ;;
     --dir=*)           INSTALL_DIR="${arg#--dir=}"; DIR_EXPLICIT=1 ;;
     --listen=*)        LISTEN_ADDR="${arg#--listen=}" ;;
@@ -498,6 +502,24 @@ fetch_release(){
   unzip -oq "$TMP/$zip" -d "$TMP/unpack" || die "解压失败（需要 unzip）"
 }
 
+# install_kb_bundle 下载并解压可选知识库全量包；失败只告警，不影响主安装。
+install_kb_bundle(){
+  [ "$WITH_KB" = "1" ] || return 0
+  local name="artex-kb-bundle.zip"
+  info "下载知识库全量包 $name"
+  if ! fetch_asset "$name"; then
+    warn "知识库包下载失败；可稍后手动放入 $INSTALL_DIR/data/artex-kb 并重启服务"
+    return 0
+  fi
+  mkdir -p "$INSTALL_DIR/data"
+  if unzip -oq "$TMP/$name" -d "$INSTALL_DIR/data"; then
+    chown -R "$RUN_USER:$RUN_USER" "$INSTALL_DIR/data/artex-kb" 2>/dev/null || true
+    ok "知识库包就绪: $INSTALL_DIR/data/artex-kb（首次启动自动导入）"
+  else
+    warn "知识库包解压失败（需要 unzip）"
+  fi
+}
+
 # ══════════════════════════════════════════════════
 # 二进制部署
 # ══════════════════════════════════════════════════
@@ -680,6 +702,7 @@ UNIT
     ok "内置 MCP 服务器已安装（$INSTALL_DIR/mcp-servers/fofa）"
   fi
   ensure_uv
+  install_kb_bundle
 
   if [ "$WITH_INSTALLER" = "1" ]; then install_hostd; fi
 }
@@ -955,6 +978,7 @@ deploy_docker(){
   fetch_release
   local src="$TMP/unpack/kaiyang-${VERSION#v}-${PKG_ARCH}"
   mkdir -p "$INSTALL_DIR/data" "$INSTALL_DIR/skills"
+  install_kb_bundle
   if [ ! -f "$INSTALL_DIR/skills/.keep" ] && [ -z "$(ls -A "$INSTALL_DIR/skills" 2>/dev/null)" ]; then
     [ -d "$src/skills" ] && cp -r "$src/skills/." "$INSTALL_DIR/skills/"
   fi
