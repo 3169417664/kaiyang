@@ -167,17 +167,20 @@ func (s *Server) sessionHandoff(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	rt := s.sessions
-	if rt == nil {
-		writeErr(w, http.StatusServiceUnavailable, "会话子系统未启用（vault 或数据库不可用）")
-		return
-	}
 	id, ok := pathInt(r, "id")
 	if !ok || id <= 0 {
 		writeErr(w, http.StatusBadRequest, "id 非法")
 		return
 	}
-	rec, err := rt.store.Get(r.Context(), id)
+	var rec *db.SessionRecord
+	var err error
+	if s.sessions != nil {
+		rec, err = s.sessions.store.Get(r.Context(), id)
+	} else {
+		// handoff 只需要会话元数据（DB），不依赖 vault/驱动；会话运行时未初始化时
+		// 仍允许交接（测试与只读管理面场景）。
+		rec, err = db.NewSessionStore(pg).Get(r.Context(), id)
+	}
 	if err != nil {
 		writeInternalError(w, "session", err)
 		return
