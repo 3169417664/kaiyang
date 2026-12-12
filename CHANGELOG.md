@@ -17,6 +17,13 @@
 - 移植 `agent/chainskel/` 九类反问决策链骨架；`add_intent` 支持 `chain_tags`，按维度回退。
 - retester 的漏洞上下文返回按类别的 `verifier_checklist`。
 
+### 知识库全量包（开箱即用）
+
+- Release 新增可选资产 `artex-kb-bundle.zip`（9,580 条 POC/解法 + 8,672 附件，约 26MB）；
+- `install.sh` 默认下载并解压到 `data/artex-kb`，服务首次启动自动导入（settings flag + 标题去重，可续跑）；
+- `KAIYANG_KB_BUNDLE` 可指定其它路径；`--no-kb` 关闭下载；
+- 构建由 workflow 的 `kb-src` 分支重新生成 bundle.jsonl，避免 118MB JSONL 入库。
+
 ### 内网纵深（ARTEX 0.4.8 移植补全）
 
 - suo5 适配器完整闭环：载荷选择/上传、远端启动、socks 决定性验证、逐层回滚、teardown。

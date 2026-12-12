@@ -87,7 +87,7 @@ jobs:
 
   # ③ 汇总所有 zip → 创建 GitHub Release
   release:
-    needs: binaries
+    needs: [binaries, kb-bundle]
     runs-on: ubuntu-latest
     steps:
       # 这个 job 只拿到 dist/ 产物，没有工作区；install.sh 要从仓库取，所以必须 checkout。
@@ -96,6 +96,10 @@ jobs:
         with:
           pattern: pkg-*
           merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: kb-bundle
           path: dist
       - name: Generate checksums
         working-directory: dist
@@ -149,10 +153,45 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.zip
+            dist/kaiyang-*.zip
+            dist/artex-kb-bundle.zip
             dist/SHA256SUMS
             dist/install.sh
           body_path: /tmp/release-notes.md
+
+  # ③b 知识库全量包（可选资产）：从 kb-src 分支重新生成，避免 118MB JSONL 入库。
+  #   导入代码在 initKBBundle 启动时执行，安装脚本 --with-kb 下载到 data/artex-kb。
+  kb-bundle:
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: kb-src
+          sparse-checkout: |
+            runtime/redteam/knowledge.db
+            runtime/redteam/pocs
+          sparse-checkout-cone-mode: false
+          path: kb-src
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/build-kb-bundle.py
+          path: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build bundle
+        run: |
+          python main/scripts/build-kb-bundle.py             --db kb-src/runtime/redteam/knowledge.db             --pocs kb-src/runtime/redteam/pocs             -o out/artex-kb/bundle.jsonl
+          cat > out/artex-kb/meta.json <<'JSON'
+          {"name":"artex-kb","version":"artex-0.4.8","source":"ARTEX 0.4.8 secondary fork (knowledge.db + pocs)","license":"artex-verbatim","format":"bundle.jsonl"}
+          JSON
+          cd out && python -c "import shutil;shutil.make_archive('/tmp/artex-kb-bundle','zip','.','artex-kb')"
+          ls -lh /tmp/artex-kb-bundle.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kb-bundle
+          path: /tmp/artex-kb-bundle.zip
 
   # ④ 多架构镜像（复用 binaries 编好的 Linux 二进制，镜像里只装工具 + 放二进制；
   #    arm64 仅需模拟 apt 层，构建快很多）。
