@@ -201,7 +201,9 @@ func TestAgentPromptOverrideResolution(t *testing.T) {
 }
 
 func TestAgentPromptOverrideChainProjection(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	// 该测试会在 Close 后仍有异步写手（activity/transcript），t.TempDir 的严格
+	// RemoveAll 会以「directory not empty」误判失败（CI 已复现多次）。
+	m, err := NewManager(testDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v)", err)
 	}
