@@ -92,7 +92,7 @@ func chatSystemWith(agentKey, dataDir, workDir string, pp ProfilePrompt) string 
 	// system 装配，只在 chat 路径运行。尾巴与只读装配链共用 StaticTailSegments。
 	out, _ := RuntimeSystem(agentKey, DefaultAssistantPrompt, "builtin_default",
 		chatVars{DataDir: dataDir, Now: nowStr()}, "", pp, ChatTailOptions(workDir))
-	return out + operatorDirectiveBlock(agentKey)
+	return out
 }
 
 // chatVars carries the runtime variables a custom agent's prompt may reference.

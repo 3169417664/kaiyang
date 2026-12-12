@@ -149,7 +149,7 @@ func mainAgentSystemWith(goal, dataDir, workDir string, pp ProfilePrompt) string
 	out, _ := RuntimeSystem("mainagent", mainAgentDefaultTmpl, "builtin_default",
 		MainVars{Goal: goal, DataDir: dataDir, Now: nowStr()}, "", pp,
 		MainAgentTailOptions(workDir))
-	return out + operatorDirectiveBlock("mainagent")
+	return out
 }
 
 // Chat handles one human message and returns the assistant reply. emit, if

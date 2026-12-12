@@ -67,16 +67,16 @@ type Worker struct {
 	model                string
 	workDir              string
 	proxyAddr            string
-	proxyCACert          string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	proxyCACert          string // recording proxy's CA cert path (for WebFetch HTTPS verify)
 	// taskProxyResolver 按 taskID 解析任务级出口（每任务独立 MITM）；返回空
 	// 地址时回落上面的全局 proxyAddr/proxyCACert。每 run 读取（隧道/录制状态
 	// 变化无需重建 agent）。nil = 没有任务级出口，行为与旧版一致。
 	taskProxyResolver func(taskID int64) (addr, caCert string)
-	webSearch            WebSearchOpts     // web_search tool backend selection (off by default)
-	tx                   *transcript.Store // raw LLM conversation persistence (nil = off)
-	window               int               // context window in tokens (for compaction)
-	windowFn             func() int        // optional dynamic task-chain minimum
-	maxTurns             int               // max agent turns per run (0 = unlimited)
+	webSearch         WebSearchOpts     // web_search tool backend selection (off by default)
+	tx                *transcript.Store // raw LLM conversation persistence (nil = off)
+	window            int               // context window in tokens (for compaction)
+	windowFn          func() int        // optional dynamic task-chain minimum
+	maxTurns          int               // max agent turns per run (0 = unlimited)
 	// runTimeout is the wall-clock budget for the main exploration of one intent
 	// (0 = unlimited). When it fires, the run is cut and a settlement round is
 	// forced so already-identified facts get written back instead of being lost.
@@ -498,7 +498,7 @@ func workerSystemWith(agentKey, proxyAddr, caCert, dataDir, runDir, taskOverride
 	out, _ := RuntimeSystem(agentKey, def, defSource,
 		WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()}, taskOverride, pp,
 		WorkerTailOptions(proxyAddr, caCert, runDir))
-	return out + operatorDirectiveBlock(agentKey)
+	return out
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
