@@ -23,6 +23,16 @@
   `has_key`，带最小查询验活；新增 `asset_map_search` 工具由平台代查，
   key 不进 Agent 上下文与 Bash 环境。
 
+### 意图审核默认关闭（对齐 ARTEX 0.4.8）
+
+- 六个内置场景分类的 `default_review_enabled` 全部改为默认关：ARTEX 0.4.8 没有
+  意图审核，planner 的 `add_intent` 直接落 open、worker 立即领取。此前内网渗透/
+  权限提升/漏洞利用默认开，导致「任务在跑、worker 永远没活、必须逐条批准」。
+- 启动时一次性迁移已部署库（settings flag `review_default_off_v1`，只动种子分类，
+  不碰用户自建分类与任务级快照）。
+- 关闭某任务的审核时，自动放行池里的待审意图（此前会永远卡在 proposed）。
+- 仪表盘「待审批」区 + 任务详情「审核」tab 新增待审数量提醒：审核开着时不再是静默状态。
+
 ### 提示词模板
 
 - 提示词编辑器新增「套用内置模板」：ARTEX 0.4.8 的 planner / worker 提示词原文。
