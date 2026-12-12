@@ -498,7 +498,7 @@ func workerSystemWith(agentKey, proxyAddr, caCert, dataDir, runDir, taskOverride
 	out, _ := RuntimeSystem(agentKey, def, defSource,
 		WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()}, taskOverride, pp,
 		WorkerTailOptions(proxyAddr, caCert, runDir))
-	return out
+	return out + operatorDirectiveBlock(agentKey)
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:

@@ -23,6 +23,7 @@ import { ResourceCard } from "./_components/resource-card";
 import { TLSCard } from "./_components/tls-card";
 import { PeakValleyCard } from "./_components/peak-valley-card";
 import { ToolVisibilityCard } from "./_components/tool-visibility-card";
+import { DirectiveCard } from "./_components/directive-card";
 import { TrafficRetentionCard } from "./_components/traffic-retention-card";
 import { UpdateCard } from "./_components/update-card";
 
@@ -432,6 +433,7 @@ export default function SystemSettingsPage() {
 
         {canConfig && <BudgetCard className="mb-4 break-inside-avoid md:mb-6" />}
 
+        {canConfig && <DirectiveCard className="mb-4 break-inside-avoid md:mb-6" />}
         {canConfig && <ToolVisibilityCard className="mb-4 break-inside-avoid md:mb-6" />}
 
         {canConfig && <PeakValleyCard className="mb-4 break-inside-avoid md:mb-6" />}
