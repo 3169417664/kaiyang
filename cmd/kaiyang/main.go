@@ -56,6 +56,9 @@ func printBanner(addr string) {
 // in a function that can *return* rather than os.Exit past its own defers.
 func main() {
 	// 运维子命令：只读预检，不启动服务。
+	if len(os.Args) > 1 && os.Args[1] == "kb-import-artex" {
+		os.Exit(runKBImportArtex(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "kb-import" {
 		os.Exit(runKBImport(os.Args[2:]))
 	}
