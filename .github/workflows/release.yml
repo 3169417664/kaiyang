@@ -22,7 +22,7 @@ jobs:
         working-directory: web
       - run: npm run build:static
         working-directory: web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/out
@@ -72,13 +72,13 @@ jobs:
         run: |
           file "dist/kaiyang-${{ matrix.goos }}-${{ matrix.goarch }}/kaiyang"
           file "dist/kaiyang-${{ matrix.goos }}-${{ matrix.goarch }}/kaiyang" | grep -q "Mach-O"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
           path: "dist/*.zip"
       # Linux 生二进制单独上传，供 docker job 复用（免在镜像里重编前端+Go）
       - if: matrix.goos == 'linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bin-linux-${{ matrix.goarch }}
           path: |
@@ -201,11 +201,11 @@ jobs:
           # 否则相对路径会被解析成 out/kb-src/redteam 而报 No such file。
           python -c "import os,shutil;shutil.make_archive('/tmp/artex-kb-tgsec','zip',os.environ['GITHUB_WORKSPACE']+'/kb-src/redteam','kb-tgsec')"
           ls -lh /tmp/artex-kb-tgsec.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: kb-bundle
           path: /tmp/artex-kb-bundle.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: kb-tgsec
           path: /tmp/artex-kb-tgsec.zip
