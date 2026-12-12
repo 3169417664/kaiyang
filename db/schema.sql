@@ -826,6 +826,24 @@ CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
 
+-- 期 4（ARTEX 0.4.8 移植）：内网被动侦察发现的【未授权网段】登记（按 /24、/48
+-- 聚合）。人工批准（approved）后才写进 task_scope 扩范围；拒绝（dismissed）后
+-- 同一条目不再累计 hits，防同一网段反复侦察造成的重复骚扰。
+-- UNIQUE(task_id, kind, value) 是幂等 upsert 的冲突键。
+CREATE TABLE IF NOT EXISTS pending_scope (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL,
+    kind        TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','dismissed')),
+    hits        INT NOT NULL DEFAULT 1,
+    first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at  TIMESTAMPTZ,
+    UNIQUE (task_id, kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_pending_scope_task ON pending_scope(task_id, status, id);
+
 -- =====================================================================
 -- E. Agents / 提示词模板 / 变量目录
 -- =====================================================================

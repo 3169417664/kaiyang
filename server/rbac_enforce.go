@@ -94,6 +94,12 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	if p == "/tasks/batch" {
 		return "task:write", true
 	}
+	// 未授权网段审批（ARTEX 0.4.8 期 4）：列表跟随 task:read；decide /
+	// approve-all 是写操作，operator+（task:write）。顶层 /pending-scope 未映射
+	// 会落到默认 admin-only，所以必须显式列出。
+	if strings.HasPrefix(p, "/pending-scope") {
+		return crudPerm(method, "task"), true
+	}
 	// 超时任务重启（issue #110）：显式一等操作，operator+（task:write）。
 	if strings.HasPrefix(p, "/tasks/") && strings.HasSuffix(p, "/restart") {
 		return "task:write", true
