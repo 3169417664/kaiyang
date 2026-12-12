@@ -17,6 +17,7 @@ import {
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
+import { SystemResourcesCard } from "./_components/system-resources-card";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
@@ -508,6 +509,9 @@ export default function DashboardPage() {
           <p className="text-muted-foreground text-xs">系统全局状态 · 实时刷新</p>
         </div>
       </div>
+
+      {/* ── Row 0: 系统资源总览（CPU/内存/磁盘 + 走势） ── */}
+      <SystemResourcesCard />
 
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

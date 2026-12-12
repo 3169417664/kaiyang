@@ -173,6 +173,9 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 
 	// 业务模块
 	switch {
+	case p == "/system-resources":
+		// 仪表盘资源只读，viewer 也可见（不含凭据，只暴露用量百分比）。
+		return "dashboard:read", true
 	case p == "/stats" || strings.HasPrefix(p, "/tokens"), p == "/version":
 		return "dashboard:read", true
 	case strings.HasPrefix(p, "/workspace"):

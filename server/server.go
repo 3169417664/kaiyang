@@ -31,6 +31,7 @@ import (
 	"github.com/3169417664/kaiyang/llmpool"
 	"github.com/3169417664/kaiyang/llmrec"
 	"github.com/3169417664/kaiyang/report"
+	"github.com/3169417664/kaiyang/sysres"
 	"github.com/3169417664/kaiyang/telemetry"
 	"github.com/3169417664/kaiyang/tlsmgr"
 	"github.com/3169417664/kaiyang/traffic"
@@ -285,6 +286,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.initSessions()
 	s.registerReconTool()
 	s.registerVPS()
+	// 系统资源采样（仪表盘卡片）：5 秒一次，进程级单例。
+	sysres.Start(s.m.dir)
 	s.initTunnels()
 	// 反弹 shell handler：把上期 kind=reverse 的 alive 会话如实标 dead（进程内存
 	// 态不可恢复），并注入 reverse_listen 的进程级实现。
@@ -1132,6 +1135,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/reverse/status", s.reverseStatus)
 	mux.HandleFunc("POST /api/reverse/listen", s.reverseListen)
 	mux.HandleFunc("POST /api/reverse/stop", s.reverseStop)
+	// 仪表盘系统资源（CPU/内存/磁盘 + 走势）；只读，viewer 可见。
+	mux.HandleFunc("GET /api/system-resources", s.getSystemResources)
 	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
 	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
 	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)

@@ -76,6 +76,7 @@ import type {
   ReportTemplate,
   ResourceManual,
   ResourceStatus,
+  SystemResources,
   ReportTemplateInput,
   ReportAsset,
   FindingEnrichment,
@@ -1196,6 +1197,8 @@ export const api = {
 
   // ---- 资源自适应（容量探测 / 计划 / 手工覆盖） ----
   resourceStatus: () => get<ResourceStatus>(`/resource`),
+  // 仪表盘系统资源：CPU / 内存 / 磁盘 + 近一分钟走势（后端 5 秒采样一次）。
+  systemResources: () => get<SystemResources>(`/system-resources`),
   updateResource: (patch: {
     auto_tune?: boolean;
     mode?: "auto" | "manual";

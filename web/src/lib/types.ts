@@ -3221,3 +3221,20 @@ export interface VPSInput {
   prefer_callback?: boolean;
   enabled?: boolean;
 }
+
+/** 仪表盘「系统资源」：后端 5 秒采样一次，history 为最近一分钟走势。 */
+export interface SystemResourceSample {
+  cpu: number;
+  memory: number;
+  disk: number;
+  at: string;
+}
+
+export interface SystemResources {
+  host: { hostname: string; uptime: number; platform: string };
+  cpu: { percent: number; cores: number };
+  memory: { used: number; total: number; percent: number };
+  disk: { free: number; total: number; percent: number; path: string };
+  history: SystemResourceSample[];
+  error?: string;
+}
