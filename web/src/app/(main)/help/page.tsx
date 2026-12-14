@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import {
-  BookOpenIcon, CircleHelpIcon, DatabaseIcon,
+  BookOpenIcon, CircleHelpIcon, CrosshairIcon, DatabaseIcon,
   NetworkIcon, RadarIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon,
 } from "lucide-react";
 
@@ -34,6 +34,7 @@ const NAV: NavItem[] = [
   { id: "workflow", label: "任务与执行", icon: WorkflowIcon },
   { id: "asset", label: "资产与测绘", icon: RadarIcon },
   { id: "intranet", label: "内网作战", icon: NetworkIcon },
+  { id: "arsenal", label: "WAF 对抗与武器库", icon: CrosshairIcon },
   { id: "deliver", label: "发现、证据与报告", icon: BookOpenIcon },
   { id: "config", label: "系统配置", icon: ServerIcon },
   { id: "faq", label: "常见问题", icon: CircleHelpIcon },
@@ -332,6 +333,24 @@ export default function HelpPage() {
             </div>
           </Section>
 
+          {/* WAF 对抗与武器库 */}
+          <Section id="arsenal" title="WAF 对抗与内置武器库" icon={CrosshairIcon}>
+            <div className="grid gap-2 md:grid-cols-2">
+              <Module name="WAF 自动识别与绕过矩阵" points={[
+                "每次 Bash 输出都会被判一次：13 类厂商指纹（Cloudflare/Akamai/Imperva/F5/AWS/阿里云/腾讯/安全狗/360/ModSecurity…）+ 8 类拦截形态（挑战页/限流/IP 封禁/验证码/拦截页…）。",
+                "命中拦截时，下一轮对话会自动收到「本次判定 + 从第几条开始 + 可执行命令矩阵」——每条只改一个变量（TLS 指纹/UA/编码/方法/出口/协议），不需要你自己再猜。",
+                "同一条命令连续被拦 3 次会判硬封，改为给换层路径（换入口/换协议/换层/换载体/换时序/换同类资产），避免在同一入口耗尽预算。",
+                "矩阵是按次回灌的，不占常驻提示词；正常响应零开销。",
+              ]} note="矩阵给的是「可执行的下一步」，不是保证；目标规则更新后仍可能失效，失效就按换层路径走。" />
+              <Module name="内置武器库（离线）" points={[
+                "四个检索工具：kb_weapon（40,803 条武器：产品/类型/CVE → 现成利用路径）、kb_nuclei（11,096 条模板：tag/关键词 → -t 路径）、kb_msf（5,057 个 Metasploit 模块：kind/关键词 → use 路径）、kb_payload（6,693 条 payload 弹药，正文按需取）。",
+                "规划者与执行者都绑定了这四个工具；提示词里明确「先查库再动手，不要靠记忆编 CVE 编号和路径」。",
+                "查不到时工具会返回换词提示（泛微→weaver/ecology、用友→yonyou、通达→tongda），不要查一次空就放弃。",
+                "库里的 path/pre 是线索不是结论：必须实测，404/403 就换条目。",
+              ]} note="数据是随二进制内嵌的离线库；规模可用 GET /api/kb 查看。" />
+            </div>
+          </Section>
+
           {/* 交付 */}
           <Section id="deliver" title="发现、证据与报告" icon={BookOpenIcon}>
             <div className="grid gap-2 md:grid-cols-2">
@@ -418,6 +437,15 @@ export default function HelpPage() {
               </Faq>
               <Faq q="报告里缺某个发现">
                 报告按状态过滤：ignored / duplicate / risk_accepted 默认不收录；确认状态是 confirmed 后再看。
+              </Faq>
+              <Faq q="被 WAF 拦了，模型还在反复试同一个命令">
+                正常情况下平台会在命中拦截后的下一轮直接给出绕过矩阵（按次回灌），并提示从第几条开始试；
+                如果模型仍重复同一命令，说明它忽略了回灌消息——在规划纠偏里点一下「纠正」或直接给它一句
+                「按拦截回灌的矩阵走，别重试原命令」。同一条命令被拦 3 次后平台会改为给换层路径。
+              </Faq>
+              <Faq q="武器库里查不到目标产品">
+                换同义词再查一次（泛微→weaver/ecology、用友→yonyou、通达→tongda、致远→seeyon），或只用核心产品名；
+                仍无条目就说明未收录，回到通用侦察，不要凭记忆编 CVE 编号或利用路径。
               </Faq>
               <Faq q="页面某个按钮点了 403">
                 角色不够。高危能力（C2、载荷、系统配置、用户管理、VPS、测绘 Key）只对 admin 开放；
