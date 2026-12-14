@@ -27,6 +27,7 @@ import (
 	"github.com/3169417664/kaiyang/egress"
 	"github.com/3169417664/kaiyang/hostd"
 	"github.com/3169417664/kaiyang/intercept"
+	"github.com/3169417664/kaiyang/kb"
 	"github.com/3169417664/kaiyang/listener"
 	"github.com/3169417664/kaiyang/llmpool"
 	"github.com/3169417664/kaiyang/llmrec"
@@ -288,6 +289,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.registerVPS()
 	// 系统资源采样（仪表盘卡片）：5 秒一次，进程级单例。
 	sysres.Start(s.m.dir)
+	// 内置武器库（离线 A 轨，移植自 ARTEX 优化版 L10）：启动时建索引（约 150ms），
+	// 之后 kb_* 工具与提示词里的库规模都读内存。失败不阻断启动。
+	kb.Load()
+	log.Printf("[kb] %s", kb.Summary())
 	s.initTunnels()
 	// 反弹 shell handler：把上期 kind=reverse 的 alive 会话如实标 dead（进程内存
 	// 态不可恢复），并注入 reverse_listen 的进程级实现。
@@ -1140,6 +1145,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/reverse/stop", s.reverseStop)
 	// 仪表盘系统资源（CPU/内存/磁盘 + 走势）；只读，viewer 可见。
 	mux.HandleFunc("GET /api/system-resources", s.getSystemResources)
+	// 内置武器库状态（A 轨四库条数）；只读。
+	mux.HandleFunc("GET /api/kb", s.getKBStatus)
 	mux.HandleFunc("GET /api/recon-keys", s.getReconKeys)
 	mux.HandleFunc("PUT /api/recon-keys", s.putReconKeys)
 	mux.HandleFunc("POST /api/recon-keys/test", s.testReconKey)
