@@ -98,6 +98,10 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 	// approve-all 是写操作，operator+（task:write）。顶层 /pending-scope 未映射
 	// 会落到默认 admin-only，所以必须显式列出。
 	// 待审意图汇总只读，跟随任务读权限（与 /tasks 一致）。
+	// 内置武器库状态只读，跟随知识库读权限。
+	if p == "/kb" {
+		return "knowledge:read", true
+	}
 	if p == "/review/pending" {
 		return "task:read", true
 	}

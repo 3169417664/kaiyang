@@ -65,6 +65,10 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	// P2-2：schema 预算（默认关闭；设置 tool_visibility_limit / 环境变量后启用）。
 	// 放在 findingWorkflowTools 之后，确保平台补进来的写回工具也参与评估。
 	out, def = applyToolVisibility(ctx, out, def)
+	// WAF 拦截回灌（移植自 ARTEX 优化版 L7）：只包 Bash。命中拦截时把
+	// 「本次判定 + 从第几条开始 + 绕过矩阵」作为 Result.Extra 注入下一轮，
+	// 模型不必自己判类型，也不会在同一条命令上反复撞墙。
+	out = WithWAFInterception(out)
 	for i, t := range out {
 		out[i] = traceTool(guardPanic(t))
 	}

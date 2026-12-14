@@ -310,6 +310,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("impact_orchestration", "影响编排", impactOrchestrationGuidance),
 			code("blackboard", "规划黑板", blackboardPlannerGuidance),
 			code("honeypot_discipline", "蜜罐处置纪律", plannerHoneypotRules),
+			code("kb_tools", "内置武器库", KBPrompt()),
 			code("meta_rules", "反问纪律（meta 铁律）", chainskel.PlannerMetaRules),
 		}
 
@@ -325,6 +326,7 @@ func StaticTailSegments(agentKey string, o TailOptions) []PromptSegment {
 			code("engagement_framing", "交战框定", engagementFraming),
 			code("impact_verification", "影响验证", impactVerificationGuidance),
 			code("foothold_fact", "立足点事实口径", footholdFactGuidance),
+			code("kb_tools", "内置武器库", KBPrompt()),
 			code("anti_trap", "反 AI 蜜罐红线", workerAntiTrapRules),
 			code("operator_directive", "运营方执行策略", operatorDirectiveBlock("worker")),
 			code("meta_rules", "观测真伪与卡住自检", chainskel.WorkerMetaRules),

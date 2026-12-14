@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-14
+
+### WAF 对抗（移植自 ARTEX 优化版 L5/L7）
+
+- `wafcore/`：13 类厂商指纹 + 8 类拦截形态判定（带证据与置信度）；按拦截类型生成
+  **可直接执行**的绕过矩阵（TLS 指纹/UA/编码/方法/出口/协议/打源站）；连续被拦给
+  6 条换层路径。
+- `guard/waf.go`：从 Bash 文本输出保守还原 `(status, headers, body)`；无状态行时
+  整段当 body，避免把 200 正常页误判成拦截。
+- `agent/wafinject.go`：包装 Bash，命中拦截时把「本次判定 + 从第几条开始 + 矩阵」
+  作为 `Result.Extra` 回灌下一轮；同一命令 ≥3 次判硬封给换层路径；正常输出零开销。
+
+### 内置武器库（移植自 ARTEX 优化版 L10 A 轨）
+
+- `kb/`：embed 四库 —— 武器 40,803 / payload 6,693 / nuclei 11,096 / MSF 5,057（33MB）。
+- 四个工具 `kb_weapon` / `kb_nuclei` / `kb_msf` / `kb_payload`，绑 worker/planner/mainagent；
+  空结果带换词 hint（泛微→weaver/ecology 等）。
+- planner/worker 提示词注入「先查库再动手，不要凭记忆编 CVE/路径」纪律块。
+- `GET /api/kb` 返回四库条数（knowledge:read）；启动时建索引并打日志。
+- 帮助页新增「WAF 对抗与内置武器库」章节与两条 FAQ。
+
 ## [0.4.4] - 2026-12-13
 
 ### 仪表盘与帮助
