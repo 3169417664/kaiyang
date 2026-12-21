@@ -2,7 +2,46 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.4.6] - 2026-12-21
+
+### 上游 Pojun v0.4.131–v0.4.145 全量同步 + POJUN 控制台 UI 移植
+
+**授权边界与安全（v0.4.134 / v0.4.140 / v0.4.135）**
+- 范围控制 S0–S2a：`task_scope.state` / `company_scope.state` 审批状态机（approved/pending/coverage/rejected）、批准/拒绝 API、`http_request`/`session_login` 发请求前 `ScopeAllowsHost` 硬拦截（`[scope_blocked]`）、越界资产隔离区 `task_asset_quarantine`、越界台账 `scope_violations` 与查询接口、范围自动批准策略 `scope_auto_approve`（off/covered/all）+ `list_task_scope` / `remove_task_scope` 工具。
+- 管理面加固：Host 白名单、路径前缀 basePath（构建期哨兵 `__PJ_BASE__` + 服务期替换 + CI 守卫脚本）、TOTP 第二因子（挑战票据/恢复码/防重放/破窗）、监听地址与 TLS 解耦、工作区密钥面补全（`mfa` 目录 / `initial-admin-password.txt` / `gh.env` 等）；`kaiyang-maint reset-admin-password [--clear-mfa]` 与 `reset-admin-mfa`。
+- 出口：代理池已配置且全部不可用时无条件 fail-closed；移除本机 Clash 自动接管；本机代理检测纳入 mihomo 端口与 `listening` 区分；`proxyEnv` socks5→socks5h 修正。
+
+**Agent 能力 / 省 token（v0.4.131–v0.4.145）**
+- `goal_coverage` 目标模块覆盖核对、预算临期双角色 nudge、planner 提示词瘦身、弱键合并候选回执给模型、约束变更运行时同步（steer 到运行中 worker）、人工结束任务 `POST /api/tasks/{id}/finish`、reporter 16K 输出下限、Windows PowerShell shell 纪律、idle-stop 只读工具白名单。
+- `strip_history_thinking` 历史 thinking 剥离、`node_detail` 6KB payload 裁剪、`list_findings` 分页（`{findings,has_more,next_before}`）、按模型解析压缩窗口（DeepSeek V4 Flash 封顶 256K）、`llmpresets` 厂商预设与模型元数据（`/api/llm/presets`、`/api/llm/model-meta`、`/api/llm/url-hint`、`/api/llm/probe`、`/api/llm/check`）、DeepSeek 原生搜索接口与独立搜索凭据。
+- `http_request` 429/503/504 退避重试（尊重 Retry-After）、`add_intent` 派发上限按空闲 worker 动态化（上限 16）、扫描纪律（限速 50、sqlmap 默认不加 `--delay`、高价值路径清单）、清理幻影工具 `asset_neighbors`。
+- 重新接入 `opsec/` 执行器身份层（命令 UA 注入、curl/sqlmap 身份环境、原生 HTTP 浏览器头兜底、子进程凭据遮蔽 `ScrubEnv`/`ScrubCredentials`）、`honeyguard/`（蜜罐反制规则 v8 批次、隔离目录 `untrusted/`、git 消毒、不可信工具输出边界），与 KAIYANG `honeydetect/` 并存；精简移植 rea 三技能（binary-reversing / app-behavior-analysis / vuln-verification）并完成可见性与路由注册。
+
+**稳定性 / 运维 / 依赖**
+- 目标连续不可达熔断（告警→自动暂停→5/15/30/60/120 分钟退避恢复）、规划轮墙钟 20 分钟、规划失败写任务活动流、通知历史 90 天保留、任务 DTO `created_only`/`first_run_unix`/`autopilot` 与 autopilot 事件接口、通知清理。
+- 报告单漏洞文件名带编号与漏洞名、报告资产附录按任务取数 `QueryByTask`、`parseTarget` 全角括号主机名修复、selfupdate 镜像下载 `checkerForURL` 修复。
+- 依赖升级：vendored Norma 升级到 `v0.4.7-pojun.1`（保留 KAIYANG `SandboxCommand` 钩子与安全修复）；新增 `boombuler/barcode`（TOTP 二维码）；新增 `i18n/`、`llmpresets/`、`opsec/`、`honeyguard/`、`llmpresets`。
+
+**前端 UI：移植 POJUN 战情指挥台（保留 KAIYANG 全部页面）**
+- 新外壳：`ConsoleShell/ConsoleRail/ConsoleTopbar/ConsoleMobileNav`、顶部资源状态栏 `StatusBar`、出口状态横幅 `EgressBanner`、`PageHeader` / `StatHero` / `DataState` / `ConfirmDialog`、`console.css` 品牌 token；KAIYANG 9 个分组保留并接入五域 rail/顶栏/移动端导航与 RBAC 过滤。
+- 五语 i18n（中/英/俄/日/韩）运行时、locale boot/切换、设置页语言卡；`globals.css` 合并设计 token 并保留主题预设。
+- 任务详情按上游 `TAB_GROUPS` 分组（KAIYANG 的轨迹/审核/拓扑保留）；设置页 8 分区 + 高级开关，保留 KAIYANG 全部设置卡并接入 MFA/Host 白名单/路径前缀/自主推进/范围自动审批/留存等新卡；资产页增加企业范围审批与重新归属；发现页证据可读性升级（`evidence-format`、等级筛选）；LLM 页采用厂商预设/模型元数据引导。
+- 保留 KAIYANG 独有路由与功能：`/force-change-password`、`/intranet`、`/system/{audit,credentials,diagnostics,rbac,reports,templates}`、WebShell 审计、知识库 v1、Help 内容等；认证保持 HttpOnly Cookie + RBAC。
+- 修复设置页「安全与管理」分区卡片互相遮挡：将 `路径前缀`、`范围申请自动审批`、`运营指令` 拆分为独立网格行；修复主内容区 `overflow-x-hidden` 破坏吸顶定位与吸顶导航覆盖顶栏的问题（改用 `overflow-x-clip` 并定位到顶栏下方）。
+- 「模型与上下文」分区在未开启高级设置时显示引导卡与「显示高级设置」按钮，不再为空；移除重复渲染的「任务级预算」卡片与未被引用的 `BudgetCard`；新增五语文案键 `settings.i541/i542` 并同步根字典。
+- 暂不显示的缺后端能力（后续再补）：finding regression、EPSS、LLM 录制正文模式、证据附件限额、意图墙钟预算/模式、更新专用代理、LLM 视觉探测/preset_id 持久化。
+
+**历史未同步项取舍**
+- honeyguard 与 honeydetect 并存（本机执行面防护 + 目标蜜罐识别）。
+- egress-guard 作为 Linux+Docker 可选加固档移植（默认不启用），KAIYANG 出口链保留为主体。
+- 透明代理 tproxy 不移植（保留 KAIYANG 代理池/mihomo/SSH 跳板/每任务 MITM 方案）。
+- 安装器合入上游装机预检、工具链分组、apt 源故障切换、ufw/firewalld 提示与 `PROBE_HOST` 修复；保留 KAIYANG kb/tgsec、hostd、systemd 加固与二进制命名。
+
+**验证**
+- 测试机（Linux + PostgreSQL 18）干净库：`go test -p 1 ./... -count=1` 52 个包全部通过。
+- 前端：`npx tsc --noEmit`、`NEXT_EXPORT=1 npx next build`（51 路由静态导出）通过；`node scripts/i18n-check.mjs` 通过。
+- `CGO_ENABLED=0 go build -tags embedui ./cmd/kaiyang` 通过并部署到测试机 `:8787`，`/api/health` 正常。
+- Playwright 全路由 UI 冒烟 38 个页面全部通过（无渲染异常、无 console error、无卡片重叠）；设置页卡片重叠扫描（高级设置关闭 23 张 / 开启 30 张）0 重叠，吸顶导航与顶栏无遮挡。
 
 ## [0.4.5] - 2026-12-14
 

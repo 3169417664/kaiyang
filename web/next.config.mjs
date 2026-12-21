@@ -6,6 +6,10 @@ const isExport = process.env.NEXT_EXPORT === "1";
 // Vercel demo：整站走 mock，无后端，无需 /api 反代。
 const isMock = process.env.NEXT_PUBLIC_MOCK === "1";
 
+// 路径前缀哨兵（issue #34）：构建期写进 basePath，服务期由 Go 替换为实际前缀
+// （关闭时替换为空串）。必须与 web/src/lib/base-path.ts 和 server/admin_prefix.go 一致。
+const PJ_BASE_SENTINEL = "/__PJ_BASE__";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // 避免父目录的 lockfile 影响根目录推断及资源路径生成。
@@ -24,6 +28,13 @@ const nextConfig = {
         output: "export",
         images: { unoptimized: true },
         trailingSlash: true,
+        // mock 构建仍是静态导出，但不插入哨兵（无后端，不需要前缀）。
+        ...(isMock
+          ? {}
+          : {
+              basePath: PJ_BASE_SENTINEL,
+              env: { NEXT_PUBLIC_BASE_PATH: PJ_BASE_SENTINEL },
+            }),
       }
     : isMock
       ? {
@@ -32,8 +43,9 @@ const nextConfig = {
         }
       : {
           // 开发：把 /api/* 反代到 Go 后端（默认 :8787，可用 AUTOPENTEST_API 覆盖）。
+          // 后端默认只绑 IPv4 loopback，localhost 可能先解析到 ::1 而连不上。
           async rewrites() {
-            const backend = process.env.AUTOPENTEST_API ?? "http://localhost:8787";
+            const backend = process.env.AUTOPENTEST_API ?? "http://127.0.0.1:8787";
             return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
           },
         }),

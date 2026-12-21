@@ -66,6 +66,11 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 // 是主因)。误判兜底:goal_met 的 reason 有提示词约束,人工可从归档/已修复再发起复测翻案。
 var defaultUnbound = map[string]bool{}
 
+// unseededTools 是不进 tools 表的能力型工具（由代码按运行配置装配）。
+var unseededTools = map[string]bool{
+	"claim_executor_intent": true, // 自定义执行器动态装配工具，不进 tools 表
+}
+
 // mainAgentOnly：这些工具必须出现在三个执行 agent 的代码清单里（否则
 // BuiltinToolSeeds 构造不出 desc/schema，等于「实现了没注册」），但默认
 // **只绑定 mainagent**。它们属于管理员人机控制面（开端口、生成载荷、
@@ -95,6 +100,9 @@ func BuiltinToolSeeds() []ToolSeed {
 	var keys []string
 	for _, ak := range order {
 		for _, t := range byAgent[ak] {
+			if unseededTools[t.Name()] {
+				continue
+			}
 			a, ok := m[t.Name()]
 			if !ok {
 				a = &acc{tool: t}

@@ -62,7 +62,10 @@ func autopilotConfigFromPG(pg *db.DB) autopilotConfig {
 	if pg == nil {
 		return c
 	}
-	c.Default = pg.GetBool(settingAutopilotDefault, true)
+	// 默认关（issue #147）：新任务的自主推进必须是显式开启（任务页开关）或
+	// 设置页显式设为默认开；此前 fallback true 与 DB 侧 `autopilot DEFAULT false`
+	// 的实际行为不一致，设置页还会据此展示「默认开启」，纯误导。
+	c.Default = pg.GetBool(settingAutopilotDefault, false)
 	if n, ok := settingInt(pg, settingAutopilotStallMinutes); ok {
 		c.StallMinutes = clampInt(n, 3, 120)
 	}
@@ -238,9 +241,14 @@ func (e *Engine) tryAutopilotExtend(t *Task, cfg autopilotConfig) bool {
 }
 
 // suppressAutopilotSettle 判断某收尾原因是否应被自主推进抑制。
-// 只抑制「没进展」类判据；goal_met / timeout（延长用尽）照旧。
+// 只抑制「没进展」类判据；goal_met / timeout（延长用尽）/ manual_finish 照旧。
 func suppressAutopilotSettle(t *Task, reason string) bool {
 	if t == nil || !t.AutopilotEnabled() {
+		return false
+	}
+	if reason == "manual_finish" {
+		// 人工显式结束（内部版 v0.12.66 取长）：运营者的收口指令不受自主推进抑制，
+		// 否则目标被外部条件阻塞时任务永不终态、无限烧 LLM。
 		return false
 	}
 	switch reason {

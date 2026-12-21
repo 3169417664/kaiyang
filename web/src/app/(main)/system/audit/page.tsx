@@ -4,6 +4,8 @@ import * as React from "react";
 
 import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,17 +40,18 @@ export default function AuditPage() {
   }, [load]);
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">审计日志</h1>
-          <p className="mt-1 text-muted-foreground text-sm">登录、用户管理、审批、配置变更与高危操作留痕。</p>
-        </div>
-        <Button variant="outline" onClick={load} disabled={loading}>
-          <RefreshCwIcon className="size-4" />
-          刷新
-        </Button>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="审计"
+        title="审计日志"
+        description="登录、用户管理、审批、配置变更与高危操作留痕。"
+        actions={
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCwIcon className="size-4" />
+            刷新
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader>

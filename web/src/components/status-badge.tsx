@@ -1,3 +1,6 @@
+"use client";
+
+import { useT } from "@/lib/i18n/i18n-provider";
 import { cn } from "@/lib/utils";
 import {
   statusMeta,
@@ -21,7 +24,10 @@ export function StatusBadge({
   /** 悬停提示。用于把「为什么是这个状态」摆在状态徽章上（如意图的中断原因）。 */
   title?: string;
 }) {
+  const { tf } = useT();
   const meta = statusMeta(domain, value);
+  // 标签走 status.<domain>.<key> 字典；缺键回退中文原标签（tf 不裸露键名）。
+  const label = tf(`status.${domain}.${value}`, meta.label);
   return (
     <span
       title={title}
@@ -34,7 +40,7 @@ export function StatusBadge({
       {dot && (
         <span className={cn("size-1.5 rounded-full", toneDot[meta.tone])} />
       )}
-      {meta.label}
+      {label}
     </span>
   );
 }

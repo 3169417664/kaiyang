@@ -161,6 +161,8 @@ type Traffic struct {
 	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
 	seq   atomic.Int64
 	proxy *mproxy.Proxy
+	// running reports that Start has been entered and has not returned yet.
+	running atomic.Bool
 	// fts reports whether the full-text index is available. False on a driver
 	// build without FTS5: recording and metadata search still work, body search
 	// degrades to unsupported rather than erroring.
@@ -288,7 +290,10 @@ func OpenWithCARoot(dir, addr, caRoot string) (*Traffic, error) {
 				t.storeLastPick(hostOnly(req.Host), u.String())
 				return u, nil
 			}
-			if t.strictEgress.Load() && pool.Configured() {
+			// P0：只要池「已配置」（哪怕全部熔断），不再静默直连——已配置却失效，
+			// 说明运营者要求走出口，失败关闭比泄露真实 IP 正确。仅当运维显式选择
+			// 「直连但仍录制」时才放行直连。
+			if pool.Configured() {
 				if t.directRecordFallback.Load() {
 					// 运维显式选择「直连但仍录制」：牺牲真实 IP 隐藏，换取流量证据不断档。
 					return nil, nil
@@ -515,7 +520,27 @@ func (t *Traffic) UpstreamProxy() string {
 }
 
 // Start runs the proxy (blocking); run in a goroutine.
-func (t *Traffic) Start() error { return t.proxy.Start() }
+func (t *Traffic) Start() error {
+	// Set before Start and cleared when it returns: Start only returns after a
+	// bind failure or after the server stops, so the flag stays true exactly
+	// while the listener is serving.
+	t.running.Store(true)
+	err := t.proxy.Start()
+	t.running.Store(false)
+	return err
+}
+
+// Running reports whether the recording proxy listener is currently serving.
+func (t *Traffic) Running() bool { return t.running.Load() }
+
+// ProxyPoolStrategy 返回选择器当前生效的轮换策略；池未装载时返回空串。
+func (t *Traffic) ProxyPoolStrategy() string {
+	pool := t.pool.Load()
+	if pool == nil {
+		return ""
+	}
+	return pool.Strategy()
+}
 
 // Close waits for background tree reclamation to finish before closing the
 // index, so shutdown never leaves a goroutine unlinking files out from under a

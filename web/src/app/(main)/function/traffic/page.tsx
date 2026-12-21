@@ -13,12 +13,14 @@ import {
   Loader2Icon,
   RadioTowerIcon,
   SearchIcon,
+  TimerResetIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
+import { TrafficRetentionDialog } from "@/components/traffic-retention-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,6 +44,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import type { TrafficDetail, TrafficExchange, TrafficHost, TrafficResp } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -112,6 +116,7 @@ const SORT_STORAGE_KEY = "traffic-sort";
 const STATUS_BUCKETS = ["2xx", "3xx", "4xx", "5xx"];
 
 export default function TrafficPage() {
+  const { t, tf } = useT();
   const [selectedFlows, setSelectedFlows] = React.useState<Set<string>>(() => new Set());
   const [linking, setLinking] = React.useState(false);
   const [page, setPage] = React.useState(0);
@@ -148,6 +153,7 @@ export default function TrafficPage() {
 
   const [deleteMode, setDeleteMode] = React.useState<"filter" | "selected" | "all" | null>(null); // null = dialog closed
   const [deleting, setDeleting] = React.useState(false);
+  const [retentionOpen, setRetentionOpen] = React.useState(false);
   const [reloadTick, setReloadTick] = React.useState(0); // manual refetch trigger
 
   // Debounce both filters so we don't refetch on every keystroke.
@@ -251,12 +257,12 @@ export default function TrafficPage() {
 
   // "清空" for the unfiltered purge, "删除" for the host-scoped ones — the dialog's
   // title and its confirm button both follow from which is in play.
-  const deleteVerb = deleteMode === "all" ? "清空" : "删除";
+  const deleteVerb = deleteMode === "all" ? tfNow("traffic.i001", "清空") : tfNow("common.delete", "删除");
   const deleteTitle = deleteMode
     ? {
-        all: "清空全部流量记录？",
-        selected: `删除选中的 ${selectedHosts.length} 个目标的全部流量？`,
-        filter: "删除该目标的全部流量？",
+        all: tfNow("traffic.i002", "清空全部流量记录？"),
+        selected: tfNow("traffic.i003", "删除选中的 {length} 个目标的全部流量？", { length: selectedHosts.length }),
+        filter: tfNow("traffic.i004", "删除该目标的全部流量？"),
       }[deleteMode]
     : "";
 
@@ -284,15 +290,17 @@ export default function TrafficPage() {
         if (mode === "all") {
           // Reclaimed space is the whole point of compacting an emptied index, so say so.
           const reclaimed = r.reclaimed ?? 0;
-          const freed = reclaimed > 0 ? `，释放 ${fmtBytes(reclaimed)} 存储` : "";
-          toast.success(`已清空 ${r.deleted} 条流量${freed}`);
+          const freed =
+            reclaimed > 0 ? tfNow("traffic.i005", "，释放 {reclaimed} 存储", { reclaimed: fmtBytes(reclaimed) }) : "";
+          toast.success(tfNow("traffic.i006", "已清空 {deleted} 条流量{freed}", { deleted: r.deleted, freed: freed }));
         }
         setPage(0);
         setReloadTick((t) => t + 1);
       })
       .catch((e) => {
         // Keep the confirmation open so the user can retry a failed deletion.
-        if (mode === "all") toast.error(`清空失败：${(e as Error).message}`);
+        if (mode === "all")
+          toast.error(tfNow("traffic.i007", "清空失败：{message}", { message: (e as Error).message }));
       })
       .finally(() => setDeleting(false));
   };
@@ -312,7 +320,7 @@ export default function TrafficPage() {
         if (alive) setDetail(d);
       })
       .catch(() => {
-        if (alive) setDetail({ req: "（无法加载报文）", resp: "" });
+        if (alive) setDetail({ req: tfNow("traffic.i008", "（无法加载报文）"), resp: "" });
       })
       .finally(() => {
         if (alive) setDetailLoading(false);
@@ -341,10 +349,13 @@ export default function TrafficPage() {
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="font-semibold text-xl tracking-tight">流量</h1>
-          <p className="text-muted-foreground text-sm">全局录制代理 · 所有 HTTP 往来</p>
+          <h1 className="font-semibold text-xl tracking-tight">{t("traffic.title")}</h1>
+          <p className="text-muted-foreground text-sm">{t("traffic.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <Button variant="outline" size="sm" className="h-8" onClick={() => setRetentionOpen(true)}>
+            <TimerResetIcon className="size-3.5" /> {t("traffic.retention")}
+          </Button>
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-medium text-xs",
@@ -354,11 +365,12 @@ export default function TrafficPage() {
             )}
           >
             <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? "录制中" : "已停用"}
+            {traffic?.enabled ? t("traffic.recording") : t("traffic.disabled")}
           </span>
           {traffic?.proxy && <span className="font-mono text-muted-foreground text-xs">{traffic.proxy}</span>}
           <span className="text-muted-foreground text-xs">
-            共 <span className="tabular-nums">{traffic?.count ?? 0}</span> 条
+            {t("traffic.totalPrefix")} <span className="tabular-nums">{traffic?.count ?? 0}</span>{" "}
+            {t("traffic.totalUnit")}
           </span>
         </div>
       </div>
@@ -369,7 +381,9 @@ export default function TrafficPage() {
           <PopoverTrigger asChild>
             <Button variant="outline" size="sm" className="h-8">
               <ListChecksIcon className="size-3.5" />
-              {selectedHosts.length > 0 ? `选择目标（${selectedHosts.length}）` : "选择目标…"}
+              {selectedHosts.length > 0
+                ? tf("traffic.pickHostsN", "选择目标（{n}）", { n: selectedHosts.length })
+                : t("traffic.pickHosts")}
             </Button>
           </PopoverTrigger>
           <PopoverContent
@@ -378,7 +392,7 @@ export default function TrafficPage() {
             collisionPadding={16}
           >
             <div className="flex items-center justify-between border-b px-3 py-2">
-              <span className="font-medium text-muted-foreground text-xs">按目标批量删除</span>
+              <span className="font-medium text-muted-foreground text-xs">{t("traffic.batchDeleteByHost")}</span>
               <div className="flex items-center gap-1">
                 {hosts.length > 0 && (
                   <Tooltip>
@@ -389,14 +403,17 @@ export default function TrafficPage() {
                         onClick={() => setHostCountSortDirection((current) => (current === "desc" ? "asc" : "desc"))}
                         aria-label={
                           hostCountSortDirection === "desc"
-                            ? "数据包数量当前倒序，点击切换为正序"
-                            : "数据包数量当前正序，点击切换为倒序"
+                            ? tfNow("traffic.i009", "数据包数量当前倒序，点击切换为正序")
+                            : tfNow("traffic.i010", "数据包数量当前正序，点击切换为倒序")
                         }
                       >
                         {hostCountSortDirection === "desc" ? <ArrowDownWideNarrowIcon /> : <ArrowUpNarrowWideIcon />}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>按数据包数量{hostCountSortDirection === "desc" ? "倒序" : "正序"}</TooltipContent>
+                    <TooltipContent>
+                      {tfNow("traffic.i063", "按数据包数量")}
+                      {hostCountSortDirection === "desc" ? tfNow("tasks.i091", "倒序") : tfNow("tasks.i090", "正序")}
+                    </TooltipContent>
                   </Tooltip>
                 )}
                 {hosts.length > 0 && (
@@ -406,14 +423,14 @@ export default function TrafficPage() {
                     className="h-6 px-2 text-xs"
                     onClick={() => setSelectedHosts(allSelected ? [] : hosts.map((h) => h.host))}
                   >
-                    {allSelected ? "取消全选" : "全选"}
+                    {allSelected ? tf("common.deselectAll", "取消全选") : tf("common.selectAll", "全选")}
                   </Button>
                 )}
               </div>
             </div>
             <div className="max-h-64 overflow-y-auto">
               {hosts.length === 0 ? (
-                <div className="px-3 py-6 text-center text-muted-foreground text-xs">暂无流量记录</div>
+                <div className="px-3 py-6 text-center text-muted-foreground text-xs">{t("traffic.empty")}</div>
               ) : (
                 sortedHosts.map((h, index) => (
                   <label
@@ -447,7 +464,7 @@ export default function TrafficPage() {
                   setPickerOpen(false);
                 }}
               >
-                删除选中（{selectedHosts.length}）
+                {tf("traffic.deleteSelectedN", "删除选中（{n}）", { n: selectedHosts.length })}
               </Button>
             </div>
           </PopoverContent>
@@ -460,11 +477,11 @@ export default function TrafficPage() {
           size="sm"
           className="h-8"
           disabled={!hostQ || deleting}
-          title={hostQ ? undefined : "先在左侧选择目标或输入 host"}
+          title={hostQ ? undefined : tfNow("traffic.i011", "先在左侧选择目标或输入 host")}
           onClick={() => setDeleteMode("filter")}
         >
           <Trash2Icon className="size-3.5" />
-          删除该目标
+          {t("traffic.deleteThisHost")}
         </Button>
         {/* Outline rather than a second destructive button: this one ignores every
             filter, so it must not look one mis-click away from "删除该目标". */}
@@ -473,16 +490,18 @@ export default function TrafficPage() {
           size="sm"
           className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
           disabled={!traffic?.count || deleting}
-          title={traffic?.count ? "删除全部流量并压实存储" : "当前没有流量记录"}
+          title={
+            traffic?.count ? tfNow("traffic.i012", "删除全部流量并压实存储") : tfNow("traffic.i013", "当前没有流量记录")
+          }
           onClick={() => setDeleteMode("all")}
         >
           <EraserIcon className="size-3.5" />
-          清空全部
+          {t("traffic.clearAll")}
         </Button>
         <div className="relative w-full sm:max-w-sm sm:flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="搜索全部（URL / 方法 / 类型 / 状态码…）"
+            placeholder={t("traffic.searchAll")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="h-8 pl-8"
@@ -490,10 +509,10 @@ export default function TrafficPage() {
         </div>
         <Select value={method} onValueChange={setMethod}>
           <SelectTrigger size="sm" className="w-full sm:w-32">
-            <SelectValue placeholder="方法" />
+            <SelectValue placeholder={t("traffic.method")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部方法</SelectItem>
+            <SelectItem value="all">{t("traffic.allMethods")}</SelectItem>
             {METHODS.map((m) => (
               <SelectItem key={m} value={m}>
                 {m}
@@ -508,7 +527,7 @@ export default function TrafficPage() {
           <SelectContent>
             {PAGE_SIZES.map((n) => (
               <SelectItem key={n} value={String(n)}>
-                {n} / 页
+                {n} {t("traffic.perPage")}
               </SelectItem>
             ))}
           </SelectContent>
@@ -544,10 +563,10 @@ export default function TrafficPage() {
 
       {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
       <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
-        <span className="pl-1 font-medium text-muted-foreground text-xs">高级筛选</span>
+        <span className="pl-1 font-medium text-muted-foreground text-xs">{t("traffic.advancedFilter")}</span>
         <div className="relative w-full sm:w-56">
           <Input
-            placeholder="响应内容（正文关键词，≥3字）"
+            placeholder={tfNow("traffic.i014", "响应内容（正文关键词，≥3字）")}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             className="h-8"
@@ -555,7 +574,7 @@ export default function TrafficPage() {
         </div>
         <div className="relative w-full sm:w-52">
           <Input
-            placeholder="路径（如 /api/user/…）"
+            placeholder={tfNow("traffic.i015", "路径（如 /api/user/…）")}
             value={path}
             onChange={(e) => setPath(e.target.value)}
             className="h-8"
@@ -563,10 +582,10 @@ export default function TrafficPage() {
         </div>
         <Select value={statusFilter} onValueChange={setStatusFilter}>
           <SelectTrigger size="sm" className="w-28">
-            <SelectValue placeholder="状态码" />
+            <SelectValue placeholder={tfNow("assets.i021", "状态码")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部状态码</SelectItem>
+            <SelectItem value="all">{tfNow("traffic.i016", "全部状态码")}</SelectItem>
             {STATUS_BUCKETS.map((s) => (
               <SelectItem key={s} value={s}>
                 {s}
@@ -575,11 +594,11 @@ export default function TrafficPage() {
           </SelectContent>
         </Select>
         <div className="flex w-full flex-wrap items-center gap-1 text-muted-foreground text-xs sm:w-auto">
-          <span>响应长度</span>
+          <span>{tfNow("tasks.i026", "响应长度")}</span>
           <Input
             type="number"
             min={0}
-            placeholder="最小(B)"
+            placeholder={tfNow("traffic.i017", "最小(B)")}
             value={respMin}
             onChange={(e) => setRespMin(e.target.value)}
             className="h-8 w-24 max-sm:min-w-0 max-sm:flex-1"
@@ -588,7 +607,7 @@ export default function TrafficPage() {
           <Input
             type="number"
             min={0}
-            placeholder="最大(B)"
+            placeholder={tfNow("traffic.i018", "最大(B)")}
             value={respMax}
             onChange={(e) => setRespMax(e.target.value)}
             className="h-8 w-24"
@@ -597,19 +616,21 @@ export default function TrafficPage() {
         {hasAdvancedFilter ? (
           <Button variant="ghost" size="sm" className="h-8" onClick={resetAdvancedFilters}>
             <FilterXIcon className="size-3.5" />
-            清除筛选
+            {t("traffic.clearFilters")}
           </Button>
         ) : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground text-sm">已选 {selectedFlows.size} 条流量</span>
+        <span className="text-muted-foreground text-sm">
+          {tf("traffic.selectedCount", "已选 {n} 条流量", { n: selectedFlows.size })}
+        </span>
         <Button variant="outline" size="sm" disabled={selectedFlows.size === 0} onClick={() => setLinking(true)}>
-          关联到漏洞
+          {t("traffic.linkFinding")}
         </Button>
         {selectedFlows.size > 0 ? (
           <Button variant="ghost" size="sm" onClick={() => setSelectedFlows(new Set())}>
-            清空选择
+            {t("traffic.clearSelection")}
           </Button>
         ) : null}
       </div>
@@ -622,7 +643,7 @@ export default function TrafficPage() {
                 <TableRow>
                   <TableHead className="w-10">
                     <Checkbox
-                      aria-label="选择本页流量"
+                      aria-label={tfNow("traffic.i019", "选择本页流量")}
                       checked={exchanges.length > 0 && exchanges.every((e) => selectedFlows.has(e.id))}
                       onCheckedChange={(checked) =>
                         setSelectedFlows((previous) => {
@@ -638,18 +659,18 @@ export default function TrafficPage() {
                   </TableHead>
                   <SortableHead
                     field="ts"
-                    label="时间"
+                    label={tfNow("findings.col.time", "时间")}
                     activeField={sort.field}
                     direction={sort.direction}
                     onSort={toggleSort}
                     className="hidden w-36 md:table-cell"
                   />
                   <TableHead className="hidden w-44 md:table-cell">host</TableHead>
-                  <TableHead className="w-20">方法</TableHead>
+                  <TableHead className="w-20">{t("traffic.method")}</TableHead>
                   <TableHead>URL</TableHead>
                   <SortableHead
                     field="status"
-                    label="状态码"
+                    label={tfNow("assets.i021", "状态码")}
                     activeField={sort.field}
                     direction={sort.direction}
                     onSort={toggleSort}
@@ -658,7 +679,7 @@ export default function TrafficPage() {
                   <TableHead className="hidden w-36 md:table-cell">content-type</TableHead>
                   <SortableHead
                     field="resp_len"
-                    label="响应长度"
+                    label={tfNow("tasks.i026", "响应长度")}
                     activeField={sort.field}
                     direction={sort.direction}
                     onSort={toggleSort}
@@ -676,7 +697,7 @@ export default function TrafficPage() {
                   >
                     <TableCell>
                       <Checkbox
-                        aria-label={`选择流量 ${e.id}`}
+                        aria-label={tfNow("traffic.i020", "选择流量 {id}", { id: e.id })}
                         checked={selectedFlows.has(e.id)}
                         onClick={(event) => event.stopPropagation()}
                         onCheckedChange={(checked) =>
@@ -689,28 +710,40 @@ export default function TrafficPage() {
                         }
                       />
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground text-xs tabular-nums md:table-cell">{fmtTime(e.ts)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground text-xs tabular-nums md:table-cell">
+                      {fmtTime(e.ts)}
+                    </TableCell>
                     <TableCell className="hidden font-mono text-xs md:table-cell">{e.host}</TableCell>
                     <TableCell>
                       <MethodBadge method={e.method} />
                     </TableCell>
                     <TableCell className="max-w-0">
-                      <span className="line-clamp-2 break-all font-mono text-xs md:line-clamp-1 md:truncate">{e.url}</span>
-                      <span className="mt-0.5 block text-muted-foreground text-[10px] md:hidden">{e.content_type || "—"} · {fmtBytes(e.resp_len)}</span>
+                      <span className="line-clamp-2 break-all font-mono text-xs md:line-clamp-1 md:truncate">
+                        {e.url}
+                      </span>
+                      <span className="mt-0.5 block text-muted-foreground text-[10px] md:hidden">
+                        {e.content_type || "—"} · {fmtBytes(e.resp_len)}
+                      </span>
                     </TableCell>
                     <TableCell>
                       <span className={cn("font-mono font-semibold text-xs tabular-nums", statusTone(e.status))}>
                         {e.status}
                       </span>
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground text-xs md:table-cell">{e.content_type}</TableCell>
-                    <TableCell className="hidden text-right text-xs tabular-nums md:table-cell">{fmtBytes(e.resp_len)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground text-xs md:table-cell">
+                      {e.content_type}
+                    </TableCell>
+                    <TableCell className="hidden text-right text-xs tabular-nums md:table-cell">
+                      {fmtBytes(e.resp_len)}
+                    </TableCell>
                   </TableRow>
                 ))}
                 {exchanges.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={8} className="py-12 text-center text-muted-foreground text-sm">
-                      {traffic === null ? "加载中…" : "没有匹配的流量。"}
+                      {traffic === null
+                        ? tfNow("common.loading", "加载中…")
+                        : tfNow("traffic.i021", "没有匹配的流量。")}
                     </TableCell>
                   </TableRow>
                 )}
@@ -744,14 +777,14 @@ export default function TrafficPage() {
               </SheetHeader>
               <Tabs defaultValue="request" className="min-h-0 flex-1 gap-0">
                 <TabsList className="mx-5 mt-4 grid w-auto grid-cols-2">
-                  <TabsTrigger value="request">请求 Request</TabsTrigger>
-                  <TabsTrigger value="response">响应 Response</TabsTrigger>
+                  <TabsTrigger value="request">{tfNow("traffic.i022", "请求 Request")}</TabsTrigger>
+                  <TabsTrigger value="response">{tfNow("traffic.i023", "响应 Response")}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="request" className="min-h-0 overflow-auto">
                   {detailLoading ? (
                     <div className="flex items-center gap-2 p-5 text-muted-foreground text-xs">
                       <Loader2Icon className="size-3.5 animate-spin" />
-                      加载报文…
+                      {tfNow("traffic.i064", "加载报文…")}
                     </div>
                   ) : (
                     <HttpCodeBlock raw={requestWithHost(detail?.req ?? "", selected)} />
@@ -761,7 +794,7 @@ export default function TrafficPage() {
                   {detailLoading ? (
                     <div className="flex items-center gap-2 p-5 text-muted-foreground text-xs">
                       <Loader2Icon className="size-3.5 animate-spin" />
-                      加载报文…
+                      {tfNow("traffic.i064", "加载报文…")}
                     </div>
                   ) : (
                     <HttpCodeBlock raw={detail?.resp ?? ""} />
@@ -785,47 +818,58 @@ export default function TrafficPage() {
             <AlertDialogDescription>
               {deleteMode === "all" && (
                 <>
-                  将永久删除全部 <span className="font-semibold tabular-nums">{traffic?.count ?? 0}</span>{" "}
-                  条流量记录（含请求/响应原文），忽略当前的筛选条件，此操作不可撤销。已绑定到漏洞的流量证据保存在独立的证据库中，不受影响。
+                  {tfNow("traffic.i065", "将永久删除全部")} <span className="font-semibold tabular-nums">{traffic?.count ?? 0}</span>{" "}
+                  {tfNow("traffic.i066", "条流量记录（含请求/响应原文），忽略当前的筛选条件，此操作不可撤销。已绑定到漏洞的流量证据保存在独立的证据库中，不受影响。")}
                   <br />
                   <span className="text-muted-foreground">
-                    清空后会顺带压实存储，把索引占用的磁盘空间还给系统；这期间流量录制会短暂暂停。
+                    {tfNow("traffic.i067", "清空后会顺带压实存储，把索引占用的磁盘空间还给系统；这期间流量录制会短暂暂停。")}
                   </span>
                 </>
               )}
               {deleteMode === "selected" && (
                 <>
-                  将永久删除 <span className="font-semibold tabular-nums">{selectedHosts.length}</span> 个目标（
+                  {tfNow("assets.i091", "将永久删除")} <span className="font-semibold tabular-nums">{selectedHosts.length}</span> {tfNow("traffic.i068", "个目标（")}
                   <span className="font-mono">
                     {selectedHosts.slice(0, 3).join("、")}
                     {selectedHosts.length > 3 ? "…" : ""}
                   </span>
-                  ）的所有流量记录（含请求/响应原文），此操作不可撤销。
+                  {tfNow("traffic.i069", "）的所有流量记录（含请求/响应原文），此操作不可撤销。")}
                 </>
               )}
               {deleteMode === "filter" && (
                 <>
-                  将永久删除 host 包含 <span className="font-mono font-semibold">{hostQ}</span>{" "}
-                  的所有流量记录（含请求/响应原文），此操作不可撤销。
+                  {tfNow("traffic.i070", "将永久删除 host 包含")} <span className="font-mono font-semibold">{hostQ}</span>{" "}
+                  {tfNow("traffic.i071", "的所有流量记录（含请求/响应原文），此操作不可撤销。")}
                 </>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
                 confirmDelete();
               }}
               disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive-solid"
             >
-              {deleting ? `${deleteVerb}中…` : `确认${deleteVerb}`}
+              {deleting
+                ? tfNow("traffic.i024", "{deleteverb}中…", { deleteverb: deleteVerb })
+                : tfNow("traffic.i025", "确认{deleteverb}", { deleteverb: deleteVerb })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <TrafficRetentionDialog
+        open={retentionOpen}
+        onOpenChange={setRetentionOpen}
+        onChanged={() => {
+          setPage(0);
+          setReloadTick((t) => t + 1);
+        }}
+      />
     </div>
   );
 }

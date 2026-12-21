@@ -91,7 +91,7 @@ func (c *ChatAgent) ChatInTask(ctx context.Context, agentKey string, spec TaskCh
 		// 等价于执行面）。
 		EnableWebFetch:  false,
 		EnableWebSearch: false,
-		BashEnv:         proxyEnv(c.proxyAddr, c.proxyCACert),
+		BashEnv:         bashChildEnv(c.proxyAddr, c.proxyCACert),
 		WorkingDir:      spec.WorkDir,
 		MaxTurns:        maxTurns,
 		MaxDuration:     maxDuration,
@@ -100,7 +100,7 @@ func (c *ChatAgent) ChatInTask(ctx context.Context, agentKey string, spec TaskCh
 		ToolOutputDir:   cmdOutDir(spec.WorkDir),
 		Settlement:      wrapupSettlement(agentKey, nil),
 		NonStreaming:    c.nonStreaming(),
-		MaxTokens:       c.maxTokens(),
+		MaxTokens:       effectiveMaxTokens(agentKey, c.maxTokens()),
 	}
 	if c.guard != nil {
 		opts.Hooks = wrapToolLog(c.guard.Hooks(), KindChat, "")

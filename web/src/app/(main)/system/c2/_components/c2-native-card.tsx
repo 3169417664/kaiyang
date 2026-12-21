@@ -36,6 +36,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
 import type { C2NativeEvent, C2NativeListener, C2NativeSession, C2NativeTask } from "@/lib/types";
 
 // 原生 C2（脚本植入体）：HTTP Beacon 监听器 + HMAC 注册 + AES-GCM 会话。
@@ -43,19 +45,19 @@ import type { C2NativeEvent, C2NativeListener, C2NativeSession, C2NativeTask } f
 
 // 列表里统一用中文状态；未知值原样透出（后端新增状态时不会显示空白）。
 const C2_STATUS_LABEL: Record<string, string> = {
-  running: "运行中",
-  stopped: "已停止",
-  error: "异常",
-  pending: "待审批",
-  online: "在线",
-  offline: "离线",
-  rejected: "已拒绝",
-  delivered: "已下发",
-  done: "完成",
-  failed: "失败",
-  cancelled: "已取消",
-  approved: "已批准",
-  required: "待审批",
+  running: tfNow("tasks.running", "运行中"),
+  stopped: tfNow("status.intent.stopped", "已停止"),
+  error: tfNow("c2n.i001", "异常"),
+  pending: tfNow("c2n.i002", "待审批"),
+  online: tfNow("c2n.i003", "在线"),
+  offline: tfNow("c2n.i004", "离线"),
+  rejected: tfNow("assets.scopeRejected", "已拒绝"),
+  delivered: tfNow("c2n.i005", "已下发"),
+  done: tfNow("c2n.i006", "完成"),
+  failed: tfNow("tasks.failed", "失败"),
+  cancelled: tfNow("c2n.i007", "已取消"),
+  approved: tfNow("tasks.i098", "已批准"),
+  required: tfNow("c2n.i002", "待审批"),
 };
 const c2Label = (s: string) => C2_STATUS_LABEL[s] ?? s;
 
@@ -63,6 +65,7 @@ const sessionBadgeVariant = (s: string) =>
   s === "online" ? "default" : s === "pending" ? "outline" : s === "rejected" ? "destructive" : "secondary";
 
 export function C2NativeCard() {
+  const { t, tf } = useT();
   const [listeners, setListeners] = React.useState<C2NativeListener[]>([]);
   const [sessions, setSessions] = React.useState<C2NativeSession[]>([]);
   const [selectedListener, setSelectedListener] = React.useState<number | null>(null);
@@ -96,7 +99,7 @@ export function C2NativeCard() {
         setEvents([]);
       }
     } catch (e) {
-      toast.error(`加载原生 C2 失败：${String(e)}`);
+      toast.error(tfNow("c2n.i008", "加载原生 C2 失败：{e}", { e: String(e) }));
     } finally {
       setLoading(false);
     }
@@ -117,7 +120,7 @@ export function C2NativeCard() {
       const r = await api.c2NativeTasks(sessionId);
       setTasks(r.tasks);
     } catch (e) {
-      toast.error(`读取任务失败：${String(e)}`);
+      toast.error(tfNow("c2n.i009", "读取任务失败：{e}", { e: String(e) }));
     }
   }, []);
 
@@ -132,7 +135,7 @@ export function C2NativeCard() {
     const taskId = Number(form.task_id);
     const port = Number(form.port);
     if (!taskId || !port || !form.base_url.trim()) {
-      toast.error("任务 ID、端口、回连基地址必填");
+      toast.error(tfNow("c2n.i010", "任务 ID、端口、回连基地址必填"));
       return;
     }
     setCreating(true);
@@ -145,12 +148,12 @@ export function C2NativeCard() {
         port,
         base_url: form.base_url.trim(),
       });
-      toast.success("监听器已创建并启动");
+      toast.success(tfNow("c2n.i011", "监听器已创建并启动"));
       setCreateOpen(false);
       setForm({ task_id: "", name: "", bind_host: "127.0.0.1", port: "", base_url: "" });
       void load();
     } catch (e) {
-      toast.error(`创建失败：${String(e)}`);
+      toast.error(tfNow("c2n.i012", "创建失败：{e}", { e: String(e) }));
     } finally {
       setCreating(false);
     }
@@ -162,18 +165,19 @@ export function C2NativeCard() {
       else await api.c2NativeStart(l.id);
       void load();
     } catch (e) {
-      toast.error(`操作失败：${String(e)}`);
+      toast.error(tfNow("c2n.i013", "操作失败：{e}", { e: String(e) }));
     }
   };
 
   const remove = async (l: C2NativeListener) => {
-    if (!window.confirm(`删除监听器「${l.name}」？已上线会话与任务历史会一并删除。`)) return;
+    if (!window.confirm(tfNow("c2n.i014", "删除监听器「{name}」？已上线会话与任务历史会一并删除。", { name: l.name })))
+      return;
     try {
       await api.c2NativeDelete(l.id);
       if (selectedListener === l.id) setSelectedListener(null);
       void load();
     } catch (e) {
-      toast.error(`删除失败：${String(e)}`);
+      toast.error(tfNow("assets.i003", "删除失败：{e}", { e: String(e) }));
     }
   };
 
@@ -187,9 +191,9 @@ export function C2NativeCard() {
         ttl_minutes: Number(payloadForm.ttl) || 1440,
       });
       setScript(r.script);
-      toast.success("载荷已生成（脚本只显示这一次）");
+      toast.success(tfNow("c2n.i015", "载荷已生成（脚本只显示这一次）"));
     } catch (e) {
-      toast.error(`生成失败：${String(e)}`);
+      toast.error(tfNow("c2n.i016", "生成失败：{e}", { e: String(e) }));
     } finally {
       setPayloadBusy(false);
     }
@@ -200,11 +204,15 @@ export function C2NativeCard() {
     setApproving(s.id);
     try {
       await api.c2NativeApproveSession(s.id, approve);
-      toast.success(approve ? `会话 #${s.id} 已批准上线` : `会话 #${s.id} 已拒绝（终态）`);
+      toast.success(
+        approve
+          ? tfNow("c2n.i017", "会话 #{id} 已批准上线", { id: s.id })
+          : tfNow("c2n.i018", "会话 #{id} 已拒绝（终态）", { id: s.id }),
+      );
       if (selectedSession?.id === s.id && !approve) setSelectedSession(null);
       void load();
     } catch (e) {
-      toast.error(`审批失败：${String(e)}`);
+      toast.error(tfNow("c2n.i019", "审批失败：{e}", { e: String(e) }));
     } finally {
       setApproving(null);
     }
@@ -216,10 +224,10 @@ export function C2NativeCard() {
     try {
       await api.c2NativeRun(selectedSession.id, command.trim(), requireApproval);
       setCommand("");
-      toast.success(requireApproval ? "任务已入队，等待审批" : "任务已下发");
+      toast.success(requireApproval ? tfNow("c2n.i020", "任务已入队，等待审批") : tfNow("c2n.i021", "任务已下发"));
       void loadTasks(selectedSession.id);
     } catch (e) {
-      toast.error(`下发失败：${String(e)}`);
+      toast.error(tfNow("c2n.i022", "下发失败：{e}", { e: String(e) }));
     } finally {
       setRunning(false);
     }
@@ -249,11 +257,11 @@ export function C2NativeCard() {
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <div>
           <CardTitle className="flex items-center gap-2 text-base">
-            <TerminalIcon className="size-4" /> 原生 C2（脚本植入体）
+            <TerminalIcon className="size-4" /> {t("c2n.title")}
           </CardTitle>
           <p className="text-muted-foreground mt-1 text-xs">
-            HTTP Beacon 监听器 + 脚本植入体（PowerShell 7 / Python）。植入体注册后
-            <b>必须人工审批</b>才会上线；拒绝为终态。base_url 需目标可达，公网端口自行放行。
+            {tfNow("c2n.i081", "HTTP Beacon 监听器 + 脚本植入体（PowerShell 7 / Python）。植入体注册后")}
+            <b>{tfNow("c2n.i023", "必须人工审批")}</b>{tfNow("c2n.i082", "才会上线；拒绝为终态。base_url 需目标可达，公网端口自行放行。")}
           </p>
         </div>
         <div className="flex gap-2">
@@ -261,7 +269,7 @@ export function C2NativeCard() {
             <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
           </Button>
           <Button onClick={() => setCreateOpen(true)}>
-            <PlusIcon className="size-4" /> 新建监听器
+            <PlusIcon className="size-4" /> {t("c2n.new")}
           </Button>
         </div>
       </CardHeader>
@@ -269,19 +277,19 @@ export function C2NativeCard() {
         <Table className="table-fixed w-full">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-28">名称</TableHead>
-              <TableHead className="w-40">监听地址</TableHead>
-              <TableHead className="w-24">状态</TableHead>
-              <TableHead className="w-28">在线会话</TableHead>
-              <TableHead className="w-auto">回连基地址</TableHead>
-              <TableHead className="w-40 text-right">操作</TableHead>
+              <TableHead className="w-28">{t("tasks.table.name")}</TableHead>
+              <TableHead className="w-40">{t("c2n.addr")}</TableHead>
+              <TableHead className="w-24">{t("common.status")}</TableHead>
+              <TableHead className="w-28">{t("c2n.onlineSessions")}</TableHead>
+              <TableHead className="w-auto">{t("c2n.baseUrl")}</TableHead>
+              <TableHead className="w-40 text-right">{t("common.actions")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {listeners.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6} className="text-muted-foreground py-8 text-center text-sm">
-                  {loading ? "加载中…" : "还没有原生 C2 监听器"}
+                  {loading ? t("common.loading") : t("c2n.empty")}
                 </TableCell>
               </TableRow>
             )}
@@ -301,7 +309,7 @@ export function C2NativeCard() {
                       {l.name}
                     </button>
                     <div className="text-[10px] text-muted-foreground">
-                      #{l.id} · 任务 {l.task_id}
+                      #{l.id} {tfNow("c2n.i083", "· 任务")} {l.task_id}
                     </div>
                   </TableCell>
                   <TableCell className="font-mono text-xs">
@@ -310,7 +318,9 @@ export function C2NativeCard() {
                   <TableCell>{statusBadge(l.status)}</TableCell>
                   <TableCell className="text-xs">
                     {online}
-                    {waiting > 0 && <span className="text-muted-foreground">（待审批 {waiting}）</span>}
+                    {waiting > 0 && (
+                      <span className="text-muted-foreground">（{t("c2n.pendingN", { n: waiting })}）</span>
+                    )}
                   </TableCell>
                   <TableCell className="truncate font-mono text-xs" title={l.base_url}>
                     {l.base_url || "—"}
@@ -320,7 +330,7 @@ export function C2NativeCard() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        title={l.status === "running" ? "停止" : "启动"}
+                        title={l.status === "running" ? tfNow("c2.stop", "停止") : tfNow("c2n.i024", "启动")}
                         onClick={() => void toggle(l)}
                       >
                         {l.status === "running" ? <SquareIcon className="size-4" /> : <PlayIcon className="size-4" />}
@@ -328,7 +338,7 @@ export function C2NativeCard() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        title="生成载荷"
+                        title={tfNow("c2n.i025", "生成载荷")}
                         onClick={() => {
                           setPayloadFor(l);
                           setScript("");
@@ -336,7 +346,12 @@ export function C2NativeCard() {
                       >
                         <KeyRoundIcon className="size-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" title="删除" onClick={() => void remove(l)}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={tfNow("common.delete", "删除")}
+                        onClick={() => void remove(l)}
+                      >
                         <Trash2Icon className="text-destructive size-4" />
                       </Button>
                     </div>
@@ -351,14 +366,16 @@ export function C2NativeCard() {
           <div className="rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-medium">
               <span className="flex items-center gap-1">
-                <MonitorIcon className="size-3.5" /> 会话（{visibleSessions.length}
-                {pendingCount > 0 && <>，待审批 {pendingCount}</>}）
+                <MonitorIcon className="size-3.5" /> {t("c2n.sessions")}（{visibleSessions.length}
+                {pendingCount > 0 && <>，{t("c2n.pendingN", { n: pendingCount })}</>}）
               </span>
-              <span className="text-muted-foreground">{selectedListener ? "已选监听器" : "全部监听器"}</span>
+              <span className="text-muted-foreground">
+                {selectedListener ? t("c2n.pickedListener") : t("c2n.allListeners")}
+              </span>
             </div>
             <div className="max-h-72 overflow-auto">
               {visibleSessions.length === 0 && (
-                <p className="text-muted-foreground p-3 text-xs">暂无会话。生成载荷并在目标执行后，注册记录会出现在这里等待审批。</p>
+                <p className="text-muted-foreground p-3 text-xs">{t("c2n.noSessions")}</p>
               )}
               {visibleSessions.map((s) => (
                 <div
@@ -390,20 +407,20 @@ export function C2NativeCard() {
                         size="sm"
                         className="h-6 px-2"
                         disabled={approving === s.id}
-                        title="批准上线（之后才能下发任务）"
+                        title={tfNow("c2n.i026", "批准上线（之后才能下发任务）")}
                         onClick={() => void decideSession(s, true)}
                       >
-                        <CheckIcon className="size-3" /> 批准
+                        <CheckIcon className="size-3" /> {t("assets.approve")}
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
                         className="text-destructive h-6 px-2"
                         disabled={approving === s.id}
-                        title="拒绝（终态，密钥丢弃）"
+                        title={tfNow("c2n.i027", "拒绝（终态，密钥丢弃）")}
                         onClick={() => void decideSession(s, false)}
                       >
-                        <XIcon className="size-3" /> 拒绝
+                        <XIcon className="size-3" /> {t("assets.reject")}
                       </Button>
                     </span>
                   )}
@@ -414,11 +431,11 @@ export function C2NativeCard() {
 
           <div className="rounded-lg border">
             <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-medium">
-              <span>任务控制台</span>
+              <span>{t("c2n.taskConsole")}</span>
               <span className="text-muted-foreground">
                 {selectedSession
                   ? `${selectedSession.username}@${selectedSession.host}（${c2Label(selectedSession.status)}）`
-                  : "未选择会话"}
+                  : tfNow("c2n.i028", "未选择会话")}
               </span>
             </div>
             <div className="max-h-56 space-y-2 overflow-auto p-3">
@@ -426,9 +443,9 @@ export function C2NativeCard() {
                 <p className="text-muted-foreground text-xs">
                   {selectedSession
                     ? selectedSession.status === "online"
-                      ? "暂无任务"
-                      : `会话${c2Label(selectedSession.status)}：只有「在线」会话能下发任务`
-                    : "先在左侧选择一条在线会话"}
+                      ? tf("c2n.noTasks", "暂无任务")
+                      : tf("c2n.sessionNotOnline", "会话：只有「在线」会话能下发任务")
+                    : t("c2n.pickSession")}
                 </p>
               )}
               {[...tasks].reverse().map((t) => (
@@ -437,12 +454,14 @@ export function C2NativeCard() {
                     <Badge variant="outline" className="font-mono">
                       #{t.id}
                     </Badge>
-                    <Badge variant={t.status === "done" ? "default" : t.status === "failed" ? "destructive" : "secondary"}>
+                    <Badge
+                      variant={t.status === "done" ? "default" : t.status === "failed" ? "destructive" : "secondary"}
+                    >
                       {c2Label(t.status)}
                     </Badge>
                     {t.approval_status !== "approved" && (
                       <Badge variant={t.approval_status === "rejected" ? "destructive" : "outline"}>
-                        审批：{c2Label(t.approval_status)}
+                        {tfNow("c2n.i084", "审批：")}{c2Label(t.approval_status)}
                       </Badge>
                     )}
                     <code className="min-w-0 flex-1 truncate font-mono">{t.command}</code>
@@ -451,22 +470,28 @@ export function C2NativeCard() {
                         <Button
                           size="sm"
                           className="h-6 px-2"
-                          onClick={() => void api.c2NativeApprove(t.id, true).then(() => loadTasks(selectedSession!.id))}
+                          onClick={() =>
+                            void api.c2NativeApprove(t.id, true).then(() => loadTasks(selectedSession!.id))
+                          }
                         >
-                          批准
+                          {tfNow("assets.approve", "批准")}
                         </Button>
                         <Button
                           size="sm"
                           variant="outline"
                           className="h-6 px-2"
-                          onClick={() => void api.c2NativeApprove(t.id, false).then(() => loadTasks(selectedSession!.id))}
+                          onClick={() =>
+                            void api.c2NativeApprove(t.id, false).then(() => loadTasks(selectedSession!.id))
+                          }
                         >
-                          拒绝
+                          {tfNow("assets.reject", "拒绝")}
                         </Button>
                       </>
                     )}
                   </div>
-                  {t.output && <pre className="mt-1 max-h-32 overflow-auto break-words whitespace-pre-wrap">{t.output}</pre>}
+                  {t.output && (
+                    <pre className="mt-1 max-h-32 overflow-auto break-words whitespace-pre-wrap">{t.output}</pre>
+                  )}
                   {t.error && <p className="mt-1 text-destructive">{t.error}</p>}
                 </div>
               ))}
@@ -483,7 +508,9 @@ export function C2NativeCard() {
                     }
                   }}
                   placeholder={
-                    selectedSession && selectedSession.status === "online" ? "id / whoami" : "先选择一条在线会话"
+                    selectedSession && selectedSession.status === "online"
+                      ? "id / whoami"
+                      : tfNow("c2n.i029", "先选择一条在线会话")
                   }
                   disabled={!selectedSession || selectedSession.status !== "online"}
                   className="font-mono text-xs"
@@ -492,12 +519,16 @@ export function C2NativeCard() {
                   onClick={() => void run()}
                   disabled={!selectedSession || selectedSession.status !== "online" || !command.trim() || running}
                 >
-                  <SendIcon className="size-4" /> 下发
+                  <SendIcon className="size-4" /> {t("c2n.dispatch")}
                 </Button>
               </div>
               <label className="text-muted-foreground mt-1 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
-                需要审批后才下发
+                <input
+                  type="checkbox"
+                  checked={requireApproval}
+                  onChange={(e) => setRequireApproval(e.target.checked)}
+                />
+                {t("c2n.approveFirst")}
               </label>
             </div>
           </div>
@@ -505,11 +536,13 @@ export function C2NativeCard() {
 
         {selectedListener && events.length > 0 && (
           <div className="rounded-lg border">
-            <div className="border-b px-3 py-2 text-xs font-medium">监听器事件</div>
+            <div className="border-b px-3 py-2 text-xs font-medium">{t("c2n.events")}</div>
             <div className="max-h-40 overflow-auto p-3 text-xs">
               {events.map((e) => (
                 <div key={e.id} className="flex gap-2 border-b py-1 last:border-0">
-                  <span className="shrink-0 text-muted-foreground">{new Date(e.created_at).toLocaleTimeString("zh-CN")}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {new Date(e.created_at).toLocaleTimeString("zh-CN")}
+                  </span>
                   <Badge variant={e.level === "error" ? "destructive" : "outline"} className="h-5 shrink-0">
                     {e.category || e.level}
                   </Badge>
@@ -524,34 +557,46 @@ export function C2NativeCard() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>新建原生 C2 监听器</DialogTitle>
+            <DialogTitle>{tfNow("c2n.i030", "新建原生 C2 监听器")}</DialogTitle>
             <DialogDescription>
-              监听器在本机端口启动；base_url 是植入体实际回连的地址（反代/TLS 终止后的地址）。植入体上线后需人工审批。
+              {tfNow("c2n.i085", "监听器在本机端口启动；base_url 是植入体实际回连的地址（反代/TLS 终止后的地址）。植入体上线后需人工审批。")}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>任务 ID</Label>
-                <Input value={form.task_id} onChange={(e) => setForm({ ...form, task_id: e.target.value })} placeholder="必填" />
+                <Label>{tfNow("shell.i022", "任务 ID")}</Label>
+                <Input
+                  value={form.task_id}
+                  onChange={(e) => setForm({ ...form, task_id: e.target.value })}
+                  placeholder={tfNow("c2n.i031", "必填")}
+                />
               </div>
               <div className="space-y-1.5">
-                <Label>名称</Label>
-                <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="可空" />
+                <Label>{tfNow("tasks.table.name", "名称")}</Label>
+                <Input
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder={tfNow("c2n.i032", "可空")}
+                />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>绑定地址</Label>
+                <Label>{tfNow("c2n.i033", "绑定地址")}</Label>
                 <Input value={form.bind_host} onChange={(e) => setForm({ ...form, bind_host: e.target.value })} />
               </div>
               <div className="space-y-1.5">
-                <Label>端口</Label>
-                <Input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} placeholder="1024-65535" />
+                <Label>{tfNow("assets.i020", "端口")}</Label>
+                <Input
+                  value={form.port}
+                  onChange={(e) => setForm({ ...form, port: e.target.value })}
+                  placeholder="1024-65535"
+                />
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label>回连基地址（base_url）</Label>
+              <Label>{tfNow("c2n.i034", "回连基地址（base_url）")}</Label>
               <Input
                 value={form.base_url}
                 onChange={(e) => setForm({ ...form, base_url: e.target.value })}
@@ -562,10 +607,10 @@ export function C2NativeCard() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
-              取消
+              {tfNow("common.cancel", "取消")}
             </Button>
             <Button onClick={() => void create()} disabled={creating}>
-              {creating ? "创建中…" : "创建并启动"}
+              {creating ? tfNow("tasks.i010", "创建中…") : tfNow("c2n.i035", "创建并启动")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -574,15 +619,19 @@ export function C2NativeCard() {
       <Dialog open={!!payloadFor} onOpenChange={(o) => !o && setPayloadFor(null)}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>生成载荷 · {payloadFor?.name}</DialogTitle>
-            <DialogDescription>脚本含 bootstrap secret，只显示这一次；请立即投递或保存，不要粘贴到日志/聊天。</DialogDescription>
+            <DialogTitle>{tfNow("c2n.i086", "生成载荷 ·")} {payloadFor?.name}</DialogTitle>
+            <DialogDescription>
+              {tfNow("c2n.i036", "脚本含 bootstrap secret，只显示这一次；请立即投递或保存，不要粘贴到日志/聊天。")}
+            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1.5">
-              <Label>目标系统</Label>
+              <Label>{tfNow("c2n.i037", "目标系统")}</Label>
               <Select
                 value={payloadForm.os}
-                onValueChange={(v) => setPayloadForm({ ...payloadForm, os: v, format: v === "windows" ? "powershell" : "python" })}
+                onValueChange={(v) =>
+                  setPayloadForm({ ...payloadForm, os: v, format: v === "windows" ? "powershell" : "python" })
+                }
               >
                 <SelectTrigger className="w-32">
                   <SelectValue />
@@ -594,7 +643,7 @@ export function C2NativeCard() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>格式</Label>
+              <Label>{tfNow("c2n.i038", "格式")}</Label>
               <Select value={payloadForm.format} onValueChange={(v) => setPayloadForm({ ...payloadForm, format: v })}>
                 <SelectTrigger className="w-36">
                   <SelectValue />
@@ -606,7 +655,7 @@ export function C2NativeCard() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>有效期（分钟）</Label>
+              <Label>{tfNow("c2n.i039", "有效期（分钟）")}</Label>
               <Input
                 className="w-28"
                 value={payloadForm.ttl}
@@ -614,7 +663,7 @@ export function C2NativeCard() {
               />
             </div>
             <Button onClick={() => void generate()} disabled={payloadBusy}>
-              {payloadBusy ? "生成中…" : "生成"}
+              {payloadBusy ? tfNow("c2n.i040", "生成中…") : tfNow("c2n.i041", "生成")}
             </Button>
           </div>
           {script && (
@@ -623,9 +672,13 @@ export function C2NativeCard() {
               <div className="flex justify-end gap-2">
                 <Button
                   variant="outline"
-                  onClick={() => void navigator.clipboard.writeText(script).then(() => toast.success("已复制"))}
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(script)
+                      .then(() => toast.success(tfNow("common.copied", "已复制")))
+                  }
                 >
-                  <CopyIcon className="size-4" /> 复制
+                  <CopyIcon className="size-4" /> {tfNow("shell.i069", "复制")}
                 </Button>
                 <Button
                   variant="outline"
@@ -638,7 +691,7 @@ export function C2NativeCard() {
                     URL.revokeObjectURL(a.href);
                   }}
                 >
-                  <DownloadIcon className="size-4" /> 下载
+                  <DownloadIcon className="size-4" /> {tfNow("findings.i040", "下载")}
                 </Button>
               </div>
             </>

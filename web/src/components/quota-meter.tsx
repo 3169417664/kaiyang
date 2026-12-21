@@ -1,7 +1,8 @@
 "use client";
 
-import * as React from "react";
+import type * as React from "react";
 
+import { tfNow } from "@/lib/i18n/now";
 import { cn } from "@/lib/utils";
 
 /** 余量分档：>30% 正常、10–30% 偏紧、<10% 危险。 */
@@ -51,13 +52,12 @@ export function QuotaMeter({ label, remaining, detail, suffix, compact, classNam
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate text-muted-foreground text-xs">{label}</span>
         <span className={cn("shrink-0 font-semibold text-sm tabular-nums", TONE_TEXT[tone])}>
-          {pct}%
-          {suffix ? <span className="ml-1 font-normal text-muted-foreground text-xs">{suffix}</span> : null}
+          {pct}%{suffix ? <span className="ml-1 font-normal text-muted-foreground text-xs">{suffix}</span> : null}
         </span>
       </div>
       <div
         role="progressbar"
-        aria-label={`${label}剩余`}
+        aria-label={tfNow("shell.i096", "{label}剩余", { label: label })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
@@ -104,7 +104,7 @@ export function BalanceMeter({
       {pct !== null ? (
         <div
           role="progressbar"
-          aria-label={`${label}余额`}
+          aria-label={tfNow("shell.i097", "{label}余额", { label: label })}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={pct}

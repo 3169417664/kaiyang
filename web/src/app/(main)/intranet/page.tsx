@@ -4,6 +4,8 @@ import * as React from "react";
 
 import { ActivityIcon, PlusIcon, RefreshCwIcon, TerminalIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,24 +112,27 @@ export default function IntranetPage() {
   }
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">内网作战 · 会话</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="作战"
+        title="内网作战 · 会话"
+        description={
+          <>
             经授权立足点执行只读/受控命令；所有操作校验任务范围并留痕。
             <span className="ml-2 font-mono text-xs">
               alive {stats.alive} · dead {stats.dead} · unknown {stats.unknown}
             </span>
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <CreateSessionDialog onCreated={load} />
-          <Button variant="outline" onClick={load} disabled={loading}>
-            <RefreshCwIcon className="size-4" /> 刷新
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+        actions={
+          <>
+            <CreateSessionDialog onCreated={load} />
+            <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+              <RefreshCwIcon className="size-4" /> 刷新
+            </Button>
+          </>
+        }
+      />
 
       <Tabs defaultValue="sessions" className="space-y-4">
         <TabsList>

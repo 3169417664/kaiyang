@@ -10,6 +10,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -83,6 +84,13 @@ type Config struct {
 	// OpenAI 推理模型(o 系列/GPT-5)只认后者,收到 max_tokens 会直接报
 	// unsupported_parameter;而多数兼容网关只认前者,故不做自动推断,交由用户按端点选。
 	MaxTokensField string
+	// StripHistoryThinking 剥离请求历史里的 thinking 块（仅 anthropic 格式生效）。
+	// Anthropic 官方 API 在工具循环里要求回传 thinking 块;但 DeepSeek/Zen 网关等
+	// 第三方 anthropic 兼容端点既不要求也不使用它们——实测长会话里被重放的
+	// thinking 占输入 token 的 40% 以上（docs/能力对照实验-DVWA-2026-12-16.md）,
+	// 剥掉是纯收益。默认 false（保持官方协议语义）,由 profile/预设按端点开启。
+	StripHistoryThinking bool
+
 	// SessionHeaderKey,非空时,让每次 LLM 请求带上一个自定义 HTTP 头,头名为该值、
 	// 头值为【当前会话的 session id】(chat 会话=conv-<id>,worker=exp<x>-worker-i<intent>
 	// 等,见 WorkerSessionID)。用于某些按 session-id 头做提示缓存/粘性路由的网关。
@@ -136,13 +144,62 @@ const (
 	maxWindowK     = 1000 // cap at 1M tokens (user request)
 )
 
+// defaultWindowKForModel 按模型名给出压缩窗口的保守默认值；用户显式配置的
+// ContextWindowK 始终优先（内部版 v0.12.0 下放：按模型解析压缩窗口）。
+func defaultWindowKForModel(model string) int {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case m == "":
+		return defaultWindowK
+	case strings.Contains(m, "minimax"):
+		return 1000 // M3.1 原生 1M，压缩阈值 ~930K 是用户明确要求的
+	case strings.Contains(m, "deepseek"):
+		if strings.Contains(m, "v4") {
+			// Flash 档虽然标称 1M，但 agentic 长上下文下注意力/指令跟随明显
+			// 退化，且上游更容易 120s 超时（524）。压缩窗口封顶 256K，让
+			// AutoCompact 在 ~23 万 token 就介入；非 flash 的 V4 仍按 1M。
+			if strings.Contains(m, "flash") {
+				return 256
+			}
+			return 1000 // DeepSeek V4 非 flash 预设标注 1M
+		}
+		return 128
+	case strings.Contains(m, "claude"):
+		return 200
+	case strings.Contains(m, "gemini"):
+		return 1000 // Gemini 1.5/2.x 普遍 1M
+	case strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-4-turbo"), strings.Contains(m, "gpt-4-"):
+		return 128
+	case strings.Contains(m, "gpt-4.1"), strings.Contains(m, "gpt-5"):
+		return 400
+	case strings.Contains(m, "gpt"), strings.Contains(m, "o1"), strings.Contains(m, "o3"), strings.Contains(m, "o4"):
+		return 200
+	default:
+		return defaultWindowK
+	}
+}
+
+// isDeepSeekV4Flash 识别 DeepSeek V4 Flash 预设（agentic 长上下文退化档）。
+func isDeepSeekV4Flash(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.Contains(m, "deepseek") && strings.Contains(m, "v4") && strings.Contains(m, "flash")
+}
+
 // CompactionWindow returns the model context window in TOKENS for compaction
 // thresholds, resolved from the user-configured size (ContextWindowK). 0/unset →
-// a 200K default; otherwise clamped to [32K, 1M] so compaction stays effective.
+// a conservative per-model default (see defaultWindowKForModel); otherwise
+// clamped to [32K, 1M] so compaction stays effective.
 func (c Config) CompactionWindow() int {
 	k := c.ContextWindowK
 	if k <= 0 {
-		k = defaultWindowK
+		k = defaultWindowKForModel(c.Model)
+	}
+	// DeepSeek V4 Flash：即使配置里显式写了 1M（预设自动填的常见路径），
+	// agent 侧也封顶 256K。原因不是模型硬上限，而是 1M 窗口下 AutoCompact
+	// 要到 ~93 万 token 才触发，单意图实测能跑到几十万 token、上游 120s
+	// 超时（524）频发，推理质量反而下降。需要更长上下文时请换非 flash 模型。
+	if k > 256 && isDeepSeekV4Flash(c.Model) {
+		k = 256
 	}
 	if k < minWindowK {
 		k = minWindowK
@@ -380,7 +437,8 @@ func (c Config) Provider() string {
 // limiter lives on the single provider instance — so planner + all workers +
 // main agent (which share this provider) are bounded by one shared rate limit.
 func (c Config) NewProvider() (llm.Provider, error) {
-	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey, c.UserAgent)
+	client, err := quotaAwareHTTPClient(c.Proxy, c.SessionHeaderKey, c.UserAgent,
+		c.Format == llm.FormatAnthropic && c.StripHistoryThinking)
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +529,11 @@ type quotaAwareTransport struct {
 	// userAgent, when non-empty, replaces the request's User-Agent header. Empty
 	// keeps the SDK/Go default. See Config.UserAgent.
 	userAgent string
+	// stripHistoryThinking, when true, rewrites the anthropic request body to
+	// drop replayed thinking blocks from message history. Only wired for
+	// anthropic-format providers — OpenAI-family formats carry reasoning
+	// differently and are left untouched. See Config.StripHistoryThinking.
+	stripHistoryThinking bool
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -498,6 +561,16 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 		req.Header.Set("Accept", "application/json")
 	} else if !strings.Contains(acc, "application/json") {
 		req.Header.Set("Accept", acc+", application/json")
+	}
+
+	// History-thinking strip: rewrite the request body so replayed thinking
+	// blocks never leave the process. Applied before the capture snapshot, so
+	// the recorder shows exactly what the gateway receives. See
+	// Config.StripHistoryThinking for why this is opt-in.
+	if t.stripHistoryThinking {
+		if stripped, ok := stripHistoryThinkingBody(req); ok {
+			req = stripped
+		}
 	}
 	// When LLM recording is on, the Recorder puts a Capture on the context so the
 	// raw wire bodies can be persisted. This is the only layer that still sees
@@ -542,6 +615,122 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, nil
 }
 
+// stripHistoryThinkingBody rewrites the request so replayed thinking blocks are
+// dropped from message history. Returns the rewritten request (ok=true) or the
+// original (ok=false) when the body isn't a rewrite candidate — missing/unreadable
+// body, non-block content, or nothing stripped. norma builds bodies from a
+// *bytes.Reader, so replacing Body+GetBody+Content-Length is safe for the SDK's
+// retry paths (they rebuild via GetBody).
+func stripHistoryThinkingBody(req *http.Request) (*http.Request, bool) {
+	if req.GetBody == nil {
+		return req, false
+	}
+	rc, err := req.GetBody()
+	if err != nil {
+		return req, false
+	}
+	raw, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || len(raw) == 0 {
+		return req, false
+	}
+	stripped, changed, err := stripThinkingFromAnthropicBody(raw)
+	if err != nil || !changed {
+		return req, false
+	}
+	body := bytes.NewReader(stripped)
+	req.Body = io.NopCloser(body)
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(stripped)), nil
+	}
+	req.ContentLength = int64(len(stripped))
+	return req, true
+}
+
+// stripThinkingFromAnthropicBody removes type=="thinking" blocks from every
+// message in an anthropic /v1/messages body, then drops messages whose content
+// collapses to empty (a thinking-only assistant turn). tool_result pairing is
+// untouched: only assistant turns are ever removed, and a thinking-only turn by
+// definition carries no tool_use. Blocks are handled as raw JSON so text/
+// tool_use/tool_result fields survive byte-for-byte. Returns changed=false when
+// no thinking block existed, so untouched requests keep their original body.
+func stripThinkingFromAnthropicBody(raw []byte) ([]byte, bool, error) {
+	var probe struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	kept := make([]json.RawMessage, 0, len(probe.Messages))
+	for _, mraw := range probe.Messages {
+		var m struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if err := json.Unmarshal(mraw, &m); err != nil {
+			return nil, false, err
+		}
+		var blocks []json.RawMessage
+		if err := json.Unmarshal(m.Content, &blocks); err != nil {
+			kept = append(kept, mraw) // string content or unexpected shape — leave as-is
+			continue
+		}
+		inner := make([]json.RawMessage, 0, len(blocks))
+		for _, braw := range blocks {
+			var b struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(braw, &b); err != nil {
+				return nil, false, err
+			}
+			if b.Type == "thinking" {
+				changed = true
+				continue
+			}
+			inner = append(inner, braw)
+		}
+		if len(inner) == 0 {
+			changed = true
+			continue // thinking-only turn collapses away
+		}
+		if len(inner) == len(blocks) {
+			kept = append(kept, mraw) // untouched message keeps its exact bytes
+			continue
+		}
+		content, err := json.Marshal(inner)
+		if err != nil {
+			return nil, false, err
+		}
+		var generic map[string]json.RawMessage
+		if err := json.Unmarshal(mraw, &generic); err != nil {
+			return nil, false, err
+		}
+		generic["content"] = content
+		mout, err := json.Marshal(generic)
+		if err != nil {
+			return nil, false, err
+		}
+		kept = append(kept, mout)
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	var generic map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		return nil, false, err
+	}
+	msgs, err := json.Marshal(kept)
+	if err != nil {
+		return nil, false, err
+	}
+	generic["messages"] = msgs
+	out, err := json.Marshal(generic)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
 // requestBodySnapshot copies an outgoing request body without consuming it.
 // norma builds every model request from a *bytes.Reader, so net/http populates
 // GetBody and the copy has no effect on what gets sent.
@@ -561,7 +750,7 @@ func requestBodySnapshot(req *http.Request) string {
 	return string(b)
 }
 
-func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Client, error) {
+func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string, stripHistoryThinking bool) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	proxy = strings.TrimSpace(proxy)
 	if proxy == "" {
@@ -580,7 +769,7 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
-	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: sanitizeUserAgent(userAgent)}}, nil
+	return &http.Client{Transport: quotaAwareTransport{base: transport, sessionHeaderKey: strings.TrimSpace(sessionHeaderKey), userAgent: sanitizeUserAgent(userAgent), stripHistoryThinking: stripHistoryThinking}}, nil
 }
 
 // sanitizeUserAgent makes any user-supplied UA safe to send as a single HTTP
@@ -613,6 +802,14 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 		return
 	}
 	for i, a := range attempts {
+		// 成功响应体是 SSE 流，含模型思考/正式回答（可能还有用户目标内容）；
+		// 连接测试通过时只需要状态码与体积，正文不落服务端日志。
+		// （内部版 v0.12.68 取长，批四 #9。）
+		if a.Status >= 200 && a.Status < 300 {
+			log.Printf("[llm-test] %s / %s @ %s — 尝试 %d/%d HTTP %d（成功，响应 %d 字节，正文不落日志）",
+				c.Provider(), c.Model, c.BaseURL, i+1, len(attempts), a.Status, len(a.Body))
+			continue
+		}
 		log.Printf("[llm-test] %s / %s @ %s — 尝试 %d/%d HTTP %d\n响应体: %s",
 			c.Provider(), c.Model, c.BaseURL, i+1, len(attempts), a.Status, clipBody(a.Body))
 	}

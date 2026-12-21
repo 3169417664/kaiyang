@@ -5,6 +5,7 @@
 
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
+import { withBase } from "@/lib/base-path";
 import type { IntranetSession, IntranetSessionCommand, IntranetSessionList, PendingScope, TunnelView } from "@/lib/types";
 import type {
   ActiveFindingRetest,
@@ -16,6 +17,23 @@ import type {
   AgentDetail,
   AgentEffortOverrides,
   AgentLLMRoute,
+  AdminHardening,
+  AutopilotEvent,
+  EgressStatus,
+  KnowledgeEntry,
+  KnowledgeEntryInput,
+  KnowledgeFacets,
+  KnowledgeRetrievalStats,
+  LLMCheckResult,
+  LLMModelMeta,
+  LLMPreset,
+  LLMProbeResult,
+  LLMURLHint,
+  MFAStatus,
+  StatusBar,
+  TaskQuarantineRow,
+  TaskScopeViolation,
+  UpdateProxyTestResult,
   AgentPromptChain,
   VPSHost,
   VPSInput,
@@ -125,6 +143,7 @@ import type {
   AuthCheckResult,
   TaskAuthConfigInput,
   TaskArtifact,
+  TaskEgressResponse,
   TaskCredential,
   TaskCredentialCheck,
   TaskCredentialInput,
@@ -148,6 +167,7 @@ import type {
   TaskLLMResolutions,
   TaskNode,
   TaskScopeRow,
+  ScopeRow,
   TaskTemplate,
   TokenTotal,
   TokenUsage,
@@ -201,7 +221,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
     return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
   }
   const token = getToken();
-  const r = await fetch(`/api${path}`, {
+  const r = await fetch(withBase(`/api${path}`), {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
@@ -218,7 +238,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
       document.cookie = "kaiyang_token=; path=/; max-age=0";
       document.cookie = "pojun_token=; path=/; max-age=0";
       if (!window.location.pathname.startsWith("/login")) {
-        window.location.href = "/login";
+        window.location.href = withBase("/login");
       }
     }
     throw new Error("未授权");
@@ -232,7 +252,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
       // ignore
     }
     if (msg.includes("首次登录需先修改密码") && typeof window !== "undefined") {
-      window.location.href = "/force-change-password";
+      window.location.href = withBase("/force-change-password");
     }
   }
   if (!r.ok) {
@@ -302,7 +322,8 @@ export function sseUrl(path: string): string {
       : "");
   const token = getToken();
   const sep = path.includes("?") ? "&" : "?";
-  return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+  const target = withBase(path);
+  return token ? `${base}${target}${sep}token=${encodeURIComponent(token)}` : `${base}${target}`;
 }
 
 const get = <T>(p: string) => http<T>(p);
@@ -388,11 +409,22 @@ export const api = {
   tunnelProbe: (id: number, taskId: number) => post<{ tunnel_id: number; state: string }>(`/tunnels/${id}/probe?task_id=${taskId}`, {}),
   tunnelTeardown: (id: number, taskId: number) => post<{ ok: boolean }>(`/tunnels/${id}/teardown?task_id=${taskId}`, {}),
   version: () => get<{ service: string; version: string }>("/version"),
+  statusBar: () => get<StatusBar>("/system/statusbar"),
+  egressStatus: () => get<EgressStatus>(`/egress/status`),
 
   // ---- auth ----
   authStatus: () => get<{ initialized: boolean }>("/auth/status"),
   login: (username: string, password: string) =>
-    post<{ token: string; must_change_password?: boolean }>("/auth/login", { username, password }),
+    post<{
+      token?: string;
+      mfa_required?: boolean;
+      methods?: string[];
+      expires_in?: number;
+      must_change_password?: boolean;
+    }>("/auth/login", { username, password }),
+  // 登录第二阶段（TOTP）：凭挑战 Cookie + 验证码/恢复码换正式令牌。
+  mfaVerify: (payload: { code?: string; recovery_code?: string }) =>
+    post<{ token: string; must_change_password?: boolean }>("/auth/mfa/verify", payload),
   initPassword: (password: string, setupToken: string) =>
     http<{ token: string }>("/auth/init", {
       method: "POST",
@@ -569,6 +601,21 @@ export const api = {
     ),
   setTaskAutopilot: (id: string, enabled: boolean, resume: boolean) =>
     post<{ ok: boolean; autopilot: boolean; resumed: boolean; status: string }>(`/tasks/${id}/autopilot`, { enabled, resume }),
+  // 人工结束任务收口（manual_finish）：任务未达标时按 timeout 落库，不伪造 goal met。
+  finishTask: (id: string, reason = "") =>
+    post<{ ok: boolean; status: string }>(`/tasks/${encodeURIComponent(id)}/finish`, { reason }),
+  /** 自主推进事件时间线（按时间倒序，最多 200 条）。 */
+  taskAutopilotEvents: (id: string) => get<AutopilotEvent[]>(`/tasks/${id}/autopilot/events`).then(arr),
+  /** S1：任务范围审批。 */
+  approveTaskScope: (id: string, scopeId: number) => post<TaskScopeRow>(`/tasks/${id}/scope/${scopeId}/approve`, {}),
+  rejectTaskScope: (id: string, scopeId: number) => post<TaskScopeRow>(`/tasks/${id}/scope/${scopeId}/reject`, {}),
+  /** S1b：越界资产隔离区 */
+  taskEgress: (id: string) => get<TaskEgressResponse>(`/tasks/${encodeURIComponent(id)}/egress`),
+  taskQuarantine: (id: string) => get<{ quarantine: TaskQuarantineRow[] }>(`/tasks/${id}/quarantine`),
+  dismissTaskQuarantine: (id: string, qid: number) => del<{ ok: boolean }>(`/tasks/${id}/quarantine/${qid}`),
+  /** S2 闸 4：范围越界记账（最近记录 + 近 24 小时计数）。 */
+  taskScopeViolations: (id: string) =>
+    get<{ violations: TaskScopeViolation[]; count_24h: number }>(`/tasks/${id}/scope-violations`),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>
     post<{ items: BatchControlItem[] }>("/tasks/control/batch", { task_ids: taskIds, action }),
   taskArchives: (input?: { page?: number; size?: number; q?: string; state?: string }) => {
@@ -702,7 +749,7 @@ export const api = {
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
     const token = getToken();
-    const r = await fetch(`/api/workspace/upload?path=${encodeURIComponent(dir)}`, {
+    const r = await fetch(withBase(`/api/workspace/upload?path=${encodeURIComponent(dir)}`), {
       method: "POST",
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: fd,
@@ -716,7 +763,7 @@ export const api = {
       blob = new Blob([`（demo）${path} 的下载内容示例。`], { type: "text/plain" });
     } else {
       const token = getToken();
-      const r = await fetch(`/api/workspace/download?path=${encodeURIComponent(path)}`, {
+      const r = await fetch(withBase(`/api/workspace/download?path=${encodeURIComponent(path)}`), {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!r.ok) throw new Error(`下载失败: ${r.status}`);
@@ -763,7 +810,7 @@ export const api = {
       blob = new Blob(["（demo）资产导出示例"], { type: "text/csv;charset=utf-8" });
     } else {
       const token = getToken();
-      const r = await fetch(`/api/assets/export${qs ? `?${qs}` : ""}`, {
+      const r = await fetch(withBase(`/api/assets/export${qs ? `?${qs}` : ""}`), {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!r.ok) {
@@ -830,6 +877,9 @@ export const api = {
       reason,
       reset: true,
     }),
+  approveCompanyScope: (id: number, scopeId: number) => post<ScopeRow>(`/companies/${id}/scope/${scopeId}/approve`, {}),
+  rejectCompanyScope: (id: number, scopeId: number) => post<ScopeRow>(`/companies/${id}/scope/${scopeId}/reject`, {}),
+  reattributeCompanies: () => post<{ ok: boolean }>("/companies/reattribute"),
   deleteCompany: (id: number, deleteAssets = false) =>
     http<{ deleted: number; assets_deleted: number }>(`/companies/${id}`, {
       method: "DELETE",
@@ -871,7 +921,7 @@ export const api = {
       for (const [k, v] of findingFilterParams(opts.filters)) p.set(k, v);
     }
     const token = getToken();
-    const r = await fetch(`/api/exploration/findings/export?${p.toString()}`, {
+    const r = await fetch(withBase(`/api/exploration/findings/export?${p.toString()}`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(`export: ${r.status}`);
@@ -945,7 +995,7 @@ export const api = {
   ) => {
     const token = getToken();
     const response = await fetch(
-      `/api/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`,
+      withBase(`/api/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`),
       { headers: token ? { Authorization: `Bearer ${token}` } : {} },
     );
     if (!response.ok) {
@@ -1020,8 +1070,10 @@ export const api = {
   // 任务证据附件：列表 / 下载地址（图片直链同源带 cookie，可直接当 img src）。
   taskArtifacts: (taskId: string) =>
     get<{ artifacts: TaskArtifact[] }>(`/tasks/${taskId}/artifacts`).then((r) => arr(r.artifacts)),
-  artifactUrl: (taskId: string, artifactId: number) => `/api/tasks/${taskId}/artifacts/${artifactId}`,
-  artifactsExportUrl: (taskId: string) => `/api/tasks/${taskId}/artifacts/export`,
+  artifactUrl: (taskId: string, artifactId: number) => withBase(`/api/tasks/${taskId}/artifacts/${artifactId}`),
+  deleteTaskArtifact: (taskId: string, artifactId: number) =>
+    del<{ ok: boolean; freed_bytes: number }>(`/tasks/${taskId}/artifacts/${artifactId}`),
+  artifactsExportUrl: (taskId: string) => withBase(`/api/tasks/${taskId}/artifacts/export`),
   scanTaskArtifacts: (taskId: string) =>
     post<{ added: number; skipped: number; truncated: number }>(`/tasks/${taskId}/artifacts/scan`, {}),
   // 修改附件归属（v0.4.20）：finding_id=0 表示任务级。
@@ -1038,7 +1090,7 @@ export const api = {
   artifactDataPreview: (taskId: string, artifactId: number) =>
     get<DataPreviewPayload>(`/tasks/${encodeURIComponent(taskId)}/artifacts/${artifactId}/data-preview`),
   artifactPreviewUrl: (taskId: string, artifactId: number, page: number) =>
-    `/api/tasks/${taskId}/artifacts/${artifactId}/preview/${page}`,
+    withBase(`/api/tasks/${taskId}/artifacts/${artifactId}/preview/${page}`),
   regenerateArtifactPreview: (taskId: string, artifactId: number) =>
     post<{ state: string }>(`/tasks/${taskId}/artifacts/${artifactId}/preview`, {}),
   tokenDaily: (days = 30) => get<DailyTokenBucket[]>(`/tokens/daily?days=${days}`).then(arr),
@@ -1187,6 +1239,11 @@ export const api = {
   }) => put<{ ok: boolean }>(`/recon-keys`, patch),
   testReconKey: (provider: "fofa" | "hunter" | "quake") =>
     post<{ ok: boolean; message: string }>(`/recon-keys/test`, { provider }),
+  testFofa: (body: { base_url?: string; email?: string; key?: string; keys?: string }) =>
+    post<{ ok: boolean; error?: string; count?: number; endpoint?: string; http_status?: number }>(
+      "/mcp/fofa/test",
+      body,
+    ),
 
   // ---- VPS 跳板（SSH 私钥/口令平台托管，接口只回掩码）----
   vpsList: () => get<{ vps: VPSHost[] }>(`/vps`).then((r) => r.vps ?? []),
@@ -1214,7 +1271,7 @@ export const api = {
 
   // ---- 内置 HTTPS 与证书管理 ----
   tlsStatus: () => get<TLSStatusResp>(`/tls/status`),
-  saveTLSSettings: (patch: Partial<TLSSettings>) =>
+  saveTLSSettings: (patch: Partial<TLSSettings> & { reset_https_addr?: boolean }) =>
     put<{ ok: boolean; needs_restart: boolean; settings: TLSSettings }>(`/tls/settings`, patch),
   tlsImport: (certPEM: string, keyPEM: string) =>
     post<{ ok: boolean; cert: TLSCertInfo; needs_restart: boolean }>(`/tls/import`, {
@@ -1227,8 +1284,32 @@ export const api = {
     post<{ ok: boolean; running: boolean; needs_restart?: boolean }>(`/tls/acme`, cfg),
   tlsCancelACME: () => post<{ ok: boolean }>(`/tls/acme/cancel`, {}),
   tlsRestart: () => post<{ ok: boolean; restarting: boolean }>(`/tls/restart`, {}),
+  // ---- 管理面加固 / MFA ----
+  adminHardening: () => get<AdminHardening>(`/admin/hardening`),
+  saveAdminHardening: (patch: {
+    current_password: string;
+    path_prefix_enabled?: boolean;
+    path_prefix?: string;
+    host_allow_enabled?: boolean;
+    host_allowlist?: string;
+    confirm_exclude_current?: boolean;
+  }) =>
+    put<{ ok: boolean; settings: AdminHardening; current_host?: string; needs_restart: boolean }>(
+      `/admin/hardening`,
+      patch,
+    ),
+  mfaStatus: () => get<MFAStatus>(`/mfa/status`),
+  mfaSetup: (payload: { current_password: string; code?: string; recovery_code?: string }) =>
+    post<{ secret: string; otpauth_uri: string; qr_png_data_url: string }>(`/mfa/setup`, payload),
+  mfaEnable: (payload: { current_password: string; code: string }) =>
+    post<{ ok: boolean; recovery_codes: string[]; token: string }>(`/mfa/enable`, payload),
+  mfaDisable: (payload: { current_password: string; code?: string; recovery_code?: string }) =>
+    post<{ ok: boolean; token: string }>(`/mfa/disable`, payload),
+  mfaRegenerateRecovery: (payload: { current_password: string; code?: string; recovery_code?: string }) =>
+    post<{ ok: boolean; recovery_codes: string[] }>(`/mfa/recovery-codes/regenerate`, payload),
+  testUpdateProxy: (proxy: string) => post<UpdateProxyTestResult>(`/update/proxy-test`, { proxy }),
   downloadTLSCA: async () => {
-    const r = await fetch(`/api/tls/ca.pem`, { credentials: "same-origin" });
+    const r = await fetch(withBase(`/api/tls/ca.pem`), { credentials: "same-origin" });
     if (!r.ok) throw new Error(`下载 CA 失败: ${r.status}`);
     triggerBlobDownload(await r.blob(), "kaiyang-ca.pem");
   },
@@ -1238,6 +1319,8 @@ export const api = {
     web_search_proxy?: string;
     brave_search_api_key?: string;
     tavily_search_api_key?: string;
+    web_search_base_url?: string;
+    web_search_api_key?: string;
   }) => post<{ ok: boolean; error?: string; count?: number; backend?: string }>(`/settings/web-search/test`, patch),
 
   // ---- 漏洞 IM 推送 ----
@@ -1292,6 +1375,7 @@ export const api = {
     }>(`/proxypool/detect-local`, payload ?? {}),
   proxyPoolMihomoStatus: () =>
     get<{ ok: boolean; status: MihomoStatus; path: string }>(`/proxypool/mihomo`),
+  proxyPoolMihomoConfig: () => get<ProxyPoolSubscription>(`/proxypool/mihomo/config`),
   proxyPoolMihomoInstall: (payload?: {
     proxy?: string;
     url?: string;
@@ -1372,7 +1456,7 @@ export const api = {
     } else {
       const token = getToken();
       const qs = opts?.detail ? "?detail=1" : "";
-      const r = await fetch(`/api/diagnostics/export${qs}`, {
+      const r = await fetch(withBase(`/api/diagnostics/export${qs}`), {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (!r.ok) throw new Error(`诊断包导出失败: ${r.status}`);
@@ -1455,7 +1539,7 @@ export const api = {
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
     const token = getToken();
-    const r = await fetch(`/api/report${tq(task)}`, {
+    const r = await fetch(withBase(`/api/report${tq(task)}`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(`report: ${r.status}`);
@@ -1513,7 +1597,7 @@ export const api = {
     fd.append("file", file);
     fd.append("scope", scope); fd.append("task_id", String(taskId)); fd.append("category", category);
     const token = getToken();
-    const res = await fetch("/api/knowledge/upload", { method: "POST", body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const res = await fetch(withBase("/api/knowledge/upload"), { method: "POST", body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!res.ok) throw new Error(`upload: ${res.status}`);
     return (await res.json()) as KnowledgeDoc;
   },
@@ -1521,6 +1605,41 @@ export const api = {
     post<{ hits: KnowledgeHit[]; mode: string }>("/knowledge/search", { query, task_id: taskId, top_k: topK }),
   knowledgeConfig: () => get<KnowledgeConfig>("/knowledge/config"),
   saveKnowledgeConfig: (c: KnowledgeConfig) => put<{ ok: boolean }>("/knowledge/config", c),
+  // 知识库 v2 兼容接口（上游新增；KAIYANG 页面仍走 v1 docs 接口）。
+  knowledgeList: (params?: {
+    q?: string;
+    status?: string;
+    layer?: string;
+    origin?: string;
+    tag?: string;
+    product?: string;
+    vuln_class?: string;
+    min_quality?: number;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set("q", params.q);
+    if (params?.status) sp.set("status", params.status);
+    if (params?.layer) sp.set("layer", params.layer);
+    if (params?.origin) sp.set("origin", params.origin);
+    if (params?.tag) sp.set("tag", params.tag);
+    if (params?.product) sp.set("product", params.product);
+    if (params?.vuln_class) sp.set("vuln_class", params.vuln_class);
+    if (params?.min_quality !== undefined) sp.set("min_quality", String(params.min_quality));
+    sp.set("page", String(params?.page ?? 1));
+    sp.set("page_size", String(params?.page_size ?? 20));
+    return get<{ entries: KnowledgeEntry[]; total: number; page: number; page_size: number }>(`/knowledge?${sp}`);
+  },
+  createKnowledge: (input: KnowledgeEntryInput) => post<KnowledgeEntry>(`/knowledge`, input),
+  updateKnowledge: (id: number, input: KnowledgeEntryInput) => patch<KnowledgeEntry>(`/knowledge/${id}`, input),
+  deleteKnowledge: (id: number) => del<{ deleted?: boolean }>(`/knowledge/${id}`),
+  knowledgeStats: () => get<{ counts: Record<string, number> }>(`/knowledge/stats`).then((r) => r.counts),
+  knowledgeFacets: (status?: string) =>
+    get<{ facets: KnowledgeFacets }>(`/knowledge/facets${status ? `?status=${encodeURIComponent(status)}` : ""}`).then(
+      (r) => r.facets,
+    ),
+  knowledgeRetrievalStats: (days = 7) => get<KnowledgeRetrievalStats>(`/knowledge/retrieval-stats?days=${days}`),
 
   // ---- 交付报告（docx 管理）----
   reportSettings: () => get<ReportSettings>("/report-settings"),
@@ -1546,7 +1665,7 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     const token = getToken();
-    const res = await fetch("/api/report-assets/logo", {
+    const res = await fetch(withBase("/api/report-assets/logo"), {
       method: "POST", body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
@@ -1556,7 +1675,7 @@ export const api = {
     }
     return (await res.json()) as ReportAsset;
   },
-  reportAssetUrl: (file: string) => `/api/report-assets/${encodeURIComponent(file)}`,
+  reportAssetUrl: (file: string) => withBase(`/api/report-assets/${encodeURIComponent(file)}`),
 
   findingEnrichment: (id: number) =>
     get<{ enrichment: FindingEnrichment | null; reproduction: unknown }>(`/findings/${id}/enrichment`),
@@ -1569,7 +1688,7 @@ export const api = {
   // 任务总报告 Word 导出(浏览器侧触发下载;需带 JWT)
   downloadTaskDocx: async (task: string) => {
     const token = getToken();
-    const r = await fetch(`/api/report/export${tq(task)}`, {
+    const r = await fetch(withBase(`/api/report/export${tq(task)}`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(`docx: ${r.status}`);
@@ -1579,7 +1698,7 @@ export const api = {
   // 单漏洞 Word 导出
   downloadFindingDocx: async (id: number | string) => {
     const token = getToken();
-    const r = await fetch(`/api/findings/${id}/export`, {
+    const r = await fetch(withBase(`/api/findings/${id}/export`), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(`docx: ${r.status}`);
@@ -1608,7 +1727,7 @@ export const api = {
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
     const token = getToken();
-    const r = await fetch(`/api/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`, {
+    const r = await fetch(withBase(`/api/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`), {
       method: "POST",
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: fd,
@@ -1721,11 +1840,14 @@ export const api = {
     max_tokens_field?: string; // ""=max_tokens(默认) | "max_completion_tokens"（仅 openai 格式）
     session_header_key?: string; // 非空=每次请求带该 HTTP 头，头值=当前会话 session id；""=不发送
     user_agent?: string; // LLM 请求的 User-Agent；""=保持 SDK/Go 默认
+    strip_history_thinking?: boolean; // 剥离请求历史里的 thinking 块（仅 anthropic 格式）
     retry?: LLMRetryOverride; // 本配置的重试覆盖；各项留 0 = 跟随全局重试策略
+    preset_id?: string; // 厂商预置来源
     prompt?: string; // 独立提示词纯文本；""=清空
     prompt_mode?: string; // ""|prepend|append|replace；空=后端默认前置
     prompt_apply_inherited?: boolean; // 任务链/全局选中本配置时是否也注入
-  }) => post<{ id: number }>("/llm/profiles", p),
+    vision_mode?: "" | "on" | "off";
+  }) => post<{ id: number; base_url?: string; normalized?: boolean; note?: string }>("/llm/profiles", p),
   // Agent × LLM：读取/设置/清除该 Agent 对单个配置的思考强度覆盖。
   agentEffortOverrides: (key: string) =>
     get<AgentEffortOverrides>(`/agents/${encodeURIComponent(key)}/llm-effort-overrides`),
@@ -1766,6 +1888,58 @@ export const api = {
       proxy,
       profile_id,
       user_agent,
+    }),
+  llmPresets: () => get<{ presets: LLMPreset[] }>("/llm/presets"),
+  llmModelMeta: (model: string, format = "") =>
+    get<LLMModelMeta>(
+      `/llm/model-meta?model=${encodeURIComponent(model)}${format ? `&format=${encodeURIComponent(format)}` : ""}`,
+    ),
+  llmURLHint: (format: string, base_url: string, model = "") =>
+    post<LLMURLHint>("/llm/url-hint", { format, base_url, model }),
+  llmProbe: (
+    provider: string,
+    model: string,
+    base_url: string,
+    api_key: string,
+    proxy = "",
+    thinking_type = "",
+    reasoning_effort = "",
+    profile_id?: number,
+    streaming?: boolean,
+    session_header_key = "",
+    user_agent = "",
+    strip_history_thinking = false,
+  ) =>
+    post<LLMProbeResult>("/llm/probe", {
+      provider,
+      model,
+      base_url,
+      api_key,
+      proxy,
+      thinking_type,
+      reasoning_effort,
+      profile_id,
+      streaming,
+      session_header_key,
+      user_agent,
+      strip_history_thinking,
+    }),
+  llmCheck: (provider: string, base_url: string, api_key: string, proxy = "", profile_id?: number, user_agent = "") =>
+    post<LLMCheckResult>("/llm/check", {
+      provider,
+      base_url,
+      api_key,
+      proxy,
+      profile_id,
+      user_agent,
+    }),
+  llmVisionProbe: (profile_id: number) =>
+    post<{ ok: boolean; reply?: string; latency_ms?: number; error?: string; hint?: string }>("/llm/vision-probe", {
+      profile_id,
+    }),
+  setAgentEffortOverride: (key: string, profileId: number, effort: string) =>
+    put<void>(`/agents/${encodeURIComponent(key)}/llm-effort-overrides/${profileId}`, {
+      reasoning_effort: effort,
     }),
 
   // ---- agents ----
@@ -1946,7 +2120,7 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     const token = getToken();
-    const r = await fetch(`/api/skills/upload${overwrite ? "?overwrite=true" : ""}`, {
+    const r = await fetch(withBase(`/api/skills/upload${overwrite ? "?overwrite=true" : ""}`), {
       method: "POST",
       body: fd,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -2035,7 +2209,7 @@ export const api = {
   interceptGetToolConfig: async (): Promise<{ enabled_tools: string[] }> => {
     if (MOCK) return { enabled_tools: ["bash"] };
     const token = getToken();
-    const r = await fetch("/api/intercept/tool-config", {
+    const r = await fetch(withBase("/api/intercept/tool-config"), {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(await r.text());
@@ -2044,7 +2218,7 @@ export const api = {
   interceptSetToolConfig: async (enabledTools: string[]): Promise<void> => {
     if (MOCK) return;
     const token = getToken();
-    const r = await fetch("/api/intercept/tool-config", {
+    const r = await fetch(withBase("/api/intercept/tool-config"), {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
@@ -2180,7 +2354,7 @@ export const api = {
     post<{ build: PayloadBuildRow; result: PayloadBuildResult }>("/payload-lab/build", payload),
   payloadBuilds: (task_id?: number) =>
     get<{ builds: PayloadBuildRow[] }>(`/payload-lab/builds${task_id ? `?task_id=${task_id}` : ""}`).then((r) => ({ builds: arr(r.builds) })),
-  payloadDownloadUrl: (id: number) => `/api/payload-lab/builds/${id}/download`,
+  payloadDownloadUrl: (id: number) => withBase(`/api/payload-lab/builds/${id}/download`),
   payloadScan: (source: string) =>
     post<{ findings: { level: string; rule: string; message: string; line?: number }[]; clean: boolean }>("/payload-lab/scan", { source }),
 

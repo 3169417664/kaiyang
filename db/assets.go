@@ -89,11 +89,19 @@ type AssetStore struct {
 	db      *DB
 	company *CompanyStore
 	tx      *sql.Tx
+	// scopeAutoApprove 返回 scope_auto_approve 策略（off/covered/all）。nil = off，
+	// 即 S1 人工审批。server 装配时注入（读取设置表 + 环境变量覆盖）。
+	scopeAutoApprove func() string
 }
+
+// SetScopeAutoApprove wires the runtime policy provider on this instance.
+// Prefer DB.SetScopeAutoApprove: Assets() returns fresh instances, so the
+// DB-level provider is the one that reaches every store.
+func (s *AssetStore) SetScopeAutoApprove(fn func() string) { s.scopeAutoApprove = fn }
 
 // Assets returns the asset store.
 func (d *DB) Assets() *AssetStore {
-	return &AssetStore{db: d, company: d.Companies()}
+	return &AssetStore{db: d, company: d.Companies(), scopeAutoApprove: d.scopeAutoApprove}
 }
 
 // Companies returns the company store associated with this asset store.

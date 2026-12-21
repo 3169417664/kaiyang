@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import { type Tone, toneClasses, toneDot } from "@/lib/status";
 import { taskAssetTypeLabel } from "@/lib/task-assets";
 import type { Edge, ExploreKind, FindingAsset, NewAssetType, TaskNode } from "@/lib/types";
@@ -43,52 +44,52 @@ type KindMeta = { label: string; icon: LucideIcon; dot: string; chip: string };
 // 播报是流水视角(时间轴行),两边的信息密度和配色需求不同,各自演进更省事。
 const KIND_META: Record<string, KindMeta> = {
   begin: {
-    label: "起点",
+    label: tfNow("tasks.i031", "起点"),
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-muted-foreground",
+    chip: "bg-muted-foreground/15 text-muted-foreground",
   },
   task: {
-    label: "根任务",
+    label: tfNow("tasks.i032", "根任务"),
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-muted-foreground",
+    chip: "bg-muted-foreground/15 text-muted-foreground",
   },
   goal: {
-    label: "目标",
+    label: tfNow("tasks.table.goal", "目标"),
     icon: TargetIcon,
-    dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    dot: "bg-success",
+    chip: "bg-success/15 text-success",
   },
   intent: {
-    label: "意图",
+    label: tfNow("tasks.i033", "意图"),
     icon: CompassIcon,
-    dot: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    dot: "bg-info",
+    chip: "bg-info/15 text-info",
   },
   fact: {
-    label: "事实",
+    label: tfNow("tasks.i034", "事实"),
     icon: FlaskConicalIcon,
-    dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    dot: "bg-warning",
+    chip: "bg-warning/15 text-warning",
   },
   finding: {
-    label: "漏洞",
+    label: tfNow("tasks.table.findings", "漏洞"),
     icon: BugIcon,
-    dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+    dot: "bg-destructive",
+    chip: "bg-destructive/15 text-destructive",
   },
   hint: {
-    label: "提示",
+    label: tfNow("tasks.i035", "提示"),
     icon: LightbulbIcon,
-    dot: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+    dot: "bg-primary",
+    chip: "bg-primary/15 text-primary",
   },
   digest: {
-    label: "压缩",
+    label: tfNow("tasks.i036", "压缩"),
     icon: LayersIcon,
-    dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+    dot: "bg-info",
+    chip: "bg-info/15 text-info",
   },
 };
 
@@ -96,32 +97,32 @@ const KIND_META: Record<string, KindMeta> = {
 const FILTER_KINDS: ExploreKind[] = ["goal", "intent", "fact", "finding", "hint", "digest"];
 
 const REL_LABEL: Record<string, string> = {
-  spawns: "派生",
-  derived_from: "意图链",
-  yields: "产出",
-  proves: "证明",
-  covers: "压缩",
+  spawns: tfNow("tasks.i037", "派生"),
+  derived_from: tfNow("tasks.i038", "意图链"),
+  yields: tfNow("tasks.i039", "产出"),
+  proves: tfNow("tasks.i040", "证明"),
+  covers: tfNow("tasks.i036", "压缩"),
 };
 
 // goal / intent 的状态语义由全局 status 表提供(StatusBadge);其余类型的状态只在
 // 图和播报里出现,这里补一份。
 const STATE_META: Record<string, Record<string, { label: string; tone: Tone }>> = {
   fact: {
-    origin: { label: "起点", tone: "slate" },
-    confirmed: { label: "已确认", tone: "green" },
-    dismissed: { label: "已否定", tone: "slate" },
+    origin: { label: tfNow("tasks.i031", "起点"), tone: "slate" },
+    confirmed: { label: tfNow("status.finding.confirmed", "已确认"), tone: "green" },
+    dismissed: { label: tfNow("tasks.i041", "已否定"), tone: "slate" },
   },
   finding: {
-    confirmed: { label: "已确认", tone: "red" },
-    dismissed: { label: "已排除", tone: "slate" },
+    confirmed: { label: tfNow("status.finding.confirmed", "已确认"), tone: "red" },
+    dismissed: { label: tfNow("tasks.i042", "已排除"), tone: "slate" },
   },
   hint: {
-    active: { label: "待采纳", tone: "violet" },
-    consumed: { label: "已采纳", tone: "slate" },
+    active: { label: tfNow("tasks.i043", "待采纳"), tone: "violet" },
+    consumed: { label: tfNow("tasks.i044", "已采纳"), tone: "slate" },
   },
   digest: {
-    active: { label: "生效中", tone: "green" },
-    superseded: { label: "已替代", tone: "slate" },
+    active: { label: tfNow("tasks.i045", "生效中"), tone: "green" },
+    superseded: { label: tfNow("tasks.i046", "已替代"), tone: "slate" },
   },
 };
 
@@ -159,7 +160,7 @@ function summaryOf(n: TaskNode): string {
 }
 
 function prettyPayload(raw?: string): string {
-  if (!raw?.trim()) return "（无 payload）";
+  if (!raw?.trim()) return tfNow("tasks.i047", "（无 payload）");
   try {
     return JSON.stringify(JSON.parse(raw), null, 2);
   } catch {
@@ -170,10 +171,10 @@ function prettyPayload(raw?: string): string {
 function relTime(ts: number, now: number): string {
   if (!now || !ts) return "";
   const sec = Math.max(0, (now - ts) / 1000);
-  if (sec < 60) return "刚刚";
-  if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
-  if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`;
-  return `${Math.floor(sec / 86400)} 天前`;
+  if (sec < 60) return tfNow("tasks.i048", "刚刚");
+  if (sec < 3600) return tfNow("tasks.i049", "{sec} 分钟前", { sec: Math.floor(sec / 60) });
+  if (sec < 86400) return tfNow("tasks.i050", "{sec} 小时前", { sec: Math.floor(sec / 3600) });
+  return tfNow("tasks.i051", "{sec} 天前", { sec: Math.floor(sec / 86400) });
 }
 
 const dayFmt = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" });
@@ -215,7 +216,7 @@ function AssetList({ assets, dense = false }: { assets: FindingAsset[]; dense?: 
   if (assets.length === 0) return null;
   return (
     <div>
-      <div className="mb-1.5 font-medium text-muted-foreground text-xs">涉及资产 · {assets.length}</div>
+      <div className="mb-1.5 font-medium text-muted-foreground text-xs">{tfNow("tasks.i617", "涉及资产 ·")} {assets.length}</div>
       <ul className="flex flex-wrap gap-1.5">
         {assets.map((a) => {
           // 运行时 a.type 可能是标签表未覆盖的类型,退回原始字符串。转一层类型让回退不被判成多余。
@@ -258,11 +259,11 @@ function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsse
         )}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground text-xs">
-        <span>类型 {meta.label}</span>
-        <span>来源 {node.origin || "system"}</span>
+        <span>{tfNow("tasks.i071", "类型")} {meta.label}</span>
+        <span>{tfNow("shell.egress.sourcePrefix", "来源")} {node.origin || "system"}</span>
         <span>{Number.isNaN(ts) ? node.ts : new Date(ts).toLocaleString("zh-CN")}</span>
       </div>
-      <p className="line-clamp-4 break-words text-xs">{summary || "（无摘要）"}</p>
+      <p className="line-clamp-4 break-words text-xs">{summary || tfNow("fd.noSummary", "（无摘要）")}</p>
       <AssetList assets={assets} dense />
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border bg-muted/40 p-2 font-mono text-[11px]">
         {prettyPayload(node.payload)}
@@ -303,7 +304,9 @@ function RelatedList({
                       className="flex min-w-0 cursor-help items-center gap-2 text-left hover:underline"
                     >
                       <KindChip kind={viewKind(node)} />
-                      <span className="truncate">{summaryOf(node) || `节点 #${node.id}`}</span>
+                      <span className="truncate">
+                        {summaryOf(node) || tfNow("tasks.i052", "节点 #{id}", { id: node.id })}
+                      </span>
                     </button>
                   </HoverCardTrigger>
                   <HoverCardContent align="start" className="w-96">
@@ -311,7 +314,7 @@ function RelatedList({
                   </HoverCardContent>
                 </HoverCard>
               ) : (
-                <span className="text-muted-foreground">节点 #{row.id}</span>
+                <span className="text-muted-foreground">{tfNow("tasks.i618", "节点 #")}{row.id}</span>
               )}
             </li>
           );
@@ -358,7 +361,7 @@ function BroadcastRow({
         <span className="absolute inset-y-0 w-px bg-border" />
         <span
           className={cn(
-            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-white ring-4 ring-background",
+            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-primary-foreground ring-4 ring-background",
             meta.dot,
           )}
         >
@@ -386,12 +389,14 @@ function BroadcastRow({
               )}
               {fresh && (
                 <span className="rounded bg-primary px-1.5 py-0.5 font-semibold text-[10px] text-primary-foreground">
-                  新
+                  {tfNow("tasks.i619", "新")}
                 </span>
               )}
               <span className="ml-auto shrink-0 text-muted-foreground text-xs">{node.origin || "system"}</span>
             </div>
-            <p className={cn("mt-1 text-sm", !open && "line-clamp-2")}>{summary || `节点 #${node.id}`}</p>
+            <p className={cn("mt-1 text-sm", !open && "line-clamp-2")}>
+              {summary || tfNow("tasks.i052", "节点 #{id}", { id: node.id })}
+            </p>
           </div>
         </button>
 
@@ -399,23 +404,33 @@ function BroadcastRow({
           <div className="mt-2 ml-5 flex flex-col gap-3 rounded-md border bg-muted/30 p-3">
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
               <span>
-                节点 <code className="font-mono">#{node.id}</code>
+                {tfNow("prox.i070", "节点")} <code className="font-mono">#{node.id}</code>
               </span>
-              <span>类型 {meta.label}</span>
-              <span>来源 {node.origin || "system"}</span>
+              <span>{tfNow("tasks.i071", "类型")} {meta.label}</span>
+              <span>{tfNow("shell.egress.sourcePrefix", "来源")} {node.origin || "system"}</span>
               <span>{Number.isNaN(ts) ? node.ts : new Date(ts).toLocaleString("zh-CN")}</span>
             </div>
             {node.state === "deleted" && node.delete_reason && (
               <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs">
-                <span className="font-medium text-destructive">删除原因</span>
+                <span className="font-medium text-destructive">{tfNow("tasks.i053", "删除原因")}</span>
                 <span className="ml-2 break-words text-muted-foreground">{node.delete_reason}</span>
               </div>
             )}
             <AssetList assets={assets[node.id] ?? []} />
             {(upstream.length > 0 || downstream.length > 0) && (
               <div className="flex flex-col gap-3 sm:flex-row">
-                <RelatedList title="上游 · 由此而来" rows={upstream} refs={refs} assets={assets} />
-                <RelatedList title="下游 · 由此产生" rows={downstream} refs={refs} assets={assets} />
+                <RelatedList
+                  title={tfNow("tasks.i054", "上游 · 由此而来")}
+                  rows={upstream}
+                  refs={refs}
+                  assets={assets}
+                />
+                <RelatedList
+                  title={tfNow("tasks.i055", "下游 · 由此产生")}
+                  rows={downstream}
+                  refs={refs}
+                  assets={assets}
+                />
               </div>
             )}
             <div>
@@ -558,7 +573,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
   const groups: Array<{ day: string; rows: TaskNode[] }> = [];
   for (const node of items) {
     const ts = Date.parse(node.ts);
-    const day = Number.isNaN(ts) ? "未知日期" : dayFmt.format(ts);
+    const day = Number.isNaN(ts) ? tfNow("tasks.i056", "未知日期") : dayFmt.format(ts);
     const last = groups[groups.length - 1];
     if (last && last.day === day) last.rows.push(node);
     else groups.push({ day, rows: [node] });
@@ -573,9 +588,9 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           <Input
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
-            placeholder="搜索内容 / 来源 / 节点 id"
+            placeholder={tfNow("tasks.i057", "搜索内容 / 来源 / 节点 id")}
             className="h-8 pl-8"
-            aria-label="搜索播报"
+            aria-label={tfNow("tasks.i058", "搜索播报")}
           />
         </div>
         <div className="flex flex-wrap items-center gap-1">
@@ -607,7 +622,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
                 setPage(1);
               }}
             >
-              清除
+              {tfNow("tasks.i620", "清除")}
             </Button>
           )}
         </div>
@@ -620,20 +635,24 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
               setOrder((o) => (o === "desc" ? "asc" : "desc"));
               setPage(1);
             }}
-            aria-label={order === "desc" ? "当前最新在前，点击改为最早在前" : "当前最早在前，点击改为最新在前"}
+            aria-label={
+              order === "desc"
+                ? tfNow("tasks.i059", "当前最新在前，点击改为最早在前")
+                : tfNow("tasks.i060", "当前最早在前，点击改为最新在前")
+            }
           >
             {order === "desc" ? <ArrowDownIcon /> : <ArrowUpIcon />}
-            {order === "desc" ? "最新在前" : "最早在前"}
+            {order === "desc" ? tfNow("tasks.i061", "最新在前") : tfNow("tasks.i062", "最早在前")}
           </Button>
           <Button
             variant={live ? "outline" : "secondary"}
             size="sm"
             className="h-8"
             onClick={() => setLive((v) => !v)}
-            aria-label={live ? "暂停自动刷新" : "恢复自动刷新"}
+            aria-label={live ? tfNow("tasks.i063", "暂停自动刷新") : tfNow("tasks.i064", "恢复自动刷新")}
           >
             {live ? <PauseIcon /> : <PlayIcon />}
-            {live ? "自动刷新" : "已暂停"}
+            {live ? tfNow("tasks.i065", "自动刷新") : tfNow("tasks.paused", "已暂停")}
           </Button>
         </div>
       </div>
@@ -646,7 +665,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           className="flex w-full items-center justify-center gap-1.5 border-b bg-primary/10 py-1.5 font-medium text-primary text-xs hover:bg-primary/15"
         >
           <ArrowUpToLineIcon className="size-3.5" />
-          {pending > 99 ? "99+" : pending} 条新播报 · 回到最新
+          {pending > 99 ? "99+" : pending} {tfNow("tasks.i621", "条新播报 · 回到最新")}
         </button>
       )}
 
@@ -659,7 +678,9 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           </div>
         ) : items.length === 0 ? (
           <p className="py-10 text-center text-muted-foreground text-sm">
-            {query || kinds.length > 0 ? "没有符合条件的播报。" : "这个任务还没有产生探索节点。"}
+            {query || kinds.length > 0
+              ? tfNow("tasks.i066", "没有符合条件的播报。")
+              : tfNow("tasks.i067", "这个任务还没有产生探索节点。")}
           </p>
         ) : (
           groups.map((group) => (
@@ -696,7 +717,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             <SelectGroup>
               {PAGE_SIZES.map((n) => (
                 <SelectItem key={n} value={String(n)}>
-                  {n} / 页
+                  {n} {tfNow("traffic.perPage", "/ 页")}
                 </SelectItem>
               ))}
             </SelectGroup>
@@ -711,7 +732,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             size="icon-sm"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            aria-label="上一页"
+            aria-label={tfNow("shell.i023", "上一页")}
           >
             <ChevronLeftIcon />
           </Button>
@@ -723,7 +744,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             size="icon-sm"
             disabled={page >= pageCount}
             onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-            aria-label="下一页"
+            aria-label={tfNow("shell.i024", "下一页")}
           >
             <ChevronRightIcon />
           </Button>

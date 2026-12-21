@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -164,6 +165,7 @@ function downloadJSON(name: string, data: unknown) {
 }
 
 export function TopologyTab({ taskId, categoryName }: { taskId: string; categoryName?: string }) {
+  const confirm = useConfirm();
   const [data, setData] = React.useState<TopologyData>({ nodes: [], edges: [], groups: [], notes: [] });
   const [busy, setBusy] = React.useState(false);
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<TopoRFNode>([]);
@@ -174,7 +176,7 @@ export function TopologyTab({ taskId, categoryName }: { taskId: string; category
   const [noteDraft, setNoteDraft] = React.useState("");
   const [groupDraft, setGroupDraft] = React.useState({ name: "", color: DEFAULT_GROUP_COLOR });
   const fileRef = React.useRef<HTMLInputElement | null>(null);
-  const allowed = !categoryName || categoryName === "内网渗透";
+  const allowed = categoryName === "内网渗透";
 
   const load = React.useCallback(async () => {
     try {
@@ -327,7 +329,13 @@ export function TopologyTab({ taskId, categoryName }: { taskId: string; category
   }
 
   async function removeGroup(g: TopologyGroup) {
-    if (!window.confirm(`删除分组「${g.name}」？组内节点会保留，仅解除分组。`)) return;
+    const ok = await confirm({
+      title: `删除分组「${g.name}」？`,
+      description: "组内节点会保留，仅解除分组。",
+      confirmText: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteTopologyGroup(taskId, g.id);
       toast.success("分组已删除");
@@ -439,7 +447,7 @@ export function TopologyTab({ taskId, categoryName }: { taskId: string; category
       <Card>
         <CardHeader>
           <CardTitle>内网拓扑</CardTitle>
-          <CardDescription>拓扑画布仅对内网渗透分类的任务开放，当前任务分类为「{categoryName}」。</CardDescription>
+          <CardDescription>拓扑画布仅对内网渗透分类的任务开放，当前任务分类为「{categoryName || "未分类"}」。</CardDescription>
         </CardHeader>
       </Card>
     );
@@ -644,6 +652,7 @@ function NodeEditor({
   onDone: () => Promise<void> | void;
   onDeleted: () => void;
 }) {
+  const confirm = useConfirm();
   const [hostname, setHostname] = React.useState(node.hostname);
   const [label, setLabel] = React.useState(node.display_label);
   const [notes, setNotes] = React.useState(node.notes);
@@ -669,7 +678,13 @@ function NodeEditor({
   }
 
   async function remove() {
-    if (!window.confirm(`删除节点 ${node.ip}？关联连线会一并删除。`)) return;
+    const ok = await confirm({
+      title: `删除节点 ${node.ip}？`,
+      description: "关联连线会一并删除。",
+      confirmText: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteTopologyNode(taskId, node.ip);
       toast.success("节点已删除");

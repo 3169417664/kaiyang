@@ -44,6 +44,35 @@ func permissionForRequest(method, fullPath string) (string, bool) {
 		p = "/"
 	}
 
+	// 任务总览审计卡（GET /api/audit）与 /api/audit/logs 同口径：读权限即可。
+	if p == "/audit" {
+		return "log:read", true
+	}
+	// 运维维护/管理面路由显式映射（语义与未映射默认 admin-only 一致，避免依赖兜底）。
+	if p == "/gc" {
+		return "config:write", true
+	}
+	if strings.HasPrefix(p, "/admin/hardening") {
+		if method == http.MethodGet || method == http.MethodHead {
+			return "config:read", true
+		}
+		return "config:write", true
+	}
+	if strings.HasPrefix(p, "/mfa/") || p == "/mfa" {
+		if method == http.MethodGet || method == http.MethodHead {
+			return "config:read", true
+		}
+		return "config:write", true
+	}
+
+	// 顶部状态栏 / 出口状态横幅：登录后所有角色都可见（dashboard 读权限）。
+	if p == "/system/statusbar" {
+		return "dashboard:read", true
+	}
+	if p == "/egress/status" {
+		return "dashboard:read", true
+	}
+
 	// 身份与审计
 	switch {
 	case p == "/rbac/me":

@@ -2,6 +2,9 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -114,8 +117,8 @@ func TestBraveHTTPError(t *testing.T) {
 func TestUnwrapDDGHref(t *testing.T) {
 	cases := map[string]string{
 		"//duckduckgo.com/l/?uddg=https%3A%2F%2Fx.com%2Fy&rut=z": "https://x.com/y",
-		"https://plain.example/path":                            "https://plain.example/path",
-		"":                                                      "",
+		"https://plain.example/path":                             "https://plain.example/path",
+		"":                                                       "",
 	}
 	for in, want := range cases {
 		if got := unwrapDDGHref(in); got != want {
@@ -129,107 +132,165 @@ func TestUnwrapDDGHref(t *testing.T) {
 }
 
 func TestDeepSeekConfigValidation(t *testing.T) {
-	full := WebSearchConfig{Backend: "deepseek", DeepSeekBaseURL: "https://api.deepseek.com/anthropic", DeepSeekAPIKey: "k", DeepSeekModel: "deepseek-chat"}
+	full := WebSearchConfig{Backend: "deepseek", DeepSeekBaseURL: "https://api.deepseek.com/anthropic", DeepSeekAPIKey: "k"}
 	if _, err := NewWebSearch(full); err != nil {
-		t.Fatalf("fully configured deepseek backend should build: %v", err)
+		t.Fatalf("configured deepseek backend should build: %v", err)
 	}
-	for _, tc := range []struct {
-		name string
-		mut  func(*WebSearchConfig)
-	}{
-		{"missing key", func(c *WebSearchConfig) { c.DeepSeekAPIKey = "" }},
-		{"missing base url", func(c *WebSearchConfig) { c.DeepSeekBaseURL = "" }},
-		{"missing model", func(c *WebSearchConfig) { c.DeepSeekModel = "" }},
-	} {
-		cfg := full
-		tc.mut(&cfg)
-		if _, err := NewWebSearch(cfg); err == nil {
-			t.Fatalf("deepseek backend with %s should error", tc.name)
-		}
+	// The base URL defaults to the official root and the model is optional now
+	// that this backend calls the search API directly.
+	if _, err := NewWebSearch(WebSearchConfig{Backend: "deepseek", DeepSeekAPIKey: "k"}); err != nil {
+		t.Fatalf("deepseek backend with a key and default base should build: %v", err)
+	}
+	if _, err := NewWebSearch(WebSearchConfig{Backend: "deepseek", DeepSeekBaseURL: "https://api.deepseek.com"}); err == nil {
+		t.Fatal("deepseek backend without a key should error")
 	}
 }
 
-func TestDeepSeekMessagesURL(t *testing.T) {
-	want := "https://api.deepseek.com/anthropic/v1/messages"
-	for _, in := range []string{
-		"https://api.deepseek.com/anthropic",
-		"https://api.deepseek.com/anthropic/",
-		"https://api.deepseek.com/anthropic/v1",
-		"https://api.deepseek.com/anthropic/v1/messages",
-	} {
-		if got := deepseekMessagesURL(in); got != want {
-			t.Errorf("deepseekMessagesURL(%q) = %q, want %q", in, got, want)
+func TestDeepSeekSearchURL(t *testing.T) {
+	cases := map[string]string{
+		"https://api.deepseek.com":                       "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/":                      "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1":                    "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1/":                   "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1/tools":              "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1/tools/search":       "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1/chat/completions":   "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/v1/messages?x=1#frag":  "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/anthropic":             "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/anthropic/":            "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/anthropic/v1":          "https://api.deepseek.com/v1/tools/search",
+		"https://api.deepseek.com/anthropic/v1/messages": "https://api.deepseek.com/v1/tools/search",
+		"api.deepseek.com":                               "https://api.deepseek.com/v1/tools/search",
+		// Proxy path prefixes are preserved: only the API suffix is replaced.
+		"https://gw.example.com/ds":           "https://gw.example.com/ds/v1/tools/search",
+		"https://gw.example.com/ds/v1":        "https://gw.example.com/ds/v1/tools/search",
+		"https://gw.example.com/anthropic":    "https://gw.example.com/anthropic/v1/tools/search",
+		"https://gw.example.com/anthropic/v1": "https://gw.example.com/anthropic/v1/tools/search",
+	}
+	for in, want := range cases {
+		if got := deepseekSearchURL(in); got != want {
+			t.Errorf("deepseekSearchURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+	if got := deepseekSearchURL("  "); got != "https://api.deepseek.com/v1/tools/search" {
+		t.Errorf("empty base should default to the official root, got %q", got)
 	}
 }
 
-func TestParseDeepSeekStream(t *testing.T) {
-	// Mirrors a real DeepSeek stream: hits arrive whole inside content_block_start
-	// (never as deltas), an empty title needs a host fallback, the same URL can
-	// repeat across rounds, and a tool-side failure rides in the same array as
-	// the hits. Unknown fields ("caller") must not break decoding.
-	stream := `event: content_block_start
-data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"call_00","name":"web_search","input":{},"caller":{"type":"direct"}}}
+func TestDeepSeekSearchRequestAndParse(t *testing.T) {
+	var gotAuth, gotPath, gotMethod string
+	var gotBody struct {
+		Query       string `json:"query"`
+		Count       int    `json:"count"`
+		NeedContent bool   `json:"need_content"`
+	}
+	long := strings.Repeat("长", 1000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		gotMethod = r.Method
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"results":[
+			{"title":"First","url":"https://a.example/1","snippet":"short snippet"},
+			{"title":"Dup","url":"https://a.example/1","snippet":"dup"},
+			{"title":"No URL","url":""},
+			{"title":"","url":"https://b.example/2","summary":"summary text"},
+			{"title":"Long","url":"https://c.example/3","content":"`+long+`"},
+			{"title":"Beyond","url":"https://d.example/4"}
+		]}`)
+	}))
+	defer srv.Close()
 
-event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"x\"}"}}
-
-event: content_block_start
-data: {"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"call_00","content":[{"type":"web_search_result","title":"First","url":"https://a.example/1","encrypted_content":"zzz"},{"type":"web_search_result","title":"","url":"https://b.example/2"},{"type":"web_search_result","title":"Dup","url":"https://a.example/1"}]}}
-
-event: content_block_start
-data: {"type":"content_block_start","index":2,"content_block":{"type":"web_search_tool_result","tool_use_id":"call_01","content":[{"type":"web_search_tool_result_error","error_code":"max_uses_exceeded"}]}}
-
-event: content_block_start
-data: {"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}
-
-data: [DONE]
-
-`
-	got, err := parseDeepSeekStream(strings.NewReader(stream), 10)
+	prov, err := newSearchProvider(WebSearchConfig{
+		Backend:         "deepseek",
+		DeepSeekBaseURL: srv.URL + "/v1",
+		DeepSeekAPIKey:  "secret-key",
+	})
 	if err != nil {
-		t.Fatalf("parse: %v", err)
+		t.Fatalf("build provider: %v", err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("want 2 results (dup dropped, error item skipped), got %d: %+v", len(got), got)
+	got, err := prov.Search(context.Background(), "find me", 3)
+	if err != nil {
+		t.Fatalf("search: %v", err)
 	}
-	if got[0].Title != "First" || got[0].URL != "https://a.example/1" || got[0].Position != 1 {
+	if gotMethod != http.MethodPost || gotPath != "/v1/tools/search" {
+		t.Errorf("request = %s %s, want POST /v1/tools/search", gotMethod, gotPath)
+	}
+	if gotAuth != "Bearer secret-key" {
+		t.Errorf("Authorization = %q", gotAuth)
+	}
+	if gotBody.Query != "find me" || gotBody.Count != 3 || !gotBody.NeedContent {
+		t.Errorf("request body wrong: %+v", gotBody)
+	}
+	if len(got) != 3 {
+		t.Fatalf("want 3 results (dup/empty-URL/beyond-limit dropped), got %d: %+v", len(got), got)
+	}
+	if got[0].Title != "First" || got[0].Description != "short snippet" || got[0].Position != 1 {
 		t.Errorf("first result wrong: %+v", got[0])
 	}
-	// Empty title falls back to the host so the model still has a label.
-	if got[1].Title != "b.example" {
-		t.Errorf("empty title should fall back to host, got %q", got[1].Title)
+	// Empty title falls back to the host; summary is used when snippet is empty.
+	if got[1].Title != "b.example" || got[1].Description != "summary text" {
+		t.Errorf("second result wrong: %+v", got[1])
 	}
-	// DeepSeek only returns encrypted page content, so there is never a snippet.
-	if got[0].Description != "" {
-		t.Errorf("description should stay empty, got %q", got[0].Description)
+	// Page content is capped so one hit cannot flood later model turns.
+	if n := len([]rune(got[2].Description)); n != deepseekPerResultRunes {
+		t.Errorf("long description should be capped at %d runes, got %d", deepseekPerResultRunes, n)
 	}
 }
 
-func TestParseDeepSeekStreamLimitAndErrors(t *testing.T) {
-	hits := `{"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","content":[{"type":"web_search_result","title":"A","url":"https://a.example"},{"type":"web_search_result","title":"B","url":"https://b.example"},{"type":"web_search_result","title":"C","url":"https://c.example"}]}}`
-	got, err := parseDeepSeekStream(strings.NewReader("data: "+hits+"\n\n"), 2)
+func TestDeepSeekSearchHTTPAndAPIErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":{"message":"invalid api key"}}`)
+	}))
+	defer srv.Close()
+	prov, err := newSearchProvider(WebSearchConfig{Backend: "deepseek", DeepSeekBaseURL: srv.URL, DeepSeekAPIKey: "k"})
 	if err != nil {
-		t.Fatalf("parse: %v", err)
+		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("limit should cap results at 2, got %d", len(got))
-	}
-
-	// A failure with no usable hits must surface rather than look like "no results".
-	onlyErr := `data: {"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","content":[{"type":"web_search_tool_result_error","error_code":"max_uses_exceeded"}]}}`
-	if _, err := parseDeepSeekStream(strings.NewReader(onlyErr+"\n\n"), 5); err == nil {
-		t.Fatal("a result-less stream carrying an error_code should error")
+	if _, err := prov.Search(context.Background(), "q", 5); err == nil || !strings.Contains(err.Error(), "HTTP 401") || !strings.Contains(err.Error(), "invalid api key") {
+		t.Fatalf("HTTP error should carry status and body, got %v", err)
 	}
 
-	// Stream-level error frames propagate too.
-	streamErr := `data: {"type":"error","error":{"type":"overloaded_error","message":"boom"}}`
-	if _, err := parseDeepSeekStream(strings.NewReader(streamErr+"\n\n"), 5); err == nil {
-		t.Fatal("stream error frame should error")
+	if _, err := parseDeepSeekResults([]byte(`{"error":{"message":"quota exhausted"}}`), 5); err == nil || !strings.Contains(err.Error(), "quota exhausted") {
+		t.Fatalf("API error payload should surface, got %v", err)
 	}
+	if _, err := parseDeepSeekResults([]byte(`not json`), 5); err == nil {
+		t.Fatal("malformed payload should error")
+	}
+}
 
-	// An empty but well-formed stream is "no results", not a failure.
-	if res, err := parseDeepSeekStream(strings.NewReader("data: [DONE]\n\n"), 5); err != nil || len(res) != 0 {
-		t.Fatalf("empty stream should yield no results and no error, got %v / %v", res, err)
+func TestDeepSeekDescriptionBudget(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"results":[`)
+	for i := 0; i < 30; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"title":"r%d","url":"https://h%d.example/","content":"%s"}`, i, i, strings.Repeat("x", 1000))
+	}
+	b.WriteString(`]}`)
+	got, err := parseDeepSeekResults([]byte(b.String()), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 30 {
+		t.Fatalf("want 30 results, got %d", len(got))
+	}
+	total := 0
+	for _, r := range got {
+		total += len([]rune(r.Description))
+	}
+	if total > deepseekDescriptionBudget {
+		t.Fatalf("descriptions exceed global budget: %d > %d", total, deepseekDescriptionBudget)
+	}
+	if total != deepseekDescriptionBudget {
+		t.Fatalf("budget should be fully used, got %d", total)
+	}
+	if got[len(got)-1].Description != "" {
+		t.Fatalf("results past the budget should keep URL/title but drop description, got %q", got[len(got)-1].Description)
 	}
 }

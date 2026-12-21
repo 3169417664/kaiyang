@@ -4,6 +4,8 @@ import * as React from "react";
 
 import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,16 +29,15 @@ export default function CredentialsPage() {
   React.useEffect(() => { void load(); }, [load]);
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">内网凭据</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
-            仅展示 RFC1918 内网资产上的 discovered / verified 关系；secret 永不回显。
-          </p>
-        </div>
-        <Button variant="outline" onClick={load} disabled={loading}><RefreshCwIcon className="size-4" /> 刷新</Button>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="作战"
+        title="内网凭据"
+        description="仅展示 RFC1918 内网资产上的 discovered / verified 关系；secret 永不回显。"
+        actions={
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}><RefreshCwIcon className="size-4" /> 刷新</Button>
+        }
+      />
 
       <Card>
         <CardHeader><CardTitle>凭据关系</CardTitle><CardDescription>共 {total} 条。</CardDescription></CardHeader>

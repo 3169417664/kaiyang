@@ -52,7 +52,7 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		assertTailSuffix(t, got, "worker", opt)
 		keys := []string{"profile_prompt", "body", "skill_index", "traffic_tools", "egress_proxy",
 			"artifact_spec", "scanner_first", "tool_opsec", "skill_routing", "exec_face_worker",
-			"engagement_framing", "impact_verification", "foothold_fact",
+			"engagement_framing", "impact_verification", "untrusted_output", "honeypot_guard", "foothold_fact",
 			"kb_tools", "anti_trap", "operator_directive", "meta_rules", "host_tools"}
 		assertKeys(t, segs, keys)
 		if (hosttools.SummaryText() != "") != segByKey(segs, "host_tools").Present {
@@ -90,7 +90,7 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 			switch key {
 			case "pentest":
 				wantKeys = append(wantKeys, "engagement_framing", "impact_verification", "impact_orchestration", "src_report_annex",
-					"anti_trap")
+					"honeypot_guard", "anti_trap")
 			case "reporter":
 				wantKeys = append(wantKeys, "engagement_framing", "src_report_annex")
 			case "retester":

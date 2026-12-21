@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { tfNow } from "@/lib/i18n/now";
 
 // 根路由跳转到主工作台。注意：不能用服务端 redirect()——`next build` 静态导出
 // （NEXT_EXPORT=1）不支持它，redirect 会被丢弃、根路由被导出成 not-found 页
@@ -14,7 +15,7 @@ export default function Home() {
   }, [router]);
   return (
     <div className="flex h-dvh items-center justify-center text-muted-foreground">
-      正在进入工作台…
+      {tfNow("shell.i154", "正在进入工作台…")}
     </div>
   );
 }

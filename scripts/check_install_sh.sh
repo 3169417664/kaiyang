@@ -18,7 +18,7 @@ set -uo pipefail
 
 # MSYS（Git Bash）下 pwd 给的是 /d/... 形式，bash -n 与 grep 读不了；
 # 转成 Windows 绝对路径再交给子进程。
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -W 2>/dev/null || cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && (pwd -W 2>/dev/null || pwd))"
 TARGET="${1:-$SCRIPT_DIR/install.sh}"
 
 fail=0
@@ -43,14 +43,14 @@ check "curl 带 --retry-all-errors（SSL 中断也要重试）" \
   '
 
 # 2) 下载发行包失败必须 die，不能拖到解压才报错。
-#    判据要严：取发行包的那一行 curl 调用**所在的完整语句**（含 \ 续行）
+#    判据要严：取发行包的那一行 fetch_asset 调用**所在的完整语句**（含 \ 续行）
 #    必须带 || die。
 #    （之前写成「往下看 3 行里有 die」——那 3 行里正好有另一个 if 分支的
 #    die，判据会假阳性通过。测试自己写错比没测试更糟。）
 check "下载发行包失败即 die（不拖到解压才报错）" \
   bash -c '
     awk "
-      /releases\/download\/\\\$VERSION\/\\\$zip/ && !/SHA256SUMS/ { hit=1 }
+      /fetch_asset \"\\\$zip\"/ && !/SHA256SUMS/ { hit=1 }
       hit { printf \"%s\\n\", \$0 }
       hit && !/\\\\$/ { exit }
     " "'"$TARGET"'" | grep -q "|| die"
@@ -85,12 +85,12 @@ check "install.sh 启用 set -euo pipefail" \
 
 # 7) 数据库角色已存在时必须同步密码。
 #
-# 踩过的坑（2026-10-22 真实安装）：机器上残留旧的 pojun 角色时，脚本走
+# 踩过的坑（2026-10-22 真实安装）：机器上残留旧的 kaiyang 角色时，脚本走
 # 「已存在 → 跳过创建」分支，config.json 里写的却是**新生成**的密码 →
 # 服务起来就反复 SASL 认证失败退出，报错指不到真因。
 check "角色已存在时同步密码（ALTER ROLE）" \
   bash -c '
-    grep -v "^[[:space:]]*#" "'"$TARGET"'" | grep -q "ALTER ROLE pojun LOGIN PASSWORD"
+    grep -v "^[[:space:]]*#" "'"$TARGET"'" | grep -q "ALTER ROLE kaiyang LOGIN PASSWORD"
   '
 
 if [ "$fail" -gt 0 ]; then

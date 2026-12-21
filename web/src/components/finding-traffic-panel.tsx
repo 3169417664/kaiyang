@@ -25,13 +25,14 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { FindingTraffic, FindingTrafficBinding, TrafficEvidenceRole } from "@/lib/types";
 
 const ROLES: Record<TrafficEvidenceRole, string> = {
-  baseline: "正常对照",
-  proof: "漏洞证明",
-  verification: "补充验证",
-  supporting: "辅助证据",
+  baseline: tfNow("findings.i086", "正常对照"),
+  proof: tfNow("findings.i087", "漏洞证明"),
+  verification: tfNow("findings.i088", "补充验证"),
+  supporting: tfNow("findings.i089", "辅助证据"),
 };
 
 export function FindingTrafficPanel({
@@ -80,7 +81,7 @@ export function FindingTrafficPanel({
       setData(await action());
       setEditing(null);
       onChanged();
-      toast.success("流量证据已更新");
+      toast.success(tfNow("findings.i090", "流量证据已更新"));
     } catch (e) {
       toast.error((e as Error).message);
       setReload((n) => n + 1);
@@ -101,122 +102,126 @@ export function FindingTrafficPanel({
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>关联流量 {data ? `(${data.bindings.length})` : ""}</CardTitle>
+            <CardTitle>{tfNow("tasks.i465", "关联流量")} {data ? `(${data.bindings.length})` : ""}</CardTitle>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" disabled={!data} onClick={() => setOpen((o) => !o)}>
-                {open ? "收起" : "查看详细流量"}
+                {open ? tfNow("common.collapse", "收起") : tfNow("findings.i091", "查看详细流量")}
               </Button>
               {!readOnly ? (
                 <Button variant="outline" size="sm" disabled={!data || busy} onClick={() => setAdding(true)}>
                   <PlusIcon data-icon="inline-start" />
-                  绑定流量
+                  {tfNow("traffic.i039", "绑定流量")}
                 </Button>
               ) : (
-                <Badge variant="outline">继承证据 · 只读</Badge>
+                <Badge variant="outline">{tfNow("findings.i092", "继承证据 · 只读")}</Badge>
               )}
             </div>
           </div>
-          <CardDescription>按复现顺序组织请求与响应。清理原始流量后，已绑定证据仍然保留。</CardDescription>
+          <CardDescription>
+            {tfNow("findings.i093", "按复现顺序组织请求与响应。清理原始流量后，已绑定证据仍然保留。")}
+          </CardDescription>
         </CardHeader>
         {open && (
-        <CardContent className="flex flex-col gap-3">
-          {error ? (
-            <Alert variant="destructive">
-              <AlertDescription>
-                {error}
-                <Button variant="link" onClick={() => setReload((n) => n + 1)}>
-                  重试
-                </Button>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {!data ? (
-            <Skeleton className="h-28 w-full" />
-          ) : data.bindings.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>暂无关联流量</EmptyTitle>
-                <EmptyDescription>可绑定正常对照、漏洞证明和补充验证请求。</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            data.bindings.map((b, index) => (
-              <div key={b.id} className="flex min-w-0 flex-col gap-2 rounded-md border p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline">
-                    {index + 1}. {ROLES[b.role]}
-                  </Badge>
-                  <Badge variant="secondary">
-                    {b.snapshot.method} · {b.snapshot.status}
-                  </Badge>
-                  <span className="text-muted-foreground text-xs">证据 #{b.id}</span>
-                </div>
-                <Button
-                  variant="link"
-                  className="h-auto justify-start whitespace-normal p-0 text-left"
-                  onClick={() => setPreview(b.id)}
-                >
-                  <span className="break-all font-mono text-xs">{b.snapshot.url}</span>
-                </Button>
-                {b.note ? <p className="whitespace-pre-wrap text-sm">{b.note}</p> : null}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-muted-foreground text-xs">
-                    {new Date(b.snapshot.captured_at * 1000).toLocaleString("zh-CN")}
-                  </span>
-                  <div className="flex flex-wrap gap-1">
-                    <Button variant="outline" size="sm" onClick={() => setPreview(b.id)}>
-                      查看报文
-                    </Button>
-                    {!readOnly ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => {
-                            setEditing(b);
-                            setRole(b.role);
-                            setNote(b.note);
-                          }}
-                        >
-                          编辑说明
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`上移证据 ${b.id}`}
-                          disabled={busy || index === 0}
-                          onClick={() => move(index, -1)}
-                        >
-                          <ArrowUpIcon />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`下移证据 ${b.id}`}
-                          disabled={busy || index === data.bindings.length - 1}
-                          onClick={() => move(index, 1)}
-                        >
-                          <ArrowDownIcon />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() =>
-                            void mutate(() => api.removeFindingTraffic(findingId, b.id, data.version, contextTask))
-                          }
-                        >
-                          解除绑定
-                        </Button>
-                      </>
-                    ) : null}
+          <CardContent className="flex flex-col gap-3">
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>
+                  {error}
+                  <Button variant="link" onClick={() => setReload((n) => n + 1)}>
+                    {tfNow("common.retry", "重试")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {!data ? (
+              <Skeleton className="h-28 w-full" />
+            ) : data.bindings.length === 0 ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyTitle>{tfNow("findings.i094", "暂无关联流量")}</EmptyTitle>
+                  <EmptyDescription>
+                    {tfNow("findings.i095", "可绑定正常对照、漏洞证明和补充验证请求。")}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              data.bindings.map((b, index) => (
+                <div key={b.id} className="flex min-w-0 flex-col gap-2 rounded-md border p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">
+                      {index + 1}. {ROLES[b.role]}
+                    </Badge>
+                    <Badge variant="secondary">
+                      {b.snapshot.method} · {b.snapshot.status}
+                    </Badge>
+                    <span className="text-muted-foreground text-xs">{tfNow("traffic.i072", "证据 #")}{b.id}</span>
+                  </div>
+                  <Button
+                    variant="link"
+                    className="h-auto justify-start whitespace-normal p-0 text-left"
+                    onClick={() => setPreview(b.id)}
+                  >
+                    <span className="break-all font-mono text-xs">{b.snapshot.url}</span>
+                  </Button>
+                  {b.note ? <p className="whitespace-pre-wrap text-sm">{b.note}</p> : null}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground text-xs">
+                      {new Date(b.snapshot.captured_at * 1000).toLocaleString("zh-CN")}
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      <Button variant="outline" size="sm" onClick={() => setPreview(b.id)}>
+                        {tfNow("traffic.i073", "查看报文")}
+                      </Button>
+                      {!readOnly ? (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditing(b);
+                              setRole(b.role);
+                              setNote(b.note);
+                            }}
+                          >
+                            {tfNow("traffic.i074", "编辑说明")}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={tfNow("findings.i096", "上移证据 {id}", { id: b.id })}
+                            disabled={busy || index === 0}
+                            onClick={() => move(index, -1)}
+                          >
+                            <ArrowUpIcon />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={tfNow("findings.i097", "下移证据 {id}", { id: b.id })}
+                            disabled={busy || index === data.bindings.length - 1}
+                            onClick={() => move(index, 1)}
+                          >
+                            <ArrowDownIcon />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void mutate(() => api.removeFindingTraffic(findingId, b.id, data.version, contextTask))
+                            }
+                          >
+                            {tfNow("traffic.i075", "解除绑定")}
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
-          )}
-        </CardContent>
+              ))
+            )}
+          </CardContent>
         )}
       </Card>
       {adding && data ? (
@@ -245,12 +250,12 @@ export function FindingTrafficPanel({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>编辑流量证据</DialogTitle>
-            <DialogDescription>说明这组请求/响应如何支持漏洞结论。</DialogDescription>
+            <DialogTitle>{tfNow("findings.i098", "编辑流量证据")}</DialogTitle>
+            <DialogDescription>{tfNow("findings.i099", "说明这组请求/响应如何支持漏洞结论。")}</DialogDescription>
           </DialogHeader>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="evidence-role">用途</FieldLabel>
+              <FieldLabel htmlFor="evidence-role">{tfNow("he.colUsage", "用途")}</FieldLabel>
               <Select value={role} onValueChange={(v) => setRole(v as TrafficEvidenceRole)}>
                 <SelectTrigger id="evidence-role">
                   <SelectValue />
@@ -267,13 +272,13 @@ export function FindingTrafficPanel({
               </Select>
             </Field>
             <Field>
-              <FieldLabel htmlFor="evidence-note">证据说明</FieldLabel>
+              <FieldLabel htmlFor="evidence-note">{tfNow("findings.i100", "证据说明")}</FieldLabel>
               <Textarea id="evidence-note" value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
           </FieldGroup>
           <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={() => setEditing(null)}>
-              取消
+              {tfNow("common.cancel", "取消")}
             </Button>
             <Button
               disabled={busy || !editing || !data}
@@ -284,7 +289,7 @@ export function FindingTrafficPanel({
                   );
               }}
             >
-              保存说明
+              {tfNow("traffic.i076", "保存说明")}
             </Button>
           </DialogFooter>
         </DialogContent>

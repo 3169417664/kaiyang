@@ -43,12 +43,43 @@ func (r *Registry) List() []CoreTool {
 // Schemas renders the registry into provider-facing tool definitions, merging
 // each tool's extended Prompt into its description.
 func (r *Registry) Schemas() []llm.ToolSchema {
-	tools := r.List()
+	return r.SchemasExcept(nil)
+}
+
+// SchemasExcept filters before grouping service guidance so a hidden tool cannot
+// become the sole carrier of instructions for a visible tool.
+func (r *Registry) SchemasExcept(excluded []string) []llm.ToolSchema {
+	hidden := make(map[string]bool, len(excluded))
+	for _, name := range excluded {
+		hidden[name] = true
+	}
+	var tools []CoreTool
+	for _, t := range r.List() {
+		if !hidden[t.Name()] {
+			tools = append(tools, t)
+		}
+	}
+	return SchemasForTools(tools)
+}
+
+// SchemasForTools renders only the selected tools and groups MCP guidance once
+// per service and exact instruction text. Ordinary tool prompts stay unchanged.
+func SchemasForTools(tools []CoreTool) []llm.ToolSchema {
 	out := make([]llm.ToolSchema, 0, len(tools))
+	seen := make(map[string]string)
 	for _, t := range tools {
 		desc := t.Description()
 		if p := t.Prompt(); p != "" {
-			desc += "\n\n" + p
+			if isMCPServerPrompt(t.Name(), p) {
+				if owner, exists := seen[p]; exists {
+					desc += "\n\nUse the same MCP service instructions included with " + owner + "."
+				} else {
+					seen[p] = t.Name()
+					desc += "\n\n" + p
+				}
+			} else {
+				desc += "\n\n" + p
+			}
 		}
 		out = append(out, llm.ToolSchema{Name: t.Name(), Description: desc, InputSchema: t.InputSchema()})
 	}

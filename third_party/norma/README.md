@@ -61,6 +61,7 @@ Mutating tools (Write/Edit/Bash) prompt for approval unless `-yes` is set. Suppl
 
 - **Dual wire formats, one model.** Both adapters translate to/from a single Anthropic-style content-block model, so the loop and tools never change when you switch providers. Reasoning models' `reasoning_content` surfaces as thinking events.
 - **Host owns the prompt.** The SDK ships no preset system prompt — `Options.SystemPrompt` is yours. Coding / security-audit prompts live in `examples/`, not the core.
+- **MCP server guidance.** Optional initialization `instructions` are preserved in the server's tool context, including deferred discovery. Shared guidance is included once per selected group of tools; filtering does not remove guidance needed by remaining tools. It does not alter the host system prompt or grant tool permissions.
 - **Fail-closed tools.** New tools default to not-read-only, not-concurrency-safe, approval-required. Read-only tools opt in and become eligible for parallel execution.
 - **`iter.Seq2` streaming.** `Prompt` and `Query` are range-over-func iterators; cancellation is via `context.Context`.
 

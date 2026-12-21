@@ -1,7 +1,6 @@
 package tool
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,8 +34,9 @@ type searchProvider interface {
 type WebSearchConfig struct {
 	// Backend chooses the provider: "ddgs" (DuckDuckGo scrape, no key),
 	// "brave-free" (Brave Search API, needs BraveAPIKey), "tavily" (Tavily
-	// Search API, needs TavilyAPIKey), or "deepseek" (DeepSeek's server-side
-	// web search, needs DeepSeek*). Empty defaults to "ddgs".
+	// Search API, needs TavilyAPIKey), or "deepseek" (DeepSeek's native search
+	// API, needs DeepSeekAPIKey; DeepSeekBaseURL defaults to the official root).
+	// Empty defaults to "ddgs".
 	Backend string
 	// BraveAPIKey authenticates the "brave-free" backend. Required (and only
 	// used) when Backend == "brave-free".
@@ -44,13 +44,11 @@ type WebSearchConfig struct {
 	// TavilyAPIKey authenticates the "tavily" backend. Required (and only
 	// used) when Backend == "tavily".
 	TavilyAPIKey string
-	// DeepSeekBaseURL / DeepSeekAPIKey / DeepSeekModel configure the "deepseek"
-	// backend. That backend does NOT call a search API — DeepSeek has none.
-	// Search there only exists inside its Anthropic-compatible messages endpoint
-	// as the web_search_20250305 server tool, so this provider spends one model
-	// call per search. BaseURL must be the Anthropic-format root (the provider
-	// appends /v1/messages); the OpenAI-format endpoint rejects server tools
-	// outright ("unknown variant, expected `function`").
+	// DeepSeekBaseURL / DeepSeekAPIKey configure the "deepseek" backend. That
+	// backend calls DeepSeek's dedicated search API (POST /v1/tools/search) with
+	// a Bearer key — no model inference. BaseURL may be the root, a /v1 base, or
+	// an older Anthropic-format base; deepseekSearchURL normalizes all of them.
+	// DeepSeekModel is accepted for backward compatibility and ignored.
 	DeepSeekBaseURL string
 	DeepSeekAPIKey  string
 	DeepSeekModel   string
@@ -75,7 +73,7 @@ func NewWebSearch(cfg WebSearchConfig) (CoreTool, error) {
 	}
 	return Build(Spec{
 		Name:        "web_search",
-		Description: "Search the web and return a ranked list of results (title, URL, description) — metadata only, up to 5 by default. Use WebFetch to read the full content of a specific URL. This makes an external network request.",
+		Description: "Search the web and return a ranked list of results (title, URL, description), up to 5 by default. The description is a short excerpt, not the full page; use WebFetch to read a specific URL. This makes an external network request.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -128,14 +126,7 @@ func newSearchProvider(cfg WebSearchConfig) (searchProvider, error) {
 			return nil, fmt.Errorf("web_search: backend %q requires a DeepSeek API key", backend)
 		}
 		base := strings.TrimSpace(cfg.DeepSeekBaseURL)
-		if base == "" {
-			return nil, fmt.Errorf("web_search: backend %q requires the Anthropic-format base URL of the DeepSeek profile", backend)
-		}
-		model := strings.TrimSpace(cfg.DeepSeekModel)
-		if model == "" {
-			return nil, fmt.Errorf("web_search: backend %q requires a model name", backend)
-		}
-		return &deepseekProvider{apiKey: key, model: model, client: client, endpoint: deepseekMessagesURL(base)}, nil
+		return &deepseekProvider{apiKey: key, client: client, endpoint: deepseekSearchURL(base)}, nil
 	default:
 		return nil, fmt.Errorf("web_search: unknown backend %q (want \"ddgs\", \"brave-free\", \"tavily\", or \"deepseek\")", backend)
 	}
@@ -177,7 +168,7 @@ func webSearchRunner(prov searchProvider) func(context.Context, json.RawMessage,
 			limit = 20
 		}
 		// Hard wall-clock cap so a slow/rate-limited backend can't hang the agent
-		// loop. A backend that runs a model call per search (deepseek) declares a
+		// loop. A backend that may extract page content (deepseek) declares a
 		// longer cap of its own; plain HTTP backends keep the 30s default.
 		wall := 30 * time.Second
 		if tp, ok := prov.(interface{ Timeout() time.Duration }); ok {
@@ -433,70 +424,114 @@ func (p *tavilyProvider) Search(ctx context.Context, query string, limit int) ([
 	return out, nil
 }
 
-// ─── DeepSeek (server-side web search) ───────────────────────────────────────
-// Unlike every other backend here, DeepSeek exposes no search API to call. Its
-// search only exists inside the Anthropic-compatible messages endpoint as the
-// web_search_20250305 *server* tool: we declare the tool, DeepSeek's own model
-// decides to search, DeepSeek's servers run the search, and the hits come back
-// as web_search_tool_result blocks in the same response. So one search here
-// costs one model call, and the queries are chosen server-side rather than by
-// the caller (query below is a search *instruction*, not a literal term).
-//
-// Streaming is mandatory, not a preference: DeepSeek's non-streaming response
-// embeds raw newlines inside JSON string literals, which encoding/json rejects
-// with "invalid character '\n' in string literal". The SSE frames are clean.
+// ─── DeepSeek (native search API) ───────────────────────────────────────────
+// DeepSeek exposes a dedicated search endpoint (POST /v1/tools/search) that
+// returns ranked hits directly, so this backend is a plain HTTP call: no model
+// inference and no per-search tool loop. Bases written for the older
+// Anthropic-compatible messages endpoint are normalized to the same route.
 
-// deepseekMessagesURL normalizes a profile base URL to the messages endpoint,
-// tolerating bases written with or without the /v1 suffix.
-func deepseekMessagesURL(base string) string {
-	b := strings.TrimRight(strings.TrimSpace(base), "/")
-	switch {
-	case strings.HasSuffix(b, "/v1/messages"):
-		return b
-	case strings.HasSuffix(b, "/v1"):
-		return b + "/messages"
-	default:
-		return b + "/v1/messages"
+const (
+	deepseekOfficialBase = "https://api.deepseek.com"
+	deepseekSearchPath   = "/v1/tools/search"
+	// A response can carry page excerpts for every hit; read it fully but bound
+	// the buffer so a broken upstream cannot exhaust memory.
+	deepseekMaxBodyBytes = 8 << 20
+	// Keep the tool output concise: page excerpts belong in WebFetch, not in a
+	// search result list that is replayed into every later model turn.
+	deepseekPerResultRunes    = 600
+	deepseekDescriptionBudget = 12000
+	deepseekMaxResultCount    = 50
+)
+
+// deepseekSearchURL normalizes a configured base URL to the search endpoint.
+//
+// Accepted shapes (host and any proxy path prefix are preserved):
+//
+//	https://api.deepseek.com
+//	https://api.deepseek.com/
+//	https://api.deepseek.com/v1
+//	https://api.deepseek.com/v1/tools
+//	https://api.deepseek.com/v1/tools/search
+//	https://api.deepseek.com/v1/chat/completions
+//	https://api.deepseek.com/anthropic/v1/messages
+//
+// Query strings, fragments and trailing slashes are dropped. On the official
+// DeepSeek host the legacy "/anthropic" prefix is removed too, because the
+// search endpoint lives at the host root rather than under the Anthropic-compat
+// surface. A proxy prefix such as https://gw.example.com/ds is kept intact.
+func deepseekSearchURL(base string) string {
+	b := strings.TrimSpace(base)
+	if b == "" {
+		b = deepseekOfficialBase
 	}
+	if !strings.Contains(b, "://") {
+		b = "https://" + b
+	}
+	u, err := url.Parse(b)
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(b, "/") + deepseekSearchPath
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.User = nil
+
+	path := strings.TrimRight(u.Path, "/")
+	lower := strings.ToLower(path)
+	// Longest first: "/v1/tools/search" must win over "/v1".
+	for _, suffix := range []string{
+		"/v1/tools/search",
+		"/v1/chat/completions",
+		"/v1/messages",
+		"/tools/search",
+		"/v1/tools",
+		"/v1",
+	} {
+		if strings.HasSuffix(lower, suffix) {
+			path = path[:len(path)-len(suffix)]
+			break
+		}
+	}
+	if isOfficialDeepSeekHost(u.Hostname()) {
+		trimmed := strings.TrimRight(path, "/")
+		if strings.HasSuffix(strings.ToLower(trimmed), "/anthropic") {
+			trimmed = trimmed[:len(trimmed)-len("/anthropic")]
+		}
+		path = trimmed
+	}
+	u.Path = strings.TrimRight(path, "/") + deepseekSearchPath
+	return u.String()
+}
+
+// isOfficialDeepSeekHost reports whether host belongs to DeepSeek's own
+// domain. Only there is it safe to assume the documented root-level layout.
+func isOfficialDeepSeekHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "deepseek.com" || strings.HasSuffix(h, ".deepseek.com")
 }
 
 type deepseekProvider struct {
 	apiKey   string
-	model    string
 	client   *http.Client
 	endpoint string
 }
 
 func (p *deepseekProvider) Name() string { return "deepseek" }
 
-// Timeout overrides the runner's default cap: this backend runs a full model
-// inference (plus the server-side search) per call, so it needs far more room
-// than a plain search HTTP request.
-func (p *deepseekProvider) Timeout() time.Duration { return 120 * time.Second }
+// Timeout covers one search request; the endpoint can be slow when it decides
+// to extract page content.
+func (p *deepseekProvider) Timeout() time.Duration { return 60 * time.Second }
 
 func (p *deepseekProvider) Search(ctx context.Context, query string, limit int) ([]SearchResult, error) {
-	// One server-side search returns ~10 hits; allow a second round only when the
-	// caller asked for more than that. Capped so a runaway loop can't bill us.
-	maxUses := (limit + 9) / 10
-	if maxUses < 1 {
-		maxUses = 1
+	if limit <= 0 {
+		limit = 5
 	}
-	if maxUses > 3 {
-		maxUses = 3
+	if limit > deepseekMaxResultCount {
+		limit = deepseekMaxResultCount
 	}
 	body, err := json.Marshal(map[string]any{
-		"model":      p.model,
-		"max_tokens": 1024,
-		"stream":     true,
-		"messages": []any{map[string]any{
-			"role":    "user",
-			"content": "Search the web for: " + query + "\n\nUse the web_search tool. Do not answer from memory; reply with at most one short sentence once the search is done.",
-		}},
-		"tools": []any{map[string]any{
-			"type":     "web_search_20250305",
-			"name":     "web_search",
-			"max_uses": maxUses,
-		}},
+		"query":        query,
+		"count":        limit,
+		"need_content": true,
 	})
 	if err != nil {
 		return nil, err
@@ -506,104 +541,101 @@ func (p *deepseekProvider) Search(ctx context.Context, query string, limit int) 
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("x-api-key", p.apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+p.apiKey)
 
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, deepseekMaxBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("could not read DeepSeek search response: %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("DeepSeek search returned HTTP %d: %s", resp.StatusCode, truncate(strings.TrimSpace(string(raw)), 300))
 	}
-	return parseDeepSeekStream(resp.Body, limit)
+	return parseDeepSeekResults(raw, limit)
 }
 
-// parseDeepSeekStream pulls web_search_tool_result blocks out of the SSE stream.
-// Results arrive whole inside content_block_start (they are not deltas), so only
-// that frame matters; text/thinking deltas are skipped.
-func parseDeepSeekStream(r io.Reader, limit int) ([]SearchResult, error) {
-	sc := bufio.NewScanner(io.LimitReader(r, maxFetchBytes))
-	// A single result frame carries ~10 hits each with a multi-KB encrypted_content
-	// payload — observed at ~58KB, already past bufio's 64KB default ceiling.
-	sc.Buffer(make([]byte, 0, 64*1024), maxFetchBytes)
+// parseDeepSeekResults decodes the search API payload and applies output
+// hygiene: drop hits without a URL, collapse duplicate URLs, fall back to the
+// host for an empty title, and keep excerpts short and globally bounded.
+func parseDeepSeekResults(raw []byte, limit int) ([]SearchResult, error) {
+	var payload struct {
+		Results []struct {
+			Title    string `json:"title"`
+			URL      string `json:"url"`
+			Snippet  string `json:"snippet"`
+			Summary  string `json:"summary"`
+			Content  string `json:"content"`
+			SiteName string `json:"site_name"`
+		} `json:"results"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("could not decode DeepSeek search response: %w", err)
+	}
+	if payload.Error != nil && strings.TrimSpace(payload.Error.Message) != "" {
+		return nil, fmt.Errorf("DeepSeek search failed: %s", payload.Error.Message)
+	}
+	if limit <= 0 || limit > deepseekMaxResultCount {
+		limit = deepseekMaxResultCount
+	}
 
-	var out []SearchResult
-	var toolErr string
+	out := make([]SearchResult, 0, min(len(payload.Results), limit))
 	seen := map[string]bool{}
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, "data:") {
+	budget := deepseekDescriptionBudget
+	for _, r := range payload.Results {
+		if len(out) >= limit {
+			break
+		}
+		rawURL := strings.TrimSpace(r.URL)
+		if rawURL == "" {
 			continue
 		}
-		payload := strings.TrimSpace(line[len("data:"):])
-		if payload == "" || payload == "[DONE]" {
+		key := strings.TrimRight(rawURL, "/")
+		if seen[key] {
 			continue
 		}
-		var frame struct {
-			Type         string `json:"type"`
-			ContentBlock struct {
-				Type    string `json:"type"`
-				Content []struct {
-					Type      string `json:"type"`
-					Title     string `json:"title"`
-					URL       string `json:"url"`
-					ErrorCode string `json:"error_code"`
-				} `json:"content"`
-			} `json:"content_block"`
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
+		seen[key] = true
+
+		desc := truncateRunes(strings.TrimSpace(firstNonEmpty(r.Snippet, r.Summary, r.Content)), deepseekPerResultRunes)
+		if budget <= 0 {
+			desc = ""
+		} else if n := len([]rune(desc)); n > budget {
+			desc = string([]rune(desc)[:budget])
+			budget = 0
+		} else {
+			budget -= n
 		}
-		if err := json.Unmarshal([]byte(payload), &frame); err != nil {
-			continue // tolerate keep-alives and any frame shape we don't model
-		}
-		if frame.Type == "error" && frame.Error.Message != "" {
-			return nil, fmt.Errorf("DeepSeek search stream error: %s", frame.Error.Message)
-		}
-		if frame.Type != "content_block_start" || frame.ContentBlock.Type != "web_search_tool_result" {
-			continue
-		}
-		for _, hit := range frame.ContentBlock.Content {
-			// Failures ride in the same array as hits, e.g.
-			// {"type":"web_search_tool_result_error","error_code":"max_uses_exceeded"}.
-			if hit.ErrorCode != "" {
-				if toolErr == "" {
-					toolErr = hit.ErrorCode
-				}
-				continue
-			}
-			if hit.URL == "" || seen[hit.URL] {
-				continue
-			}
-			seen[hit.URL] = true
-			out = append(out, SearchResult{
-				Title: firstNonEmpty(hit.Title, hostOf(hit.URL)),
-				URL:   hit.URL,
-				// Description stays empty by design: DeepSeek returns page content
-				// only as encrypted_content, which is not readable here. Follow up
-				// with WebFetch when a snippet is needed.
-				Position: len(out) + 1,
-			})
-			if len(out) >= limit {
-				return out, nil
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("could not read DeepSeek search stream: %w", err)
-	}
-	// Only surface a tool-side failure when it cost us every result.
-	if len(out) == 0 && toolErr != "" {
-		return nil, fmt.Errorf("DeepSeek web search failed: %s", toolErr)
+		out = append(out, SearchResult{
+			Title:       firstNonEmpty(strings.TrimSpace(r.Title), strings.TrimSpace(r.SiteName), hostOf(rawURL)),
+			URL:         rawURL,
+			Description: desc,
+			Position:    len(out) + 1,
+		})
 	}
 	return out, nil
 }
 
 // ─── small helpers ───────────────────────────────────────────────────────────
+
+// truncateRunes caps s at max runes without a truncation marker: a search
+// excerpt should read as a snippet, not as a damaged document.
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
 
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {

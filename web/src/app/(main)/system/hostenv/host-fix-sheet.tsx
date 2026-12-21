@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { tfNow } from "@/lib/i18n/now";
 import type { Activity, HostFixState } from "@/lib/types";
 
 // HostFixSheet 是「AI 诊断修复」抽屉（issue #104）：全局 hostfix 会话 +
@@ -51,7 +52,7 @@ export function HostFixSheet({
         setRunning(r.running);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "环境修复会话加载失败");
+      toast.error(e instanceof Error ? e.message : tfNow("he.i001", "环境修复会话加载失败"));
     } finally {
       setLoading(false);
     }
@@ -78,7 +79,7 @@ export function HostFixSheet({
         setCursor(r.cursor);
         setRunning(true);
       })
-      .catch((e) => toast.error(e instanceof Error ? e.message : "发送修复请求失败"));
+      .catch((e) => toast.error(e instanceof Error ? e.message : tfNow("he.i002", "发送修复请求失败")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, convId, state?.first_message, items.length]);
 
@@ -110,7 +111,7 @@ export function HostFixSheet({
       setCursor(r.cursor);
       setRunning(true);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "发送失败");
+      toast.error(e instanceof Error ? e.message : tfNow("tasks.i338", "发送失败"));
     } finally {
       setSending(false);
     }
@@ -121,25 +122,23 @@ export function HostFixSheet({
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
         <SheetHeader className="border-b px-4 py-3">
           <SheetTitle className="flex items-center gap-2">
-            <WrenchIcon className="size-4" /> AI 环境修复
+            <WrenchIcon className="size-4" /> {tfNow("he.i056", "AI 环境修复")}
           </SheetTitle>
           <SheetDescription>
-            修复助手读取体检结果、分批安装缺失工具并确认结果；manual 类工具会给手工命令。安装走宿主助手（root），只装体检清单内的工具。
+            {tfNow("he.i057", "修复助手读取体检结果、分批安装缺失工具并确认结果；manual类工具会给手工命令。安装走宿主助手（root），只装体检清单内的工具。")}
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
-          <Badge variant="outline">
-            缺失可自动安装 {missingCount} 项
-          </Badge>
-          {state?.busy && <Badge variant="secondary">正在处理上一条…</Badge>}
+          <Badge variant="outline">{tfNow("he.i058", "缺失可自动安装")} {missingCount} {tfNow("common.items", "项")}</Badge>
+          {state?.busy && <Badge variant="secondary">{tfNow("he.i003", "正在处理上一条…")}</Badge>}
         </div>
 
         <ScrollArea className="min-h-0 flex-1">
           <div className="flex flex-col gap-2 px-4 py-3">
             {loading && (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                <Spinner /> 正在打开修复会话…
+                <Spinner /> {tfNow("he.i059", "正在打开修复会话…")}
               </div>
             )}
             {items.map((it) => (
@@ -160,7 +159,7 @@ export function HostFixSheet({
             ))}
             {running && (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                <Loader2Icon className="size-3 animate-spin" /> 修复助手正在处理…
+                <Loader2Icon className="size-3 animate-spin" /> {tfNow("he.i060", "修复助手正在处理…")}
               </div>
             )}
           </div>
@@ -176,15 +175,17 @@ export function HostFixSheet({
                 void send();
               }
             }}
-            placeholder="例如：先把侦察和 Web 打点类装齐；xx 工具刚才装失败了再试一次"
+            placeholder={tfNow("he.i004", "例如：先把侦察和 Web 打点类装齐；xx 工具刚才装失败了再试一次")}
             rows={3}
             className="resize-none"
           />
           <div className="mt-2 flex items-center justify-between">
-            <span className="text-muted-foreground text-xs">修复助手只有宿主环境三件工具，无法执行其他操作。</span>
+            <span className="text-muted-foreground text-xs">
+              {tfNow("he.i005", "修复助手只有宿主环境三件工具，无法执行其他操作。")}
+            </span>
             <Button size="sm" onClick={() => void send()} disabled={!text.trim() || sending || !convId}>
               {sending ? <Spinner data-icon="inline-start" /> : <SendIcon className="size-4" />}
-              发送
+              {tfNow("tasks.i609", "发送")}
             </Button>
           </div>
         </div>

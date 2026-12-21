@@ -18,6 +18,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { tfNow } from "@/lib/i18n/now";
 import type { FindingAssetKind, FindingAssetNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -34,14 +35,14 @@ const KIND_ICON: Record<FindingAssetKind, LucideIcon> = {
 };
 
 const KIND_LABEL: Record<FindingAssetKind, string> = {
-  company: "企业",
-  root_domain: "根域名",
-  subdomain: "子域名",
+  company: tfNow("assets.kind.company", "企业"),
+  root_domain: tfNow("dashboard.asset.rootDomain", "根域名"),
+  subdomain: tfNow("dashboard.asset.subdomain", "子域名"),
   ip: "IP",
-  app: "应用",
-  service: "服务",
-  endpoint: "接口",
-  none: "未关联",
+  app: tfNow("dashboard.asset.app", "应用"),
+  service: tfNow("dashboard.asset.service", "服务"),
+  endpoint: tfNow("assets.i001", "接口"),
+  none: tfNow("findings.i001", "未关联"),
 };
 
 // TreeNode 是节点数组组装出来的树。后端已按「同父下发现多的在前」排好序,
@@ -233,9 +234,9 @@ export function AssetTree({
     [isExpanded],
   );
 
-  let emptyHint = "当前筛选下没有关联到资产的发现。";
-  if (loading) emptyHint = "加载中…";
-  else if (searching) emptyHint = "没有匹配的资产。";
+  let emptyHint = tfNow("findings.i002", "当前筛选下没有关联到资产的发现。");
+  if (loading) emptyHint = tfNow("common.loading", "加载中…");
+  else if (searching) emptyHint = tfNow("findings.i003", "没有匹配的资产。");
 
   const rows: React.ReactNode[] = [];
   const pushRows = (list: TreeNode[]) => {
@@ -264,8 +265,8 @@ export function AssetTree({
             type="search"
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
-            placeholder="过滤资产"
-            aria-label="过滤资产"
+            placeholder={tfNow("findings.i004", "过滤资产")}
+            aria-label={tfNow("findings.i004", "过滤资产")}
           />
           <InputGroupAddon>
             <SearchIcon aria-hidden="true" />
@@ -278,8 +279,8 @@ export function AssetTree({
             className="size-8 shrink-0 text-muted-foreground"
             onClick={onRefresh}
             disabled={loading}
-            aria-label="刷新资产树"
-            title="刷新资产树"
+            aria-label={tfNow("findings.i005", "刷新资产树")}
+            title={tfNow("findings.i005", "刷新资产树")}
           >
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
           </Button>
@@ -294,7 +295,7 @@ export function AssetTree({
           selected === null ? "bg-accent font-medium" : "hover:bg-accent/50",
         )}
       >
-        <span>全部资产</span>
+        <span>{tfNow("findings.i006", "全部资产")}</span>
         <span className="text-muted-foreground text-xs tabular-nums">{findingTotal}</span>
       </button>
 
@@ -307,8 +308,8 @@ export function AssetTree({
 
       {truncated && (
         <p className="px-1 text-muted-foreground text-xs">
-          资产过多，已隐藏{(droppedKinds ?? []).map((k) => KIND_LABEL[k as FindingAssetKind] ?? k).join(" / ")}
-          层级（计数仍已计入上层）。用筛选或过滤框收窄可看到完整层级。
+          {tfNow("findings.i128", "资产过多，已隐藏")}{(droppedKinds ?? []).map((k) => KIND_LABEL[k as FindingAssetKind] ?? k).join(" / ")}
+          {tfNow("findings.i129", "层级（计数仍已计入上层）。用筛选或过滤框收窄可看到完整层级。")}
         </p>
       )}
     </div>
@@ -343,7 +344,7 @@ function AssetTreeRow({
           type="button"
           onClick={onToggle}
           className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-          aria-label={open ? "折叠" : "展开"}
+          aria-label={open ? tfNow("findings.i007", "折叠") : tfNow("findings.i008", "展开")}
           aria-expanded={open}
         >
           <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
@@ -362,16 +363,22 @@ function AssetTreeRow({
       </button>
       <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums">
         {node.critical > 0 && (
-          <span className="text-rose-600" title={`严重 ${node.critical}`}>
+          <span
+            className="text-destructive"
+            title={tfNow("findings.i009", "严重 {critical}", { critical: node.critical })}
+          >
             {node.critical}
           </span>
         )}
         {node.high > 0 && (
-          <span className="text-red-500" title={`高危 ${node.high}`}>
+          <span className="text-destructive" title={tfNow("findings.i010", "高危 {high}", { high: node.high })}>
             {node.high}
           </span>
         )}
-        <span className="text-muted-foreground" title={`共 ${node.total} 条发现`}>
+        <span
+          className="text-muted-foreground"
+          title={tfNow("findings.i011", "共 {total} 条发现", { total: node.total })}
+        >
           {node.total}
         </span>
       </span>

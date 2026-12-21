@@ -6,6 +6,7 @@ import type * as React from "react";
 import { TableHead } from "@/components/ui/table";
 import type { SortDirection } from "@/lib/sort-preference";
 import { cn } from "@/lib/utils";
+import { tfNow } from "@/lib/i18n/now";
 
 // SortableHead is a table header cell that toggles a column's sort on click.
 // It renders a neutral up/down glyph when inactive and a directional arrow when
@@ -32,8 +33,8 @@ export function SortableHead<Field extends string>({
   let ariaSort: React.AriaAttributes["aria-sort"] = "none";
   if (active) ariaSort = direction === "asc" ? "ascending" : "descending";
 
-  let actionLabel = `按${label}倒序排序`;
-  if (active) actionLabel = `${label}当前${direction === "asc" ? "正序" : "倒序"}，点击切换排序方向`;
+  let actionLabel = tfNow("tasks.i392", "按{label}倒序排序", {"label": label});
+  if (active) actionLabel = tfNow("tasks.i393", "{label}当前{asc}，点击切换排序方向", {"label": label, "asc": direction === "asc" ? tfNow("tasks.i090", "正序") : tfNow("tasks.i091", "倒序")});
 
   let icon = <ArrowUpDownIcon className="size-3.5 opacity-40 transition-opacity group-hover/sort:opacity-100" />;
   if (active) icon = direction === "asc" ? <ArrowUpIcon className="size-3.5" /> : <ArrowDownIcon className="size-3.5" />;

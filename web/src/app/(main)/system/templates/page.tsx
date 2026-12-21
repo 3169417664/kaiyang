@@ -4,6 +4,9 @@ import * as React from "react";
 
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,14 +22,17 @@ type Tpl = { id: number; name: string; nkey: string; body: string; builtin: bool
 
 export default function TemplatesPage() {
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div>
-        <h1 className="font-semibold text-xl">提示词模板</h1>
-        <p className="mt-1 text-muted-foreground text-sm">
-          planner / worker 的任务级模板库。四级回退：任务快照 &gt; 全局 Agent 覆盖 &gt; 本库默认 &gt; 内置默认。
-          模板正文支持 <code>{"{{.Goal}}"}</code>、<code>{"{{.DataDir}}"}</code>、<code>{"{{.Now}}"}</code>。
-        </p>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="知识库"
+        title="提示词模板"
+        description={
+          <>
+            planner / worker 的任务级模板库。四级回退：任务快照 &gt; 全局 Agent 覆盖 &gt; 本库默认 &gt; 内置默认。
+            模板正文支持 <code>{"{{.Goal}}"}</code>、<code>{"{{.DataDir}}"}</code>、<code>{"{{.Now}}"}</code>。
+          </>
+        }
+      />
       <Tabs defaultValue="planner">
         <TabsList>
           <TabsTrigger value="planner">Planner 模板</TabsTrigger>
@@ -44,6 +50,7 @@ export default function TemplatesPage() {
 }
 
 function TemplateList({ kind }: { kind: Kind }) {
+  const confirm = useConfirm();
   const [items, setItems] = React.useState<Tpl[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [editing, setEditing] = React.useState<Tpl | null>(null);
@@ -101,7 +108,13 @@ function TemplateList({ kind }: { kind: Kind }) {
                   )}
                   {!t.builtin && (
                     <Button size="sm" variant="ghost" className="text-destructive" onClick={async () => {
-                      if (!window.confirm(`删除模板 ${t.name}？`)) return;
+                      const ok = await confirm({
+                        title: `删除模板 ${t.name}？`,
+                        description: "删除后不可恢复；已使用此模板创建的任务不受影响。",
+                        confirmText: "删除",
+                        destructive: true,
+                      });
+                      if (!ok) return;
                       try {
                         await api.deletePromptTemplate(kind, t.id);
                         toast.success("已删除");

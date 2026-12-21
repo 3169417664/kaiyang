@@ -52,6 +52,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { api, sseUrl } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
 import { MOCK } from "@/lib/mock/enabled";
 import { isBtwCommand } from "@/lib/side-questions";
 import { taskAssetSourceLabel, taskAssetTypeLabel } from "@/lib/task-assets";
@@ -75,7 +77,7 @@ import { cn } from "@/lib/utils";
 // keeps the model id in its tooltip. Env-backed configs can arrive without a name,
 // so fall back to the model id rather than rendering an empty badge.
 function resolutionLabel(r: TaskLLMResolution): string {
-  return r.name || r.model || "未命名配置";
+  return r.name || r.model || tfNow("tasks.i255", "未命名配置");
 }
 
 // fmtBytes renders a human file size for attachment chips (mirrors transcript.tsx).
@@ -193,7 +195,8 @@ function wireSessionKey(taskId: string, key: string): string {
 // "plan"/"system" 在字面上完全相同，共用一套 store/守卫就会把上一个任务的
 // 会话显示到当前任务里。
 function sessionKeyOf(a: Activity, taskId: string): string {
-  if (a.worker === "system" || a.kind === "llm_switch" || a.kind === "llm_failover") return taskScopedKey(taskId, "system");
+  if (a.worker === "system" || a.kind === "llm_switch" || a.kind === "llm_failover")
+    return taskScopedKey(taskId, "system");
   if (a.worker === "mainagent") return taskScopedKey(taskId, `main:${a.main_seg ?? 0}`); // one key per conversation segment
   if (a.worker === "planner") return taskScopedKey(taskId, "plan");
   if (a.intent_id) return taskScopedKey(taskId, `intent:${a.intent_id}`);
@@ -217,19 +220,19 @@ function mergeBySeq(current: Activity[], incoming: Activity[]): Activity[] {
 function statusIcon(status: SessionStatus) {
   switch (status) {
     case "running": // 执行中
-      return <Loader2Icon className="size-3.5 animate-spin text-blue-500" />;
+      return <Loader2Icon className="size-3.5 animate-spin text-info" />;
     case "paused":
-      return <PauseIcon className="size-3.5 text-amber-500" />;
+      return <PauseIcon className="size-3.5 text-warning" />;
     case "pending": // 待领取(open intent)
       return <ClockIcon className="size-3.5 text-muted-foreground" />;
     case "done": // 完成
-      return <CircleCheckIcon className="size-3.5 text-emerald-500" />;
+      return <CircleCheckIcon className="size-3.5 text-success" />;
     case "stopped": // 取消/停止(被 planner 终止)
-      return <CircleSlashIcon className="size-3.5 text-amber-500" />;
+      return <CircleSlashIcon className="size-3.5 text-warning" />;
     case "blocked": // 出错
-      return <CircleXIcon className="size-3.5 text-red-500" />;
+      return <CircleXIcon className="size-3.5 text-destructive" />;
     case "exhausted": // 步数耗尽(撞 max_turns)
-      return <ZapOffIcon className="size-3.5 text-violet-500" />;
+      return <ZapOffIcon className="size-3.5 text-primary" />;
     case "deleted": // 用户假删除
       return <CircleSlashIcon className="size-3.5 text-muted-foreground" />;
   }
@@ -251,7 +254,10 @@ const TokenMetrics = React.forwardRef<
     labels?: "short" | "long";
   }
 >(({ input, cache, output, labels = "short", className, ...props }, ref) => {
-  const names = labels === "short" ? ["入", "缓", "出"] : ["input", "cache", "output"];
+  const names =
+    labels === "short"
+      ? [tfNow("tasks.i256", "入"), tfNow("tasks.i257", "缓"), tfNow("tasks.i258", "出")]
+      : ["input", "cache", "output"];
   const values = [input, cache, output];
   return (
     <span
@@ -283,10 +289,10 @@ function fmtDuration(ms: number): string {
 }
 
 const roleMeta = {
-  mainagent: { label: "主 Agent", icon: UserIcon },
-  planner: { label: "规划 Planner", icon: BrainIcon },
+  mainagent: { label: tfNow("tasks.i259", "主 Agent"), icon: UserIcon },
+  planner: { label: tfNow("tasks.i260", "规划 Planner"), icon: BrainIcon },
   worker: { label: "Workers", icon: RadioIcon },
-  system: { label: "系统审计", icon: HistoryIcon },
+  system: { label: tfNow("tasks.i261", "系统审计"), icon: HistoryIcon },
 } as const;
 
 // The main-agent session is the interactive entry point of this tab and has no
@@ -300,7 +306,8 @@ const mainSessionId = (seg: number) => `s-main-${seg}`;
 // mainSessionKey 的 key 带任务前缀（见 taskScopedKey）——任务 3 与任务 4 的
 // "main:0" 在字面上相同，不加前缀会互相串。
 const mainSessionKey = (taskId: string, seg: number) => taskScopedKey(taskId, `main:${seg}`);
-const mainSessionTitle = (seg: number) => `主 Agent · 会话 #${seg + 1}`;
+// title 只存段号（i18n：展示层用 sessionDisplayTitle 拼完整标题）
+const mainSessionTitle = (seg: number) => `${seg + 1}`;
 const MAIN_ID = mainSessionId(0);
 const MAIN_SESSION: Session = {
   id: MAIN_ID,
@@ -320,7 +327,7 @@ const PLANNER_ID = "s-planner";
 const PLANNER_SESSION: Session = {
   id: PLANNER_ID,
   role: "planner",
-  title: "规划 Planner · 态势研判",
+  title: tfNow("tasks.i262", "规划 Planner · 态势研判"),
   status: "running",
   live: true,
   last_activity: "",
@@ -333,7 +340,7 @@ const SYSTEM_ID = "s-system";
 const SYSTEM_SESSION: Session = {
   id: SYSTEM_ID,
   role: "system",
-  title: "系统事件 · LLM 故障转移",
+  title: tfNow("tasks.i263", "系统事件 · LLM 故障转移"),
   status: "done",
   live: false,
   last_activity: "",
@@ -414,7 +421,7 @@ function SessionItem({
   ) : s.role === "worker" ? (
     statusIcon(s.status)
   ) : s.live ? (
-    <Loader2Icon className="size-3.5 animate-spin text-blue-500" />
+    <Loader2Icon className="size-3.5 animate-spin text-info" />
   ) : null;
 
   const cancellable =
@@ -443,7 +450,7 @@ function SessionItem({
         )}
         {s.inherited && s.source_task_id && (
           <Badge variant="outline" className="shrink-0">
-            来源 #{s.source_task_id}
+            {tfNow("tasks.i622", "来源 #")}{s.source_task_id}
           </Badge>
         )}
         <span
@@ -453,19 +460,19 @@ function SessionItem({
         </span>
         {deleted && (
           <Badge variant="outline" className="shrink-0 border-destructive/40 text-destructive">
-            已删除
+            {tfNow("status.intent.deleted", "已删除")}
           </Badge>
         )}
-        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-amber-500" />}
+        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-warning" />}
         {!active && unread ? (
-          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-blue-500/15 px-1 font-medium text-[10px] text-blue-600 tabular-nums dark:text-blue-400">
+          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-info/15 px-1 font-medium text-[10px] text-info tabular-nums">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}
         {s.live && (
-          <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 font-medium text-[10px] text-blue-600 dark:text-blue-400">
-            <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-            实时
+          <span className="inline-flex items-center gap-1 rounded bg-info/15 px-1.5 py-0.5 font-medium text-[10px] text-info">
+            <span className="size-1 animate-pulse rounded-full bg-info" />
+            {tfNow("sessions.live", "实时")}
           </span>
         )}
       </button>
@@ -477,8 +484,8 @@ function SessionItem({
             size="icon-xs"
             onClick={onCancel}
             disabled={controlling}
-            title="删除该意图（需填写原因，可选假删除/真删除）"
-            aria-label="删除该意图（需填写原因，可选假删除/真删除）"
+            title={tfNow("tasks.i264", "删除该意图（需填写原因，可选假删除/真删除）")}
+            aria-label={tfNow("tasks.i264", "删除该意图（需填写原因，可选假删除/真删除）")}
             className="text-destructive hover:text-destructive"
           >
             <Trash2Icon />
@@ -508,7 +515,7 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <Badge variant="outline" className="max-w-60 shrink-0 font-normal" title={firstRawLabel}>
-          <span className="truncate">当前资产：{firstLabel}</span>
+          <span className="truncate">{tfNow("tasks.i689", "当前资产：")}{firstLabel}</span>
           {displayAssets.length > 1 && <span className="shrink-0 tabular-nums">+{displayAssets.length - 1}</span>}
         </Badge>
       </TooltipTrigger>
@@ -519,7 +526,9 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
               <div className="break-all font-mono text-xs">{asset.label.trim() || `#${asset.asset_id}`}</div>
               <div className="mt-0.5 text-muted-foreground text-xs">
                 {taskAssetTypeLabel(asset.type)} · {taskAssetSourceLabel(asset.source)}
-                {asset.inherited ? ` · 来源任务 #${asset.source_task_id}` : ""}
+                {asset.inherited
+                  ? tfNow("tasks.i265", " · 来源任务 #{sourceTaskId}", { sourceTaskId: asset.source_task_id })
+                  : ""}
               </div>
               <div className="mt-0.5 text-xs [overflow-wrap:anywhere]">{asset.source_summary}</div>
             </div>
@@ -531,6 +540,7 @@ function WorkerAssetBadge({ assets }: { assets: IntentAsset[] }) {
 }
 
 export function SessionsTab({ taskId }: { taskId: string }) {
+  const { t, tf } = useT();
   const approvalFocus = useApprovalFocus({ taskId });
   const [selectedSessionId, setActiveId] = React.useState(MAIN_ID);
   const focusSession = React.useMemo<Session | undefined>(() => {
@@ -608,7 +618,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       const r = await api.chatUpload("task", taskId, Array.from(files));
       setAttachments((prev) => [...prev, ...r.attachments]);
     } catch (e) {
-      toast.error(`上传失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i009", "上传失败：{message}", { message: (e as Error).message }));
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -631,7 +641,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       setListOpen(false);
       setInput("");
     } catch (e) {
-      toast.error(`新建会话失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i266", "新建会话失败：{message}", { message: (e as Error).message }));
     } finally {
       setCreatingMain(false);
       setConfirmNewMain(false);
@@ -651,7 +661,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
     async (session: Session, action: "pause" | "resume" | "cancel", reason?: string, mode?: "soft" | "hard") => {
       if (!session.intent_id || session.inherited || controllingIntent) return;
       if (action === "cancel" && !reason?.trim()) {
-        toast.error("请填写删除原因");
+        toast.error(tfNow("tasks.i267", "请填写删除原因"));
         return;
       }
       setControllingIntent(session.intent_id);
@@ -659,25 +669,42 @@ export function SessionsTab({ taskId }: { taskId: string }) {
         const res = await api.controlIntent(taskId, session.intent_id, action, reason, mode);
         if (action === "pause") {
           patchIntentState(session.intent_id, "paused");
-          toast.success(`Worker #${session.intent_id} 已暂停`);
+          toast.success(tfNow("tasks.i268", "Worker #{intentId} 已暂停", { intentId: session.intent_id }));
         } else if (action === "resume") {
           patchIntentState(session.intent_id, "open");
-          toast.success(`Worker #${session.intent_id} 已恢复，等待重新领取`);
+          toast.success(
+            tfNow("tasks.i269", "Worker #{intentId} 已恢复，等待重新领取", { intentId: session.intent_id }),
+          );
         } else if (mode === "hard") {
           // 真删除:意图及独占下游已物理移除,从列表剔除该行。
           patchIntentState(session.intent_id);
           const d = res.deleted;
-          const extra = d ? `（含 ${d.intents} 意图 / ${d.facts} 事实 / ${d.findings} 漏洞）` : "";
-          toast.success(`Worker #${session.intent_id} 及其独占下游已彻底删除${extra}`);
+          const extra = d
+            ? tfNow("tasks.i270", "（含 {intents} 意图 / {facts} 事实 / {findings} 漏洞）", {
+                intents: d.intents,
+                facts: d.facts,
+                findings: d.findings,
+              })
+            : "";
+          toast.success(
+            tfNow("tasks.i271", "Worker #{intentId} 及其独占下游已彻底删除{extra}", {
+              intentId: session.intent_id,
+              extra: extra,
+            }),
+          );
           setCancelReason("");
         } else {
           // 假删除:意图置 deleted、记录删除原因,保留节点与产出。
           patchIntentState(session.intent_id, "deleted");
-          toast.success(`Worker #${session.intent_id} 已删除（原因已记录，规划者将据此重新规划）`);
+          toast.success(
+            tfNow("tasks.i272", "Worker #{intentId} 已删除（原因已记录，规划者将据此重新规划）", {
+              intentId: session.intent_id,
+            }),
+          );
           setCancelReason("");
         }
       } catch (error) {
-        toast.error(`Worker 操作失败：${(error as Error).message}`);
+        toast.error(tfNow("tasks.i273", "Worker 操作失败：{message}", { message: (error as Error).message }));
       } finally {
         setControllingIntent(null);
         setCancelIntent(null);
@@ -767,7 +794,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
             patchStore(key, (s) => ({
               ...s,
               loading: false,
-              error: (error as Error).message || "加载失败",
+              error: (error as Error).message || tfNow("common.loadFailed", "加载失败"),
             }));
           })
           .finally(() => loadingKeysRef.current.delete(key));
@@ -795,7 +822,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
         })
         .catch((e) => {
           if (reqTokenRef.current[key] !== token) return;
-          patchStore(key, (s) => ({ ...s, loading: false, error: (e as Error).message || "加载失败" }));
+          patchStore(key, (s) => ({
+            ...s,
+            loading: false,
+            error: (e as Error).message || tfNow("common.loadFailed", "加载失败"),
+          }));
         })
         .finally(() => loadingKeysRef.current.delete(key));
     },
@@ -1106,7 +1137,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       .catch((err) => {
         if (!alive || reqTokenRef.current.mainboot !== token) return;
         if ((err as Error).message === "superseded") return;
-        patchStore(bootKey, (s) => ({ ...s, loading: false, error: (err as Error).message || "加载失败" }));
+        patchStore(bootKey, (s) => ({
+          ...s,
+          loading: false,
+          error: (err as Error).message || tfNow("common.loadFailed", "加载失败"),
+        }));
       })
       .finally(() => loadingKeysRef.current.delete(bootKey));
 
@@ -1227,10 +1262,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
   // 后台的继承本身是有用的（少干重复活、结论可复用），不需要改；这里只解决
   // **前端视图按任务分开**的问题：继承的折叠进一个可展开分组，默认收起。
   const workerSessions = React.useMemo(() => allIntents.map(intentToSession), [allIntents]);
-  const ownWorkerSessions = React.useMemo(
-    () => workerSessions.filter((s) => !s.inherited),
-    [workerSessions],
-  );
+  const ownWorkerSessions = React.useMemo(() => workerSessions.filter((s) => !s.inherited), [workerSessions]);
   // 继承的按来源任务分组（一个任务可以继承多个来源）。
   const inheritedWorkerGroups = React.useMemo(() => {
     const bySource = new Map<number, Session[]>();
@@ -1617,7 +1649,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       .catch((e) => {
         setInput(text); // restore so the user doesn't lose their text / attachments
         setAttachments(atts);
-        toast.error(`发送失败：${(e as Error).message || "请稍后重试"}`);
+        toast.error(
+          tfNow("chat.i008", "发送失败：{message}", {
+            message: (e as Error).message || tfNow("tasks.i274", "请稍后重试"),
+          }),
+        );
       })
       .finally(() => setSending(false));
   }
@@ -1628,7 +1664,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
     if (side.handleCommand(message, () => setWorkerMessage(""))) return;
     if (!intentId || active.inherited || active.status !== "paused" || workerMessageSending || !message) return;
     if (workerMessageCharCount(message) > MAX_WORKER_MESSAGE_CHARS) {
-      toast.error(`消息不能超过 ${MAX_WORKER_MESSAGE_CHARS} 个字符`);
+      toast.error(
+        tfNow("tasks.i275", "消息不能超过 {maxWorkerMessageChars} 个字符", {
+          maxWorkerMessageChars: MAX_WORKER_MESSAGE_CHARS,
+        }),
+      );
       return;
     }
     const requestId = workerMessageRequestId || newWorkerMessageRequestID();
@@ -1642,10 +1682,14 @@ export function SessionsTab({ taskId }: { taskId: string }) {
         patchIntentState(intentId, result.state);
         setWorkerMessage("");
         setWorkerMessageRequestId("");
-        toast.success(`消息已发送给 Worker #${intentId}，已立即继续执行`);
+        toast.success(tfNow("tasks.i276", "消息已发送给 Worker #{intentid}，已立即继续执行", { intentid: intentId }));
       })
       .catch((error) => {
-        toast.error(`发送失败：${(error as Error).message || "请稍后重试"}`);
+        toast.error(
+          tfNow("chat.i008", "发送失败：{message}", {
+            message: (error as Error).message || tfNow("tasks.i274", "请稍后重试"),
+          }),
+        );
       })
       .finally(() => setWorkerMessageSending(false));
   }
@@ -1667,12 +1711,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
 
   return (
     <TooltipProvider delayDuration={300}>
-      {/* 高度预留：页面头部（标题行 + 目标 + Tabs ≈ 7.5rem）+ 内容内边距。手机端 p-4、
-        桌面端 lg:p-6，且桌面还要留出滚动余量，所以两档分别预留 10rem / 13rem —— 手机端
-        沿用 13rem 会白白吃掉 3rem 的记录高度。 */}
+      {/* 高度预留：页面头部（标题行 + 目标 + Tabs）在手机上约 11.5rem，加上 p-4 与
+        状态栏后取 18rem；桌面端 lg:p-6 且头部更紧凑，沿用 13rem 留滚动余量。 */}
       <div
         className={cn(
-          "grid h-[calc(100svh-10rem)] min-h-0 grid-cols-1 gap-4",
+          "grid h-[calc(100svh-18rem-var(--statusbar-h))] min-h-0 grid-cols-1 gap-4",
           listOpen ? "grid-rows-[minmax(0,40svh)_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]",
           "lg:h-[calc(100svh-13rem)] lg:grid-cols-[18rem_1fr] lg:grid-rows-[minmax(0,1fr)]",
         )}
@@ -1691,14 +1734,14 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 <ChevronDownIcon
                   className={cn("size-3.5 shrink-0 transition-transform lg:hidden", !listOpen && "-rotate-90")}
                 />
-                <span className="shrink-0">会话列表</span>
+                <span className="shrink-0">{t("sessions.listTitle")}</span>
                 {!listOpen && (
                   <>
                     <span className="min-w-0 truncate text-foreground lg:hidden" title={activeDisplayTitle}>
                       · {activeDisplayTitle}
                     </span>
                     {hiddenUnread > 0 && (
-                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-blue-500/15 px-1 font-medium text-[10px] text-blue-600 tabular-nums lg:hidden dark:text-blue-400">
+                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-info/15 px-1 font-medium text-[10px] text-info tabular-nums lg:hidden">
                         {hiddenUnread > 99 ? "99+" : hiddenUnread}
                       </span>
                     )}
@@ -1709,19 +1752,19 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 text-[10px]",
-                    sseLive ? "text-emerald-500" : "text-amber-500",
+                    sseLive ? "text-success" : "text-warning",
                   )}
-                  title={sseLive ? "实时连接正常" : "实时连接中断，正在自动重连（历史仍可见）"}
+                  title={sseLive ? t("sessions.liveOk") : t("sessions.liveBroken")}
                 >
                   {sseLive ? (
                     <>
-                      <span className="size-1 animate-pulse rounded-full bg-emerald-500" />
-                      实时
+                      <span className="size-1 animate-pulse rounded-full bg-success" />
+                      {t("sessions.live")}
                     </>
                   ) : (
                     <>
                       <WifiOffIcon className="size-3" />
-                      重连中
+                      {t("sessions.reconnecting")}
                     </>
                   )}
                 </span>
@@ -1731,7 +1774,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
               <Tooltip>
                 <TooltipTrigger asChild>
                   <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground text-xs">
-                    <span>任务总计</span>
+                    <span>{t("sessions.taskTotal")}</span>
                     <span>·</span>
                     <TokenMetrics
                       input={taskTokens.input_tokens}
@@ -1747,15 +1790,18 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   </div>
                 </TooltipTrigger>
                 <TooltipContent>
-                  输入 {(taskTokens.input_tokens ?? 0).toLocaleString()} · 输出 {(taskTokens.output_tokens ?? 0).toLocaleString()} ·
-                  缓存读取 {(taskTokens.cache_read_tokens ?? 0).toLocaleString()} · 缓存写入{" "}
+                  {t("sessions.in")} {(taskTokens.input_tokens ?? 0).toLocaleString()} · {t("sessions.out")}{" "}
+                  {(taskTokens.output_tokens ?? 0).toLocaleString()} ·{t("sessions.cacheR")}{" "}
+                  {(taskTokens.cache_read_tokens ?? 0).toLocaleString()} · {t("sessions.cacheW")}{" "}
                   {(taskTokens.cache_write_tokens ?? 0).toLocaleString()}
                   {taskCost ? (
                     <>
                       <br />
-                      成本 ≈ ${Number(taskCost.cost_usd ?? 0).toFixed(2)}（{taskCost.pricing_note}）
+                      {tfNow("tasks.i690", "成本 ≈ $")}{Number(taskCost.cost_usd ?? 0).toFixed(2)}（{taskCost.pricing_note}）
                       {(taskCost.unpriced_models?.length ?? 0) > 0
-                        ? ` 未定价模型：${taskCost.unpriced_models.join("、")}（成本被低估）`
+                        ? tfNow("tasks.i277", " 未定价模型：{join}（成本被低估）", {
+                            join: taskCost.unpriced_models.join("、"),
+                          })
                         : ""}
                     </>
                   ) : null}
@@ -1786,8 +1832,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                           type="button"
                           onClick={() => setConfirmNewMain(true)}
                           disabled={creatingMain}
-                          title="新建主 Agent 会话（清空上下文，任务状态保留）"
-                          aria-label="新建主 Agent 会话"
+                          title={t("sessions.newMainTitle")}
+                          aria-label={t("sessions.newMainAria")}
                           className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
                         >
                           {creatingMain ? (
@@ -1795,7 +1841,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                           ) : (
                             <PlusIcon className="size-3.5" />
                           )}
-                          新建
+                          {t("sessions.new")}
                         </button>
                       )}
                     </div>
@@ -1836,7 +1882,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                         ) : (
                           <RotateCwIcon className="size-3.5" />
                         )}
-                        加载更早的 Worker
+                        {t("sessions.loadOlderWorkers")}
                       </button>
                     )}
                     {/* 继承来的 worker 会话（来自别的任务）折叠成独立分组，默认收起。
@@ -1862,7 +1908,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                                 className={cn("size-3.5 shrink-0 transition-transform", !expanded && "-rotate-90")}
                               />
                               <span className="min-w-0 flex-1 truncate">
-                                来自任务 #{group.sourceTaskId} 的历史（{group.items.length} 条）
+                                {tfNow("tasks.i629", "来自任务 #")}{group.sourceTaskId} {tfNow("tasks.i691", "的历史（")}{group.items.length} {tfNow("findings.i121", "条）")}
                               </span>
                             </button>
                             {expanded &&
@@ -1898,7 +1944,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 );
               })}
               {mainLoaded && !ownWorkerSessions.length && (
-                <div className="px-2 py-1 text-muted-foreground text-xs">暂无运行中的 Worker 会话。</div>
+                <div className="px-2 py-1 text-muted-foreground text-xs">{t("sessions.noWorkers")}</div>
               )}
             </div>
           </ScrollArea>
@@ -1916,7 +1962,13 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 const meta = isWorker ? sessionMeta.get(active.id) : undefined;
                 // Worker: the intent moved into the transcript as a message, so the
                 // header shows a stable generic label (intent JSON stays on hover).
-                const title = isWorker ? "Worker 执行会话" : active.title;
+                const title = isWorker
+                  ? t("sessions.workerSession")
+                  : active.role === "mainagent"
+                    ? tf("sessions.mainSessionTitle", `主 Agent · 会话 #${active.seg ? active.seg + 1 : 1}`, {
+                        n: (active.seg ?? 0) + 1,
+                      })
+                    : active.title;
                 const titleEl = <span className="min-w-0 truncate font-medium text-sm">{title}</span>;
                 return meta?.json ? (
                   <Tooltip>
@@ -1937,34 +1989,40 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                       variant="outline"
                       className="max-w-28 shrink-0 font-normal"
                       aria-label={
-                        activeResolution.available ? `当前配置：${resolutionLabel(activeResolution)}` : "模型不可用"
+                        activeResolution.available
+                          ? tfNow("tasks.i278", "当前配置：{resolution}", {
+                              resolution: resolutionLabel(activeResolution),
+                            })
+                          : tfNow("tasks.i279", "模型不可用")
                       }
                     >
                       <span className="truncate">
-                        {activeResolution.available ? resolutionLabel(activeResolution) : "模型不可用"}
+                        {activeResolution.available
+                          ? resolutionLabel(activeResolution)
+                          : tfNow("tasks.i279", "模型不可用")}
                       </span>
                     </Badge>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="max-w-xs [overflow-wrap:anywhere]">
                     {activeResolution.available
                       ? [resolutionLabel(activeResolution), activeResolution.model].filter(Boolean).join(" / ")
-                      : activeResolution.reason || "没有可用的 LLM 配置"}
+                      : activeResolution.reason || tfNow("tasks.i280", "没有可用的 LLM 配置")}
                   </TooltipContent>
                 </Tooltip>
               )}
               {activeAssets && activeAssets.length > 0 && <WorkerAssetBadge assets={activeAssets} />}
               {active.inherited && active.source_task_id && (
-                <Badge variant="outline">来源任务 #{active.source_task_id} · 只读历史</Badge>
+                <Badge variant="outline">{tfNow("findings.i104", "来源任务 #")}{active.source_task_id} {tfNow("tasks.i692", "· 只读历史")}</Badge>
               )}
               {active.live && (
-                <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 font-medium text-[10px] text-blue-600 dark:text-blue-400">
-                  <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-                  实时
+                <span className="inline-flex items-center gap-1 rounded bg-info/15 px-1.5 py-0.5 font-medium text-[10px] text-info">
+                  <span className="size-1 animate-pulse rounded-full bg-info" />
+                  {tfNow("sessions.live", "实时")}
                 </span>
               )}
               {activeState?.hasMore && (
-                <span className="text-[10px] text-muted-foreground" title="向上滚动加载更早历史">
-                  ↑ 更早历史
+                <span className="text-[10px] text-muted-foreground" title={tfNow("tasks.i281", "向上滚动加载更早历史")}>
+                  {tfNow("tasks.i693", "↑ 更早历史")}
                 </span>
               )}
               <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-muted-foreground text-xs max-sm:w-full max-sm:flex-wrap">
@@ -1990,20 +2048,23 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>
-                      输入 {(activeTokens.input_tokens ?? 0).toLocaleString()} · 输出{" "}
-                      {(activeTokens.output_tokens ?? 0).toLocaleString()} · 缓存读取{" "}
-                      {(activeTokens.cache_read_tokens ?? 0).toLocaleString()} · 缓存写入{" "}
+                      {t("sessions.in")} {(activeTokens.input_tokens ?? 0).toLocaleString()} · {t("sessions.out")}{" "}
+                      {(activeTokens.output_tokens ?? 0).toLocaleString()} · {t("sessions.cacheR")}{" "}
+                      {(activeTokens.cache_read_tokens ?? 0).toLocaleString()} · {t("sessions.cacheW")}{" "}
                       {(activeTokens.cache_write_tokens ?? 0).toLocaleString()}
                     </TooltipContent>
                   </Tooltip>
                 )}
                 {runDuration != null && (
-                  <span className="inline-flex items-center gap-1" title="运行时长（首步 → 末步）">
+                  <span
+                    className="inline-flex items-center gap-1"
+                    title={tfNow("tasks.i282", "运行时长（首步 → 末步）")}
+                  >
                     <ClockIcon className="size-3" />
                     {fmtDuration(runDuration)}
                   </span>
                 )}
-                {isMain && <span>可交互</span>}
+                {isMain && <span>{t("sessions.interactive")}</span>}
               </div>
             </div>
             {(() => {
@@ -2013,13 +2074,13 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 <div className="flex items-start gap-2 border-destructive/30 border-b bg-destructive/5 px-4 py-2.5 text-xs">
                   <Trash2Icon className="mt-0.5 size-3.5 shrink-0 text-destructive" />
                   <div className="min-w-0">
-                    <span className="font-medium text-destructive">此意图已被用户删除</span>
+                    <span className="font-medium text-destructive">{tfNow("tasks.i283", "此意图已被用户删除")}</span>
                     <span className="text-muted-foreground">
-                      （已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）
+                      {tfNow("tasks.i694", "（已停止执行，规划者已收到通知；意图与产出保留，可在下方查看历史）")}
                     </span>
                     {dm.deleteReason && (
                       <p className="mt-1 break-words text-foreground">
-                        <span className="text-muted-foreground">删除原因：</span>
+                        <span className="text-muted-foreground">{tfNow("tasks.i284", "删除原因：")}</span>
                         {dm.deleteReason}
                       </p>
                     )}
@@ -2046,25 +2107,25 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                 {activeState?.loadingMore && (
                   <div className="flex items-center justify-center gap-2 pb-2 text-muted-foreground text-xs">
                     <Loader2Icon className="size-3.5 animate-spin" />
-                    加载更早历史…
+                    {t("sessions.loadEarlier")}
                   </div>
                 )}
                 {showLoader ? (
                   <div className="flex items-center gap-2 pl-9 text-muted-foreground text-xs">
                     <Loader2Icon className="size-3.5 animate-spin" />
-                    加载活动流…
+                    {tfNow("tasks.i695", "加载活动流…")}
                   </div>
                 ) : activeState?.error ? (
-                  <div className="flex items-center gap-2 pl-9 text-red-500 text-xs">
+                  <div className="flex items-center gap-2 pl-9 text-destructive text-xs">
                     <CircleXIcon className="size-3.5" />
-                    加载失败：{activeState.error}
+                    {tfNow("tasks.i696", "加载失败：")}{activeState.error}
                     <Button
                       size="sm"
                       variant="ghost"
                       className="h-6 px-2 text-xs"
                       onClick={() => loadSession(activeKey)}
                     >
-                      重试
+                      {tfNow("common.retry", "重试")}
                     </Button>
                   </div>
                 ) : activity.length ? (
@@ -2077,7 +2138,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   />
                 ) : (
                   <div className="pl-9 text-muted-foreground text-xs">
-                    {isMain ? "还没有对话。在下方给主 Agent 发消息，引导探索方向或介入流程。" : "暂无活动记录。"}
+                    {isMain ? t("sessions.emptyMain") : t("sessions.emptyNone")}
                   </div>
                 )}
               </div>
@@ -2099,7 +2160,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                           type="button"
                           className="ml-0.5 text-muted-foreground hover:text-foreground"
                           onClick={() => setAttachments((p) => p.filter((x) => x.path !== a.path))}
-                          title="移除"
+                          title={tfNow("chat.i001", "移除")}
                         >
                           <XIcon className="size-3" />
                         </button>
@@ -2118,10 +2179,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label="给主 Agent 发消息"
-                    placeholder={
-                      mainBusy ? "主 Agent 正在运行，可输入 /btw 提问…" : "给主 Agent 发消息，@ 引用漏洞、资产等…"
-                    }
+                    aria-label={tfNow("tasks.i285", "给主 Agent 发消息")}
+                    placeholder={mainBusy ? t("sessions.mainBusyPlaceholder") : t("sessions.mainPlaceholder")}
                     value={input}
                     disabled={sending}
                     onValueChange={setInput}
@@ -2138,13 +2197,13 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                       variant="ghost"
                       onClick={() => fileInputRef.current?.click()}
                       disabled={mainBusy || uploading}
-                      title="上传文件"
-                      aria-label="上传文件"
+                      title={tfNow("chat.i002", "上传文件")}
+                      aria-label={tfNow("chat.i002", "上传文件")}
                     >
                       {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
                     </InputGroupButton>
                     {mainBusy && isBtwCommand(input) && (
-                      <InputGroupButton size="icon-xs" onClick={send} aria-label="发送旁路问题">
+                      <InputGroupButton size="icon-xs" onClick={send} aria-label={tfNow("chat.i003", "发送旁路问题")}>
                         <ArrowUpIcon />
                       </InputGroupButton>
                     )}
@@ -2155,8 +2214,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                         variant="destructive"
                         onClick={stop}
                         disabled={stopping}
-                        title="停止当前执行"
-                        aria-label="停止当前执行"
+                        title={tfNow("tasks.i286", "停止当前执行")}
+                        aria-label={tfNow("tasks.i286", "停止当前执行")}
                       >
                         {stopping ? <Loader2Icon className="animate-spin" /> : <SquareIcon />}
                       </InputGroupButton>
@@ -2167,8 +2226,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                         variant="default"
                         onClick={send}
                         disabled={(!input.trim() && attachments.length === 0) || sending}
-                        title="发送消息"
-                        aria-label="发送消息"
+                        title={tfNow("chat.i005", "发送消息")}
+                        aria-label={tfNow("chat.i005", "发送消息")}
                       >
                         {sending ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
                       </InputGroupButton>
@@ -2184,8 +2243,10 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                   <MentionTextarea
                     inputGroup
                     rows={1}
-                    aria-label={`给 Worker #${active.intent_id} 发消息`}
-                    placeholder={`给 Worker #${active.intent_id} 发消息，@ 引用记录，调整执行方向…`}
+                    aria-label={tfNow("tasks.i287", "给 Worker #{intentId} 发消息", { intentId: active.intent_id })}
+                    placeholder={tfNow("tasks.i288", "给 Worker #{intentId} 发消息，@ 引用记录，调整执行方向…", {
+                      intentId: active.intent_id,
+                    })}
                     value={workerMessage}
                     onValueChange={(value) => {
                       setWorkerMessage(value);
@@ -2210,7 +2271,11 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                       {workerMessageCharCount(workerMessage)}/{MAX_WORKER_MESSAGE_CHARS}
                     </span>
                     {active.status === "running" && isBtwCommand(workerMessage) && (
-                      <InputGroupButton size="icon-xs" onClick={sendWorkerChat} aria-label="发送旁路问题">
+                      <InputGroupButton
+                        size="icon-xs"
+                        onClick={sendWorkerChat}
+                        aria-label={tfNow("chat.i003", "发送旁路问题")}
+                      >
                         <ArrowUpIcon />
                       </InputGroupButton>
                     )}
@@ -2221,8 +2286,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                         variant="destructive"
                         onClick={() => void controlWorker(active, "pause")}
                         disabled={controllingIntent === active.intent_id}
-                        title="暂停当前 Worker"
-                        aria-label="暂停当前 Worker"
+                        title={tfNow("tasks.i289", "暂停当前 Worker")}
+                        aria-label={tfNow("tasks.i289", "暂停当前 Worker")}
                       >
                         {controllingIntent === active.intent_id ? (
                           <Loader2Icon className="animate-spin" />
@@ -2238,13 +2303,13 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                           variant="ghost"
                           onClick={() => void controlWorker(active, "resume")}
                           disabled={controllingIntent === active.intent_id || workerMessageSending}
-                          title="不发消息，直接继续执行"
-                          aria-label="直接继续执行"
+                          title={tfNow("tasks.i290", "不发消息，直接继续执行")}
+                          aria-label={tfNow("tasks.i291", "直接继续执行")}
                         >
                           {controllingIntent === active.intent_id ? (
                             <Loader2Icon className="animate-spin" />
                           ) : (
-                            "直接继续"
+                            tfNow("tasks.i292", "直接继续")
                           )}
                         </InputGroupButton>
                         <InputGroupButton
@@ -2256,8 +2321,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                             !workerMessage.trim() ||
                             workerMessageCharCount(workerMessage) > MAX_WORKER_MESSAGE_CHARS
                           }
-                          title="发送消息"
-                          aria-label="发送消息"
+                          title={tfNow("chat.i005", "发送消息")}
+                          aria-label={tfNow("chat.i005", "发送消息")}
                         >
                           {workerMessageSending ? <Spinner /> : <ArrowUpIcon />}
                         </InputGroupButton>
@@ -2288,18 +2353,21 @@ export function SessionsTab({ taskId }: { taskId: string }) {
         >
           <AlertDialogContent className="max-w-[min(32rem,calc(100vw-2rem))]">
             <AlertDialogHeader>
-              <AlertDialogTitle>删除 Worker #{cancelIntent?.intent_id}？</AlertDialogTitle>
+              <AlertDialogTitle>{tfNow("tasks.i697", "删除 Worker #")}{cancelIntent?.intent_id}？</AlertDialogTitle>
               <AlertDialogDescription className="whitespace-normal break-words">
                 {deleteMode === "hard" ? (
                   <>
-                    <strong>真删除</strong>会物理移除该意图，以及<strong>仅由它支撑</strong>
-                    的下游节点（级联到叶子，避免留下孤立数据）；共享节点、目标和任务根事实会保留。
-                    <strong>此操作不可恢复。</strong>规划者会收到删除通知并据此重新规划。
+                    <strong>{tfNow("tasks.i293", "真删除")}</strong>
+                    {tfNow("tasks.i294", "会物理移除该意图，以及")}
+                    <strong>{tfNow("tasks.i295", "仅由它支撑")}</strong>
+                    {tfNow("tasks.i698", "的下游节点（级联到叶子，避免留下孤立数据）；共享节点、目标和任务根事实会保留。")}
+                    <strong>{tfNow("tasks.i296", "此操作不可恢复。")}</strong>{tfNow("tasks.i699", "规划者会收到删除通知并据此重新规划。")}
                   </>
                 ) : (
                   <>
-                    <strong>假删除</strong>会把该意图置为「已删除」并记录删除原因，意图节点、执行记录、
-                    已登记的事实和漏洞<strong>都会保留</strong>。规划者会收到「该意图由用户删除 + 原因」并据此重新规划。
+                    <strong>{tfNow("tasks.i297", "假删除")}</strong>
+                    {tfNow("tasks.i700", "会把该意图置为「已删除」并记录删除原因，意图节点、执行记录、 已登记的事实和漏洞")}
+                    <strong>{tfNow("tasks.i298", "都会保留")}</strong>{tfNow("tasks.i701", "。规划者会收到「该意图由用户删除 +原因」并据此重新规划。")}
                   </>
                 )}
               </AlertDialogDescription>
@@ -2314,8 +2382,8 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                     deleteMode === "soft" ? "border-primary bg-primary/5" : "hover:bg-accent",
                   )}
                 >
-                  <div className="font-medium">假删除</div>
-                  <div className="text-muted-foreground text-xs">保留数据，可追溯</div>
+                  <div className="font-medium">{tfNow("tasks.i297", "假删除")}</div>
+                  <div className="text-muted-foreground text-xs">{tfNow("tasks.i299", "保留数据，可追溯")}</div>
                 </button>
                 <button
                   type="button"
@@ -2325,33 +2393,36 @@ export function SessionsTab({ taskId }: { taskId: string }) {
                     deleteMode === "hard" ? "border-destructive bg-destructive/5" : "hover:bg-accent",
                   )}
                 >
-                  <div className="font-medium">真删除</div>
-                  <div className="text-muted-foreground text-xs">级联移除，不可恢复</div>
+                  <div className="font-medium">{tfNow("tasks.i293", "真删除")}</div>
+                  <div className="text-muted-foreground text-xs">{tfNow("tasks.i300", "级联移除，不可恢复")}</div>
                 </button>
               </div>
               <div className="grid gap-2">
                 <label htmlFor="cancel-reason" className="font-medium text-sm">
-                  删除原因（必填）
+                  {tfNow("tasks.i702", "删除原因（必填）")}
                 </label>
                 <Textarea
                   id="cancel-reason"
                   value={cancelReason}
                   onChange={(e) => setCancelReason(e.target.value)}
-                  placeholder="说明为什么删除这条意图，例如：方向判断错误 / 目标已失效 / 与其他意图重复…"
+                  placeholder={tfNow(
+                    "tasks.i301",
+                    "说明为什么删除这条意图，例如：方向判断错误 / 目标已失效 / 与其他意图重复…",
+                  )}
                   rows={3}
                   autoFocus
                 />
               </div>
             </div>
             <AlertDialogFooter>
-              <AlertDialogCancel>返回</AlertDialogCancel>
+              <AlertDialogCancel>{tfNow("common.back", "返回")}</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
                 disabled={!cancelIntent || controllingIntent !== null || !cancelReason.trim()}
                 onClick={() => cancelIntent && void controlWorker(cancelIntent, "cancel", cancelReason, deleteMode)}
               >
                 {controllingIntent ? <Loader2Icon className="animate-spin" /> : <Trash2Icon />}
-                {deleteMode === "hard" ? "彻底删除" : "确认删除"}
+                {deleteMode === "hard" ? tfNow("tasks.i302", "彻底删除") : tfNow("chat.i046", "确认删除")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -2360,15 +2431,15 @@ export function SessionsTab({ taskId }: { taskId: string }) {
         <AlertDialog open={confirmNewMain} onOpenChange={(open) => !open && setConfirmNewMain(false)}>
           <AlertDialogContent className="max-w-[min(32rem,calc(100vw-2rem))]">
             <AlertDialogHeader>
-              <AlertDialogTitle>开启新会话？</AlertDialogTitle>
+              <AlertDialogTitle>{tfNow("tasks.i303", "开启新会话？")}</AlertDialogTitle>
               <AlertDialogDescription className="whitespace-normal break-words">
-                当前会话会被归档（可随时切回），主 Agent 将以干净的上下文继续。任务的图谱、资产、目标不受影响。
+                {tfNow("tasks.i703", "当前会话会被归档（可随时切回），主 Agent 将以干净的上下文继续。任务的图谱、资产、目标不受影响。")}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={creatingMain}>取消</AlertDialogCancel>
+              <AlertDialogCancel disabled={creatingMain}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
               <AlertDialogAction disabled={creatingMain} onClick={() => void createMainSession()}>
-                {creatingMain ? "开启中…" : "开启新会话"}
+                {creatingMain ? tfNow("tasks.i304", "开启中…") : tfNow("tasks.i305", "开启新会话")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -7,6 +7,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pagination, PaginationContent, PaginationEllipsis, PaginationItem } from "@/components/ui/pagination";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { tfNow } from "@/lib/i18n/now";
 
 interface TablePaginationProps {
   page: number; // 1-based
@@ -64,13 +65,13 @@ export function TablePagination({
             ))}
           </SelectContent>
         </Select>
-        <span>条/页</span>
+        <span>{tfNow("shell.i124", "条/页")}</span>
         {total > 0 ? (
           <span className="tabular-nums">
-            {from}–{to} / 共 {total} 条
+            {from}–{to} {tfNow("shell.i272", "/ 共")} {total} {tfNow("traffic.totalUnit", "条")}
           </span>
         ) : (
-          <span>共 0 条</span>
+          <span>{tfNow("shell.i125", "共 0 条")}</span>
         )}
       </div>
 
@@ -83,7 +84,7 @@ export function TablePagination({
                 size="icon-sm"
                 disabled={safePage === 1}
                 onClick={() => onPageChange(safePage - 1)}
-                aria-label="上一页"
+                aria-label={tfNow("shell.i023", "上一页")}
               >
                 <ChevronLeftIcon className="size-4" />
               </Button>
@@ -112,7 +113,7 @@ export function TablePagination({
                 size="icon-sm"
                 disabled={safePage === totalPages}
                 onClick={() => onPageChange(safePage + 1)}
-                aria-label="下一页"
+                aria-label={tfNow("shell.i024", "下一页")}
               >
                 <ChevronRightIcon className="size-4" />
               </Button>

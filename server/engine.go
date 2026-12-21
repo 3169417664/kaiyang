@@ -114,6 +114,10 @@ type Engine struct {
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
+	// 目标连续不可达熔断（v0.12.18 下放 v0.4.137）：窗口观察器 + 平台自动暂停回调。
+	egress    *egressBreaker
+	autoPause func(*Task, error)
+
 	started  sync.Map // taskID -> bool, so Run is idempotent per task
 	lastAct  sync.Map // taskID -> int64 unix, last planner/worker activity (heartbeat)
 	llmCalls sync.Map // taskID -> *int64, actual planner/worker/main-agent LLM calls
@@ -183,6 +187,7 @@ type workExecution struct {
 	cancel context.CancelCauseFunc
 	done   chan error
 	action string // user action: pause | cancel
+	taskID string // owning task (constraint steering: SteerTaskWorkers broadcast)
 }
 
 // EngineTaskSnapshot 是诊断包读取的单个任务内存态。
@@ -527,17 +532,42 @@ func (e *Engine) autoAttributeCompany(t *Task) {
 }
 
 func NewEngine(m *Manager) *Engine {
-	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(), egress: newEgressBreaker(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
 		runtimes: map[string]*taskRuntime{}}
 }
 
 // registerWork records the cancel for the work currently running intentID.
-func (e *Engine) registerWork(intentID int64, cancel context.CancelCauseFunc) {
+func (e *Engine) registerWork(intentID int64, taskID string, cancel context.CancelCauseFunc) {
 	e.workMu.Lock()
-	e.work[intentID] = &workExecution{cancel: cancel, done: make(chan error, 1)}
+	e.work[intentID] = &workExecution{cancel: cancel, done: make(chan error, 1), taskID: taskID}
 	e.workMu.Unlock()
+}
+
+// SteerTaskWorkers queues msg to every running work of taskID (constraint changes:
+// the worker delivers it before its next non-writeback tool call — no restart).
+// Returns the number of running works the message was queued to.
+func (e *Engine) SteerTaskWorkers(taskID string, msg string) int {
+	if strings.TrimSpace(msg) == "" {
+		return 0
+	}
+	e.workMu.Lock()
+	var ids []int64
+	for iid, wex := range e.work {
+		if wex != nil && wex.taskID == taskID {
+			ids = append(ids, iid)
+		}
+	}
+	if len(ids) > 0 {
+		e.steerMu.Lock()
+		for _, iid := range ids {
+			e.steerBox[iid] = append(e.steerBox[iid], msg)
+		}
+		e.steerMu.Unlock()
+	}
+	e.workMu.Unlock()
+	return len(ids)
 }
 
 // detachWork removes the live control handle once Execute has returned. complete
@@ -883,7 +913,51 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 	}
 	e.bc.Publish(t.ID, r)
 	e.touch(t.ID)
+	// 目标连续不可达熔断（v0.12.18 下放 v0.4.137）：活动落库后观察窗口。
+	e.observeEgress(t, r)
 	return r
+}
+
+// observeEgress 在活动落库后运行「目标连续不可达」熔断（v0.12.18）：
+// 连续连接失败且窗口内无成功请求时，先写红色告警，再自动暂停任务（保留产出）。
+// 只消费 tool_use/tool_result，自己写出的 system/error 活动不会再次触发。
+func (e *Engine) observeEgress(t *Task, r db.Activity) {
+	if e == nil || e.egress == nil || t == nil {
+		return
+	}
+	warn, pause := e.egress.observe(t.ID, r)
+	if warn != nil {
+		e.emitActivity(t, *warn)
+	}
+	if !pause || e.IsPaused(t.ID) {
+		return
+	}
+	e.emitActivity(t, db.Activity{Worker: "system", Kind: "error", IsError: true,
+		Summary: "近 15 分钟全部目标请求连接失败且没有任何成功请求：已暂时暂停任务以避免继续消耗 token；将按 5/15/30/60/120 分钟退避自动恢复重试。已写入的事实、资产、漏洞与证据全部保留，也可在任务页手动「继续」。"})
+	if e.autoPause != nil {
+		go e.autoPause(t, agent.AbortPausedEgressUnreachable)
+		return
+	}
+	e.Pause(t.ID, agent.AbortPausedEgressUnreachable)
+}
+
+// SetAutoPause 装配「平台自动暂停」的落地回调：server 侧负责 DB 持久化、
+// 取消在跑会话与补偿；engine 只在判定命中时调用。
+func (e *Engine) SetAutoPause(fn func(*Task, error)) { e.autoPause = fn }
+
+// ForgetEgress 清零指定任务的「连续不可达」窗口（自动恢复重试前调用）。
+func (e *Engine) ForgetEgress(taskID string) {
+	if e != nil && e.egress != nil {
+		e.egress.forget(taskID)
+	}
+}
+
+// EmitSystemActivity 供 server 侧写入一条系统活动（例如自动恢复说明）。
+func (e *Engine) EmitSystemActivity(t *Task, summary string) {
+	if e == nil || t == nil || strings.TrimSpace(summary) == "" {
+		return
+	}
+	e.emitActivity(t, db.Activity{Worker: "system", Kind: "text", Summary: summary})
 }
 
 // appendActivity persists one activity row, retrying briefly on write failure.
@@ -892,6 +966,11 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 // failure is now LOGGED (it used to be swallowed by an `if err == nil`), so the
 // underlying DB error is finally visible for diagnosis.
 func (e *Engine) appendActivity(t *Task, r db.Activity) (int64, error) {
+	// 未装配存储的 Engine（单测里的规划收尾断言等）没有可写的 exploration。
+	// 不在这里兜底会空指针 panic：emitActivity 的调用方假定任务一定来自 DB。
+	if t == nil || t.Store == nil {
+		return 0, errors.New("activity store 未就绪")
+	}
 	var id int64
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -1099,9 +1178,10 @@ var startAutopilotLoopOnce sync.Once
 //	小时零规划轮、零新意图——「运行中 Worker」恒为 0，任务状态仍是 running
 //	却什么都不干。重启服务立即恢复。
 //
-//	15 分钟的由来：实测一轮规划（1M 上下文 + 几十次工具调用）3–5 分钟，15 分钟
-//	给三倍冗余；同时保证「上游卡死」最多浪费 15 分钟就自愈，不会无限期哑火。
-const plannerRoundTimeout = 15 * time.Minute
+//	20 分钟的由来（v0.12.17 同步公开版）：实测一轮规划（1M 上下文 + 几十次工具
+//	调用）3–5 分钟，20 分钟给四倍冗余；同时保证「上游卡死」最多浪费 20 分钟就
+//	自愈，不会无限期哑火。15 分钟实测会被大上下文 + 慢网关的长尾规划轮误杀。
+const plannerRoundTimeout = 20 * time.Minute
 
 // plannerRoundTimeoutOverride 让测试能用秒级上限验证「规划轮卡住也不拖死
 // planner 循环」。生产路径不设置它（保持 plannerRoundTimeout）。
@@ -1278,7 +1358,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				t.clearSettle()
 				log.Printf("[autopilot] task %s 忽略收尾判据 %s，继续规划", t.ID, reason)
 				_ = e.m.pg.InsertAutopilotEvent(t.ID, "settle_suppressed", "自主推进：忽略 "+reason+" 收尾判据")
-			} else if reason != "auto_rounds" && t.hasPendingFreshDirection() {
+			} else if reason != "auto_rounds" && reason != "manual_finish" && t.hasPendingFreshDirection() {
+				// manual_finish 是人工显式收口（批四 P1）：不允许被新方向重置，否则
+				// 人工结束后任务又被 fresh direction 拉回规划、autopilot 无限循环重现。
 				t.clearSettle()
 				if err := e.m.pg.ResetTaskProgress(t.ID); err != nil {
 					log.Printf("[auto-finish] task %s 新目标重置进度失败: %v", t.ID, err)
@@ -1485,8 +1567,14 @@ func (e *Engine) handlePlannerRoundOutcome(t *Task, round int64, triggers []agen
 		// planner 恢复响应——下次唤醒再规划一轮。**不能**让它走进下面的
 		// "规划出错"分支后被静默吞掉，否则会退回「永久哑火」的旧症状。
 		log.Printf("[planner] task %s 规划轮超时(%s)，本轮作废，等下次唤醒重试", t.ID, plannerRoundLimit())
+		// 只写服务端日志时，用户只能看到「任务不动了」；把失败落到任务活动流，
+		// 任务页能直接看到原因（v0.12.14 审计：规划失败不可见）。
+		e.emitActivity(t, db.Activity{Worker: "planner", Kind: "error", IsError: true,
+			Summary: fmt.Sprintf("规划轮超时（%s），本轮作废，等待下次唤醒重试", plannerRoundLimit())})
 	case res.err != nil && ectx.Err() == nil:
 		log.Printf("[planner] task %s 规划出错: %v", t.ID, res.err)
+		e.emitActivity(t, db.Activity{Worker: "planner", Kind: "error", IsError: true,
+			Summary: fmt.Sprintf("规划出错：%s", truncateRunes(res.err.Error(), 300))})
 	case res.met:
 		// 自主推进续杯：目标全部达成时先问一句「还有没有活可干」。有未测资产/
 		// 高危漏洞且波次没用完 → 自动追加下一层目标，本轮不取消 worker、不
@@ -1600,7 +1688,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	// per-work child context so the planner's kill_work can stop just this work.
 	workCtx, workCancel := context.WithCancelCause(ectx)
-	e.registerWork(intent.ID, workCancel)
+	e.registerWork(intent.ID, t.ID, workCancel)
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID

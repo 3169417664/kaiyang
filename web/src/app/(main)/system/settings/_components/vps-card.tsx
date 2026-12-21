@@ -5,6 +5,7 @@ import * as React from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -24,6 +25,7 @@ import type { VPSHost, VPSInput } from "@/lib/types";
 //   - 私钥/口令只上行、不下行：接口回掩码，编辑时输入框留空即「保留原值」；
 //   - 主机密钥 TOFU：首次连接记指纹，之后不一致直接拒绝（防中间人）。
 export function VPSCard({ className }: { className?: string }) {
+  const confirm = useConfirm();
   const [rows, setRows] = React.useState<VPSHost[]>([]);
   const [editing, setEditing] = React.useState<VPSHost | null>(null);
   const [open, setOpen] = React.useState(false);
@@ -93,7 +95,13 @@ export function VPSCard({ className }: { className?: string }) {
   }
 
   async function remove(v: VPSHost) {
-    if (!window.confirm(`删除 VPS「${v.label || v.host}」？已托管在该行的私钥/口令会一并删除。`)) return;
+    const ok = await confirm({
+      title: `删除 VPS「${v.label || v.host}」？`,
+      description: "已托管在该行的私钥/口令会一并删除。",
+      confirmText: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await api.vpsDelete(v.id);

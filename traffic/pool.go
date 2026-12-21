@@ -584,3 +584,10 @@ func (t *Traffic) HasExit() bool {
 	}
 	return t.upstream.Load() != nil
 }
+
+// Strategy 返回当前策略名（round_robin/sticky_host/sticky_host_random/random）。
+func (s *selector) Strategy() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.strategy
+}

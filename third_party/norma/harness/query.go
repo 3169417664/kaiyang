@@ -368,12 +368,7 @@ func (l *loop) maxTokens() int {
 func (l *loop) run() {
 	var schemas []llm.ToolSchema
 	if l.in.Tools != nil {
-		schemas = l.in.Tools.Schemas()
-		// Deferred tools stay in the registry (callable via ExecuteExtraTool) but
-		// their schemas are withheld from the model to save context tokens.
-		if len(l.in.DeferredTools) > 0 {
-			schemas = filterToolSchemas(schemas, l.in.DeferredTools)
-		}
+		schemas = l.in.Tools.SchemasExcept(l.in.DeferredTools)
 	}
 	l.turnCount = 1 // the first model call is turn 1
 	l.boundaryCount = countBoundaries(l.messages)
@@ -429,6 +424,10 @@ func (l *loop) run() {
 					continue
 				}
 				l.finish(ReasonPromptTooLong, streamErr, "")
+				return
+			}
+			if llm.IsImageError(streamErr) {
+				l.finish(ReasonImageError, streamErr, "")
 				return
 			}
 			l.finish(ReasonModelError, streamErr, "")
@@ -609,7 +608,12 @@ func (l *loop) beginSettlement(reason TerminalReason, schemas *[]llm.ToolSchema)
 	l.settleReason = reason
 	l.settleTurn = 0
 	if len(s.DisabledTools) > 0 {
-		*schemas = filterToolSchemas(*schemas, s.DisabledTools)
+		if l.in.Tools != nil {
+			hidden := append(append([]string{}, l.in.DeferredTools...), s.DisabledTools...)
+			*schemas = l.in.Tools.SchemasExcept(hidden)
+		} else {
+			*schemas = filterToolSchemas(*schemas, s.DisabledTools)
+		}
 	}
 	return true
 }

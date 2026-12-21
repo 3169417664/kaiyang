@@ -5,6 +5,7 @@ import * as React from "react";
 import { DownloadIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { PayloadBuildResult, PayloadBuildRow, PayloadTemplate } from "@/lib/types";
 
 // 载荷实验室：模板 + 单层编码 + SHA-256 + 本地静态自检（自检闸门）。
@@ -44,7 +46,7 @@ export default function PayloadLabPage() {
         setParams(Object.fromEntries(t.templates[0].params.map((p) => [p, ""])));
       }
     } catch (e) {
-      toast.error(`加载失败：${String(e)}`);
+      toast.error(tfNow("egress.i001", "加载失败：{e}", { e: String(e) }));
     } finally {
       setLoading(false);
     }
@@ -67,7 +69,7 @@ export default function PayloadLabPage() {
     if (!tpl) return;
     for (const p of tpl.params) {
       if (!params[p]?.trim()) {
-        toast.error(`参数 ${p} 必填`);
+        toast.error(tfNow("plab.i001", "参数 {p} 必填", { p: p }));
         return;
       }
     }
@@ -83,12 +85,14 @@ export default function PayloadLabPage() {
       setResult(r.result);
       setBuildRow(r.build);
       toast[r.result.scan.clean ? "success" : "error"](
-        r.result.scan.clean ? "已生成（静态自检通过）" : "已生成但有 high 级自检问题",
+        r.result.scan.clean
+          ? tfNow("plab.i002", "已生成（静态自检通过）")
+          : tfNow("plab.i003", "已生成但有 high 级自检问题"),
       );
       const b = await api.payloadBuilds();
       setBuilds(b.builds);
     } catch (e) {
-      toast.error(`生成失败：${String(e)}`);
+      toast.error(tfNow("c2n.i016", "生成失败：{e}", { e: String(e) }));
     } finally {
       setBuilding(false);
     }
@@ -96,27 +100,27 @@ export default function PayloadLabPage() {
 
   return (
     <div className="space-y-4 p-4 md:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold">载荷实验室</h1>
-          <p className="text-muted-foreground max-w-3xl text-sm">
-            参数化模板 + 单层编码 + SHA-256 + 本地静态自检。只生成文件，不执行、不自动投递；
-            包含平台标识/私钥等 high 级发现的生成物会被自检闸门拒绝落盘。免杀结论由你在隔离环境验证并自行记录。
-          </p>
-        </div>
-        <Button variant="outline" size="icon" onClick={() => void load()} disabled={loading}>
-          <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-        </Button>
-      </div>
+      <PageHeader
+        title={tfNow("nav.payloadLab", "载荷实验室")}
+        description={tfNow(
+          "plab.i004",
+          "参数化模板 + 单层编码 + SHA-256 + 本地静态自检。只生成文件，不执行、不自动投递；包含平台标识/私钥等 high 级发现的生成物会被自检闸门拒绝落盘。免杀结论由你在隔离环境验证并自行记录。",
+        )}
+        actions={
+          <Button variant="outline" size="icon" onClick={() => void load()} disabled={loading}>
+            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+          </Button>
+        }
+      />
       <Card>
         <CardContent className="grid gap-4 pt-4 lg:grid-cols-2">
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>模板</Label>
+                <Label>{tfNow("llm.i182", "模板")}</Label>
                 <Select value={templateId} onValueChange={choose}>
                   <SelectTrigger>
-                    <SelectValue placeholder="选择模板" />
+                    <SelectValue placeholder={tfNow("plab.i005", "选择模板")} />
                   </SelectTrigger>
                   <SelectContent>
                     {templates.map((t) => (
@@ -128,8 +132,12 @@ export default function PayloadLabPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label>绑定任务（可选）</Label>
-                <Input value={taskId} onChange={(e) => setTaskId(e.target.value)} placeholder="任务 ID" />
+                <Label>{tfNow("plab.i006", "绑定任务（可选）")}</Label>
+                <Input
+                  value={taskId}
+                  onChange={(e) => setTaskId(e.target.value)}
+                  placeholder={tfNow("shell.i022", "任务 ID")}
+                />
               </div>
             </div>
             {tpl && <p className="text-muted-foreground text-xs">{tpl.description}</p>}
@@ -146,13 +154,13 @@ export default function PayloadLabPage() {
             ))}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>编码</Label>
+                <Label>{tfNow("plab.i007", "编码")}</Label>
                 <Select value={encoder} onValueChange={setEncoder}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">不编码</SelectItem>
+                    <SelectItem value="none">{tfNow("plab.i008", "不编码")}</SelectItem>
                     <SelectItem value="base64">base64</SelectItem>
                     <SelectItem value="hex">hex</SelectItem>
                     <SelectItem value="xor">xor</SelectItem>
@@ -167,13 +175,13 @@ export default function PayloadLabPage() {
               )}
             </div>
             <Button onClick={() => void build()} disabled={building || !tpl}>
-              <PlayIcon className="size-4" /> {building ? "生成中…" : "生成载荷"}
+              <PlayIcon className="size-4" /> {building ? tfNow("c2n.i040", "生成中…") : tfNow("c2n.i025", "生成载荷")}
             </Button>
             {result && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge variant={result.scan.clean ? "default" : "destructive"}>
                   <ShieldCheckIcon className="mr-1 size-3" />
-                  {result.scan.clean ? "自检通过" : "自检有问题"}
+                  {result.scan.clean ? tfNow("plab.i009", "自检通过") : tfNow("plab.i010", "自检有问题")}
                 </Badge>
                 <Badge variant="outline" className="font-mono">
                   {result.sha256.slice(0, 16)}…
@@ -182,7 +190,7 @@ export default function PayloadLabPage() {
                 {buildRow && (
                   <Button size="sm" variant="outline" asChild>
                     <a href={api.payloadDownloadUrl(buildRow.id)}>
-                      <DownloadIcon className="size-4" /> 下载
+                      <DownloadIcon className="size-4" /> {tfNow("findings.i040", "下载")}
                     </a>
                   </Button>
                 )}
@@ -192,12 +200,15 @@ export default function PayloadLabPage() {
               <div className="space-y-1 rounded border bg-muted/20 p-2 text-xs">
                 {result.scan.findings.map((f, i) => (
                   <div key={i} className="flex gap-2">
-                    <Badge variant={f.level === "high" ? "destructive" : f.level === "warn" ? "secondary" : "outline"} className="h-5 shrink-0">
+                    <Badge
+                      variant={f.level === "high" ? "destructive" : f.level === "warn" ? "secondary" : "outline"}
+                      className="h-5 shrink-0"
+                    >
                       {f.level}
                     </Badge>
                     <span className="min-w-0 break-words">
                       {f.message}
-                      {f.line ? `（第 ${f.line} 行）` : ""}
+                      {f.line ? tfNow("plab.i011", "（第 {line} 行）", { line: f.line }) : ""}
                     </span>
                   </div>
                 ))}
@@ -205,13 +216,13 @@ export default function PayloadLabPage() {
             )}
           </div>
           <div className="space-y-1.5">
-            <Label>生成结果</Label>
+            <Label>{tfNow("plab.i012", "生成结果")}</Label>
             <Textarea
               readOnly
               value={result?.source || ""}
               rows={20}
               className="font-mono text-[11px]"
-              placeholder="生成后在这里预览源码"
+              placeholder={tfNow("plab.i013", "生成后在这里预览源码")}
             />
           </div>
         </CardContent>
@@ -219,26 +230,26 @@ export default function PayloadLabPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">构建历史</CardTitle>
+          <CardTitle className="text-base">{tfNow("plab.i014", "构建历史")}</CardTitle>
         </CardHeader>
         <CardContent>
           <Table className="table-fixed w-full">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-12">ID</TableHead>
-                <TableHead className="w-32">模板</TableHead>
-                <TableHead className="hidden w-24 md:table-cell">语言</TableHead>
+                <TableHead className="w-32">{tfNow("llm.i182", "模板")}</TableHead>
+                <TableHead className="hidden w-24 md:table-cell">{tfNow("common.language", "语言")}</TableHead>
                 <TableHead className="w-48">SHA-256</TableHead>
-                <TableHead className="hidden w-20 lg:table-cell">大小</TableHead>
-                <TableHead className="hidden w-24 xl:table-cell">任务</TableHead>
-                <TableHead className="w-24 text-right">操作</TableHead>
+                <TableHead className="hidden w-20 lg:table-cell">{tfNow("ws.i012", "大小")}</TableHead>
+                <TableHead className="hidden w-24 xl:table-cell">{tfNow("tasks.title", "任务")}</TableHead>
+                <TableHead className="w-24 text-right">{tfNow("common.actions", "操作")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {builds.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-muted-foreground py-8 text-center text-sm">
-                    {loading ? "加载中…" : "还没有构建记录"}
+                    {loading ? tfNow("common.loading", "加载中…") : tfNow("plab.i015", "还没有构建记录")}
                   </TableCell>
                 </TableRow>
               )}
@@ -253,7 +264,7 @@ export default function PayloadLabPage() {
                   <TableCell className="hidden text-xs lg:table-cell">{b.size} B</TableCell>
                   <TableCell className="hidden text-xs xl:table-cell">{b.task_id || "—"}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="icon" asChild title="下载">
+                    <Button variant="ghost" size="icon" asChild title={tfNow("findings.i040", "下载")}>
                       <a href={api.payloadDownloadUrl(b.id)}>
                         <DownloadIcon className="size-4" />
                       </a>

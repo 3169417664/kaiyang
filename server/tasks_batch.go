@@ -84,7 +84,12 @@ func (s *Server) createTasksBatch(w http.ResponseWriter, r *http.Request) {
 		// （seed + 后台目标分解 + 引擎排队）→ 可选立即开启自主推进。
 		s.applyPeakHoldToNewTask(t.ID)
 		s.launchTask(t, desc+" "+goal, false)
-		if req.Autopilot != nil && *req.Autopilot {
+		// 显式传参优先；未传时跟随设置页 autopilot_default（默认关，issue #147）。
+		wantAutopilot := autopilotConfigFromPG(s.m.pg).Default
+		if req.Autopilot != nil {
+			wantAutopilot = *req.Autopilot
+		}
+		if wantAutopilot {
 			if _, err := s.m.SetTaskAutopilot(t.ID, true); err != nil {
 				log.Printf("[tasks-batch] #%s 开启自主推进失败: %v", t.ID, err)
 			}

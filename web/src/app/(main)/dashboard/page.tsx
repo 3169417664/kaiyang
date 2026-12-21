@@ -11,15 +11,16 @@ import {
   ClockIcon,
   NetworkIcon,
   ShieldCheckIcon,
-  TargetIcon,
   ZapIcon,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
+import { StatHero } from "@/components/stat-hero";
 import { StatusBadge } from "@/components/status-badge";
 import { SystemResourcesCard } from "./_components/system-resources-card";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
@@ -41,28 +42,33 @@ import type {
   TrafficExchange,
   UsageStats,
 } from "@/lib/types";
+import { useT } from "@/lib/i18n/i18n-provider";
 import { cn } from "@/lib/utils";
+import { displayBuiltinZh } from "@/lib/i18n/builtin-labels";
 
 // ── chart constants ───────────────────────────────────────────────────────────
 
-const dailyTrendConfig = {
-  input: { label: "输入", color: "hsl(217 91% 60%)" },
-  output: { label: "输出", color: "hsl(263 70% 60%)" },
-  cacheRead: { label: "缓存读", color: "hsl(160 60% 45%)" },
-} satisfies ChartConfig;
+// Token 图表配置在组件内按 locale 构造（图例/tooltip 标签随语言切换）。
+function tokenChartConfig(t: (k: string) => string) {
+  return {
+    input: { label: t("dashboard.inputMissed"), color: "var(--chart-2)" },
+    output: { label: t("dashboard.output"), color: "var(--chart-3)" },
+    cacheRead: { label: t("dashboard.cacheRead"), color: "var(--chart-1)" },
+  } satisfies ChartConfig;
+}
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-function fmtRel(ts?: string | number): string {
+function fmtRel(t: (k: string, p?: Record<string, unknown>) => string, ts?: string | number): string {
   if (!ts) return "—";
   const ms = Date.now() - (typeof ts === "number" ? ts * 1000 : Date.parse(ts as string));
   const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s 前`;
+  if (s < 60) return t("dashboard.relSec", { s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m 前`;
+  if (m < 60) return t("dashboard.relMin", { m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h 前`;
-  return `${Math.floor(h / 24)}d 前`;
+  if (h < 24) return t("dashboard.relHour", { h });
+  return t("dashboard.relDay", { d: Math.floor(h / 24) });
 }
 
 function fmtTokens(n: number): string {
@@ -71,43 +77,42 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-const ASSET_TYPE_LABELS: Record<string, string> = {
-  root_domain: "根域名",
-  ip: "IP",
-  subdomain: "子域名",
-  app: "应用",
-  service: "服务",
-  endpoint: "端点",
-};
+function assetTypeLabel(t: (k: string) => string, type: string): string {
+  const known: Record<string, string> = {
+    root_domain: t("dashboard.asset.rootDomain"),
+    ip: "IP",
+    subdomain: t("dashboard.asset.subdomain"),
+    app: t("dashboard.asset.app"),
+    service: t("dashboard.asset.service"),
+    endpoint: t("dashboard.asset.endpoint"),
+  };
+  return known[type] ?? type;
+}
 
 const ASSET_COLORS: Record<string, string> = {
-  root_domain: "bg-blue-500",
-  ip: "bg-indigo-400",
-  subdomain: "bg-violet-500",
-  app: "bg-orange-400",
-  service: "bg-cyan-500",
-  endpoint: "bg-emerald-500",
+  root_domain: "bg-info",
+  ip: "bg-info",
+  subdomain: "bg-primary",
+  app: "bg-primary",
+  service: "bg-info",
+  endpoint: "bg-success",
 };
 
 function statusColor(code: number): string {
-  if (code < 300) return "text-emerald-500";
-  if (code < 400) return "text-blue-400";
-  if (code < 500) return "text-amber-400";
-  return "text-red-400";
+  if (code < 300) return "text-success";
+  if (code < 400) return "text-info";
+  if (code < 500) return "text-warning";
+  return "text-destructive";
 }
 
 function statusBg(code: number): string {
-  if (code < 300) return "bg-emerald-500";
-  if (code < 400) return "bg-blue-400";
-  if (code < 500) return "bg-amber-400";
-  return "bg-red-400";
+  if (code < 300) return "bg-success";
+  if (code < 400) return "bg-info";
+  if (code < 500) return "bg-warning";
+  return "bg-destructive";
 }
 
 // ── sub-components ────────────────────────────────────────────────────────────
-
-function LiveDot({ className }: { className?: string }) {
-  return <span className={cn("inline-block size-1.5 shrink-0 animate-pulse rounded-full bg-blue-400", className)} />;
-}
 
 function SectionTitle({
   icon: Icon,
@@ -149,6 +154,8 @@ export default function DashboardPage() {
   const [usageStats, setUsageStats] = React.useState<UsageStats | null>(null);
   const [assetCounts, setAssetCounts] = React.useState<Record<string, number>>({});
   const [traffic, setTraffic] = React.useState<TrafficExchange[]>([]);
+  const [trafficCount, setTrafficCount] = React.useState(0);
+  const [partialError, setPartialError] = React.useState(false);
   const [_agents, setAgents] = React.useState<Agent[]>([]);
   const [_mcpServers, setMcpServers] = React.useState<MCPServer[]>([]);
   const [_skills, setSkills] = React.useState<SkillItem[]>([]);
@@ -245,6 +252,7 @@ export default function DashboardPage() {
         ]);
         if (!alive) return;
         setTraffic(traf.exchanges ?? []);
+        setTrafficCount(traf.total ?? traf.exchanges?.length ?? 0);
         setAssetCounts(counts ?? {});
         setReviewPending(rvPending);
         setAgents(agentList);
@@ -253,8 +261,10 @@ export default function DashboardPage() {
         setTools(toolList);
         setLLMProfiles(profileList);
         setUsageStats(usage);
+        setPartialError(false);
       } catch {
-        /* transient errors */
+        // 任一数据源失败都不该整页白屏：标记部分失败，横幅提示后继续渲染。
+        setPartialError(true);
       }
     };
     void load();
@@ -272,16 +282,6 @@ export default function DashboardPage() {
     for (const t of tasks) m[t.status] = (m[t.status] ?? 0) + 1;
     return m;
   }, [tasks]);
-
-  const findingsBySev = React.useMemo(
-    () => ({
-      critical: findingStatsData?.critical ?? 0,
-      high: findingStatsData?.high ?? 0,
-      medium: findingStatsData?.medium ?? 0,
-      low: findingStatsData?.low ?? 0,
-    }),
-    [findingStatsData],
-  );
 
   const sortedTasks = React.useMemo(
     () =>
@@ -491,116 +491,92 @@ export default function DashboardPage() {
   }
 
   function _workerColor(w: string): string {
-    if (w === "planner") return "text-violet-400";
-    if (w === "mainagent") return "text-cyan-400";
-    return "text-blue-400";
+    if (w === "planner") return "text-primary";
+    if (w === "mainagent") return "text-info";
+    return "text-info";
   }
 
   function workerBg(w: string): string {
-    if (w === "planner") return "bg-violet-500/10 text-violet-400 border-violet-500/20";
-    if (w === "mainagent") return "bg-cyan-500/10 text-cyan-400 border-cyan-500/20";
-    return "bg-blue-500/10 text-blue-400 border-blue-500/20";
+    if (w === "planner") return "bg-primary/10 text-primary border-primary/20";
+    if (w === "mainagent") return "bg-info/10 text-info border-info/20";
+    return "bg-info/10 text-info border-info/20";
   }
 
   // ── render ────────────────────────────────────────────────────────────────
 
+  const { t, tf } = useT();
+  const dailyTrendConfig = tokenChartConfig(t);
+
   return (
     <div className="flex flex-1 flex-col gap-4 pb-6">
       {/* ── Header ── */}
-      <div>
-        <div>
-          <h1 className="font-semibold text-lg tracking-tight">总览</h1>
-          <p className="text-muted-foreground text-xs">系统全局状态 · 实时刷新</p>
-        </div>
-      </div>
+      <StatHero
+        eyebrow={t("dashboard.eyebrow")}
+        title={t("dashboard.title")}
+        description={t("dashboard.description")}
+        stats={[
+          {
+            label: t("dashboard.pendingFindings"),
+            value: findingStatsData?.pending ?? 0,
+            hint: tf("dashboard.sevHint", `严重 ${findingStatsData?.critical ?? 0} · 高危 ${findingStatsData?.high ?? 0}`, {
+              c: findingStatsData?.critical ?? 0,
+              h: findingStatsData?.high ?? 0,
+            }),
+          },
+          {
+            label: t("dashboard.runningTasks"),
+            value: tasksByStatus.running ?? 0,
+            hint: tf("dashboard.exploringHint", "探索中（含排队等待）"),
+          },
+          { label: t("dashboard.assets"), value: totalAssets },
+          { label: t("dashboard.trafficExchanges"), value: trafficCount },
+        ]}
+      />
 
-      {/* ── Row 0: 系统资源总览（CPU/内存/磁盘 + 走势） ── */}
+      {/* ── 系统资源总览（KAIYANG 独有卡：CPU/内存/磁盘 + 走势）── */}
       <SystemResourcesCard />
 
-      {/* ── Row 1: 5 stat cards ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {/* 活跃任务 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <TargetIcon className="size-3" /> 活跃任务
+      {/* 行动中心：首屏先回答“我现在该处理什么”，而不是先看趋势图。 */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Link href="/function/findings" className="block">
+          <Card className="flex-row items-center justify-between gap-4 border-l-2 border-l-destructive/70 px-4 py-3 transition hover:border-destructive/50">
+            <div className="flex items-center gap-2 text-xs">
+              <BugIcon className="size-3.5 text-destructive" /> {t("dashboard.pendingFindings")}
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-semibold text-2xl tabular-nums">{tasksByStatus.running ?? 0}</span>
-              <span className="text-muted-foreground text-xs">/ {tasks.length}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono font-semibold text-lg tabular-nums">{findingStatsData?.pending ?? 0}</span>
+              <span className="text-[10px] text-muted-foreground">
+                {tf("dashboard.sevHint", `严重 ${findingStatsData?.critical ?? 0} · 高危 ${findingStatsData?.high ?? 0}`, {
+                  c: findingStatsData?.critical ?? 0,
+                  h: findingStatsData?.high ?? 0,
+                })}
+              </span>
             </div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
-            {(tasksByStatus.running ?? 0) > 0 && <span className="text-blue-400">探索 {tasksByStatus.running}</span>}
-            {(tasksByStatus.paused ?? 0) > 0 && <span className="text-amber-400">暂停 {tasksByStatus.paused}</span>}
-            {(tasksByStatus.done ?? 0) > 0 && <span className="text-emerald-400">完成 {tasksByStatus.done}</span>}
-            {tasks.length === 0 && <span className="text-muted-foreground">暂无任务</span>}
-          </CardContent>
-        </Card>
-
-        {/* 确认发现 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> 确认发现
+          </Card>
+        </Link>
+        <Link href="/function/tasks" className="block">
+          <Card className="flex-row items-center justify-between gap-4 border-l-2 border-l-info/70 px-4 py-3 transition hover:border-info/50">
+            <div className="flex items-center gap-2 text-xs">
+              <ZapIcon className="size-3.5 text-info" /> {t("dashboard.abnormalTasks")}
             </div>
-            <div className="font-semibold text-2xl tabular-nums">{findingStatsData?.total ?? 0}</div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
-            <span className="text-rose-500">严重 {findingsBySev.critical}</span>
-            <span className="text-red-400">高危 {findingsBySev.high}</span>
-            <span className="text-amber-400">中危 {findingsBySev.medium}</span>
-            <span className="text-slate-400">低危 {findingsBySev.low}</span>
-          </CardContent>
-        </Card>
-
-        {/* 资产节点 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <NetworkIcon className="size-3" /> 资产节点
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono font-semibold text-lg tabular-nums">
+                {(tasksByStatus.failed ?? 0) + (tasksByStatus.timeout ?? 0) + (tasksByStatus.paused ?? 0)}
+              </span>
+              <span className="text-[10px] text-muted-foreground">{tf("dashboard.failedHint", "失败/超时/暂停")}</span>
             </div>
-            <div className="font-semibold text-2xl tabular-nums">{totalAssets}</div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">跨任务共享</CardContent>
-        </Card>
-
-        {/* 流量交互 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ActivityIcon className="size-3" /> 流量交互
-            </div>
-            <div className="font-semibold text-2xl tabular-nums">{traffic.length}</div>
-          </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {settings?.traffic_capture ? (
-              <>
-                <LiveDot />
-                <span>录制中</span>
-              </>
-            ) : (
-              <span>捕获未开启</span>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* LLM 用量 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ZapIcon className="size-3" /> Token 用量
-            </div>
-            <div className="font-semibold text-2xl tabular-nums">
-              {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
-            </div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">
-            入 {fmtTokens(displayedTokens.input)}（含缓存 {fmtTokens(displayedTokens.cacheRead)}）· 出{" "}
-            {fmtTokens(displayedTokens.output)}
-          </CardContent>
-        </Card>
+          </Card>
+        </Link>
       </div>
+
+      {partialError && (
+        <Alert variant="destructive">
+          <AlertTitle>{tf("dashboard.partialErrorTitle", "部分数据加载失败")}</AlertTitle>
+          <AlertDescription>
+            {tf("dashboard.partialErrorBody", "个别接口暂时不可用，下方面板可能不是最新态势；系统会每 5–15 秒自动重试。")}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* ── Row 2: LLM Token 消耗 ── */}
       <Card className="p-4">
@@ -608,13 +584,13 @@ export default function DashboardPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-semibold text-xs">
             <ZapIcon className="size-3.5 text-muted-foreground" />
-            LLM Token 消耗
+            {t("dashboard.tokenUsage")}
             {/* 数据源开关：旧版=activity 统计（含历史任务），新版=llm_usage 计量账本（更准，仅覆盖启用后） */}
             <div className="ml-1 flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
               {(
                 [
-                  { v: "old", label: "旧版" },
-                  { v: "new", label: "新版" },
+                  { v: "old", label: t("dashboard.tokenSourceOld") },
+                  { v: "new", label: t("dashboard.tokenSourceNew") },
                 ] as const
               ).map(({ v, label }) => (
                 <button
@@ -623,8 +599,8 @@ export default function DashboardPage() {
                   onClick={() => setTokenVersion(v)}
                   title={
                     v === "new"
-                      ? "新版：来自 llm_usage 计量账本，逐次调用精确、含中断消耗；仅覆盖启用后的数据"
-                      : "旧版：来自 activity 统计（含历史任务），中断消耗不计、无法精确到模型"
+                      ? tf("dashboard.tokenNewTip", "新版：来自 llm_usage 计量账本，逐次调用精确、含中断消耗；仅覆盖启用后的数据")
+                      : tf("dashboard.tokenOldTip", "旧版：来自 activity 统计（含历史任务），中断消耗不计、无法精确到模型")
                   }
                   className={cn(
                     "rounded px-2 py-0.5 font-medium text-[9px] transition-colors",
@@ -653,7 +629,7 @@ export default function DashboardPage() {
                   : "bg-muted/30 text-muted-foreground hover:text-foreground",
               )}
             >
-              全部
+              {t("common.all")}
             </button>
             {llmProfiles.map((p) => {
               const key = Number(p.id);
@@ -677,12 +653,10 @@ export default function DashboardPage() {
                     <span
                       className={cn(
                         "rounded px-1 py-0 text-[8px]",
-                        tokenTab === resolvedKey
-                          ? "bg-background/20 text-background"
-                          : "bg-emerald-500/20 text-emerald-400",
+                        tokenTab === resolvedKey ? "bg-background/20 text-background" : "bg-success/20 text-success",
                       )}
                     >
-                      默认
+                      {tf("dashboard.defaultBadge", "默认")}
                     </span>
                   )}
                 </button>
@@ -697,11 +671,13 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-4">
             {/* Total */}
             <div>
-              <div className="text-[10px] text-muted-foreground">合计 (输入+输出)</div>
+              <div className="text-[10px] text-muted-foreground">{tf("dashboard.totalInOut", "合计 (输入+输出)")}</div>
               <div className="mt-0.5 font-bold text-3xl tabular-nums tracking-tight">
                 {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
               </div>
-              <div className="mt-0.5 text-[10px] text-muted-foreground">{displayedTokens.taskCount} 个任务</div>
+              <div className="mt-0.5 text-[10px] text-muted-foreground">
+                {tf("dashboard.tasksCount", "{n} 个任务", { n: displayedTokens.taskCount })}
+              </div>
             </div>
 
             {/* Per-type bars */}
@@ -711,22 +687,22 @@ export default function DashboardPage() {
                 const total = displayedTokens.input + displayedTokens.output;
                 return [
                   {
-                    label: "输入(未命中)",
+                    label: t("dashboard.inputMissed"),
                     value: displayedTokens.input - displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.input.color!,
-                    text: "text-blue-400",
+                    text: "text-info",
                   },
                   {
-                    label: "缓存命中",
+                    label: t("dashboard.cacheHit"),
                     value: displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-emerald-400",
+                    text: "text-success",
                   },
                   {
-                    label: "输出",
+                    label: t("dashboard.output"),
                     value: displayedTokens.output,
                     barColor: dailyTrendConfig.output.color!,
-                    text: "text-violet-400",
+                    text: "text-primary",
                   },
                 ].map(({ label, value, barColor, text }) => {
                   const pct = total > 0 ? (value / total) * 100 : 0;
@@ -755,10 +731,8 @@ export default function DashboardPage() {
               const hitPct = denominator > 0 ? Math.round((displayedTokens.cacheRead / denominator) * 100) : 0;
               return (
                 <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
-                  <span className="text-muted-foreground">缓存命中率</span>
-                  <span
-                    className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-emerald-400" : "text-amber-400")}
-                  >
+                  <span className="text-muted-foreground">{tf("dashboard.cacheHitRate", "缓存命中率")}</span>
+                  <span className={cn("font-semibold tabular-nums", hitPct > 50 ? "text-success" : "text-warning")}>
                     {hitPct}%
                   </span>
                 </div>
@@ -783,11 +757,11 @@ export default function DashboardPage() {
               <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
                 {(
                   [
-                    { days: 7, label: "7天" },
-                    { days: 30, label: "30天" },
-                    { days: 90, label: "3月" },
-                    { days: 180, label: "6月" },
-                    { days: 365, label: "一年" },
+                    { days: 7, label: t("dashboard.range7d") },
+                    { days: 30, label: t("dashboard.range30d") },
+                    { days: 90, label: t("dashboard.range3m") },
+                    { days: 180, label: t("dashboard.range6m") },
+                    { days: 365, label: t("dashboard.range1y") },
                   ] as const
                 ).map(({ days, label }) => (
                   <button
@@ -812,7 +786,7 @@ export default function DashboardPage() {
                 className="flex flex-1 items-center justify-center rounded-lg border bg-muted/10 text-muted-foreground text-xs"
                 style={{ minHeight: 180 }}
               >
-                暂无数据
+                {tf("dashboard.noData", "暂无数据")}
               </div>
             ) : (
               <ChartContainer config={dailyTrendConfig} className="h-[200px] w-full">
@@ -867,17 +841,17 @@ export default function DashboardPage() {
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 font-semibold text-xs">
               <ActivityIcon className="size-3.5 text-muted-foreground" />
-              活动流
+              {t("dashboard.activityFeed")}
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-muted-foreground">
-                {activity.filter((a) => a.kind !== "usage").length} 条事件
+                {tf("dashboard.eventsCount", "{n} 条事件", { n: activity.filter((a) => a.kind !== "usage").length })}
               </span>
               <Link
                 href="/function/tasks"
                 className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
               >
-                查看任务 <ArrowUpRightIcon className="size-3" />
+                {tf("dashboard.viewTasks", "查看任务")} <ArrowUpRightIcon className="size-3" />
               </Link>
             </div>
           </div>
@@ -896,7 +870,7 @@ export default function DashboardPage() {
 
           <div className="divide-y">
             {recentActivity.length === 0 ? (
-              <div className="py-4 text-center text-muted-foreground text-xs">暂无活动记录</div>
+              <div className="py-4 text-center text-muted-foreground text-xs">{tf("dashboard.noActivity", "暂无活动记录")}</div>
             ) : (
               recentActivity.map((a) => (
                 <div key={a.seq} className="flex gap-2.5 py-2">
@@ -916,7 +890,7 @@ export default function DashboardPage() {
                     <Badge variant="outline" className="px-1.5 py-0 text-[9px] text-muted-foreground">
                       {a.kind}
                     </Badge>
-                    <div className="mt-0.5 text-[9px] text-muted-foreground tabular-nums">{fmtRel(a.ts)}</div>
+                    <div className="mt-0.5 text-[9px] text-muted-foreground tabular-nums">{fmtRel(t, a.ts)}</div>
                   </div>
                 </div>
               ))
@@ -929,19 +903,19 @@ export default function DashboardPage() {
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 font-semibold text-xs">
               <BugIcon className="size-3.5 text-muted-foreground" />
-              发现
+              {t("dashboard.findingsFeed")}
             </div>
             <Link
               href="/function/findings"
               className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
             >
-              全部 <ArrowUpRightIcon className="size-3" />
+              {t("dashboard.viewAll")} <ArrowUpRightIcon className="size-3" />
             </Link>
           </div>
 
           <div className="divide-y">
             {recentFindings.length === 0 ? (
-              <div className="py-4 text-center text-muted-foreground text-xs">暂无发现</div>
+              <div className="py-4 text-center text-muted-foreground text-xs">{tf("dashboard.noFindings", "暂无发现")}</div>
             ) : (
               recentFindings.map((f) => (
                 <div key={f.id} className="flex items-start gap-2 py-2">
@@ -952,7 +926,7 @@ export default function DashboardPage() {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[11px]">{f.vulnclass}</span>
+                      <span className="font-semibold text-[11px]">{displayBuiltinZh(f.vulnclass)}</span>
                       {f.task_description && (
                         <span className="truncate text-[10px] text-muted-foreground">{f.task_description}</span>
                       )}
@@ -961,7 +935,7 @@ export default function DashboardPage() {
                       {f.summary}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[9px] text-muted-foreground tabular-nums">{fmtRel(f.ts)}</span>
+                  <span className="shrink-0 text-[9px] text-muted-foreground tabular-nums">{fmtRel(t, f.ts)}</span>
                 </div>
               ))
             )}
@@ -974,22 +948,24 @@ export default function DashboardPage() {
         <div className="flex items-center justify-between border-b px-4 py-3">
           <div className="flex items-center gap-1.5 font-semibold text-xs">
             <ClockIcon className="size-3.5 text-muted-foreground" />
-            任务
+            {t("tasks.title")}
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-muted-foreground">{tasks.length} 个任务</span>
+            <span className="text-[10px] text-muted-foreground">
+              {tf("dashboard.tasksCount", "{n} 个任务", { n: tasks.length })}
+            </span>
             <Link
               href="/function/tasks"
               className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
             >
-              全部 <ArrowUpRightIcon className="size-3" />
+              {t("dashboard.viewAll")} <ArrowUpRightIcon className="size-3" />
             </Link>
           </div>
         </div>
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="border-b">
-              {["任务", "状态", "引擎", "目标进度", "在途", "最近活动"].map((h) => (
+              {[t("tasks.title"), t("tasks.table.status"), t("dashboard.engineCol"), t("tasks.table.goalProgress"), t("dashboard.inFlightCol"), t("dashboard.lastActivityCol")].map((h) => (
                 <th
                   key={h}
                   className="px-4 py-2 text-left font-semibold text-[9px] text-muted-foreground uppercase tracking-widest first:pl-4"
@@ -1003,27 +979,27 @@ export default function DashboardPage() {
             {sortedTasks.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-muted-foreground text-xs">
-                  暂无任务
+                  {tf("dashboard.noTasks", "暂无任务")}
                 </td>
               </tr>
             ) : (
-              sortedTasks.map((t) => {
-                const goalsPct = t.goals_total ? Math.round(((t.goals_met ?? 0) / t.goals_total) * 100) : null;
+              sortedTasks.map((task) => {
+                const goalsPct = task.goals_total ? Math.round(((task.goals_met ?? 0) / task.goals_total) * 100) : null;
                 return (
-                  <tr key={t.id} className="border-b transition-colors last:border-0 hover:bg-muted/30">
+                  <tr key={task.id} className="border-b transition-colors last:border-0 hover:bg-muted/30">
                     <td className="max-w-xs px-4 py-3">
-                      <Link href={`/function/tasks/detail?id=${t.id}`} className="group flex flex-col">
-                        <span className="truncate font-medium group-hover:underline">{t.description}</span>
-                        <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
+                      <Link href={`/function/tasks/detail?id=${task.id}`} className="group flex flex-col">
+                        <span className="truncate font-medium group-hover:underline">{task.description}</span>
+                        <span className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{task.id}</span>
                       </Link>
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge domain="task" value={t.status} dot className="px-1.5 py-0 text-[10px]" />
+                      <StatusBadge domain="task" value={task.status} dot className="px-1.5 py-0 text-[10px]" />
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge
                         domain="engine"
-                        value={t.engine_mode ?? "idle"}
+                        value={task.engine_mode ?? "idle"}
                         className="px-1.5 py-0 text-[10px]"
                       />
                     </td>
@@ -1032,7 +1008,7 @@ export default function DashboardPage() {
                         <div className="flex items-center gap-2">
                           <Progress value={goalsPct} className="h-1 w-14" />
                           <span className="text-muted-foreground tabular-nums">
-                            {t.goals_met ?? 0}/{t.goals_total}
+                            {task.goals_met ?? 0}/{task.goals_total}
                           </span>
                         </div>
                       ) : (
@@ -1040,14 +1016,14 @@ export default function DashboardPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 tabular-nums">
-                      {(t.in_flight ?? 0) > 0 ? (
-                        <span className="font-semibold">{t.in_flight}</span>
+                      {(task.in_flight ?? 0) > 0 ? (
+                        <span className="font-semibold">{task.in_flight}</span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground tabular-nums">
-                      {fmtRel(t.last_activity_unix ?? t.created_unix)}
+                      {fmtRel(t, task.last_activity_unix ?? task.created_unix)}
                     </td>
                   </tr>
                 );
@@ -1061,22 +1037,22 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         {/* 资产分布 */}
         <Card className="p-4">
-          <SectionTitle icon={NetworkIcon} sub="按类型">
-            资产分布
+          <SectionTitle icon={NetworkIcon} sub={tf("dashboard.byType", "按类型")}>
+            {tf("dashboard.assetDist", "资产分布")}
           </SectionTitle>
 
           {assetByType.length === 0 ? (
-            <div className="py-6 text-center text-muted-foreground text-xs">暂无资产数据</div>
+            <div className="py-6 text-center text-muted-foreground text-xs">{tf("dashboard.noAssets", "暂无资产数据")}</div>
           ) : (
             <div className="flex flex-col gap-2">
               {assetByType.map(([type, count]) => (
                 <div key={type} className="flex items-center gap-2 text-xs">
                   <span className="w-8 shrink-0 text-right text-[10px] text-muted-foreground">
-                    {ASSET_TYPE_LABELS[type] ?? type}
+                    {assetTypeLabel(t, type)}
                   </span>
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                     <div
-                      className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-slate-400")}
+                      className={cn("h-full rounded-full", ASSET_COLORS[type] ?? "bg-muted-foreground")}
                       style={{ width: `${(count / assetMax) * 100}%` }}
                     />
                   </div>
@@ -1086,18 +1062,20 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">共 {totalAssets} 节点</div>
+          <div className="mt-3 border-t pt-3 text-[10px] text-muted-foreground">
+            {tf("dashboard.totalNodes", "共 {n} 节点", { n: totalAssets })}
+          </div>
         </Card>
 
         {/* 流量状态码 */}
         <Card className="p-4">
-          <SectionTitle icon={ActivityIcon} sub={`${traffic.length} 次请求`}>
-            流量状态码
+          <SectionTitle icon={ActivityIcon} sub={tf("dashboard.requestsCount", "{n} 次请求", { n: traffic.length })}>
+            {tf("dashboard.trafficCodes", "流量状态码")}
           </SectionTitle>
 
           {/* bar chart */}
           {trafficByCodes.length === 0 ? (
-            <div className="py-6 text-center text-muted-foreground text-xs">暂无流量数据</div>
+            <div className="py-6 text-center text-muted-foreground text-xs">{tf("dashboard.noTraffic", "暂无流量数据")}</div>
           ) : (
             <>
               <div className="mb-3 flex items-end gap-2" style={{ height: 52 }}>
@@ -1114,7 +1092,7 @@ export default function DashboardPage() {
               </div>
 
               <div className="border-t pt-2.5">
-                <div className="mb-1.5 text-[10px] text-muted-foreground">最近请求</div>
+                <div className="mb-1.5 text-[10px] text-muted-foreground">{tf("dashboard.recentRequests", "最近请求")}</div>
                 <div className="flex flex-col gap-1.5">
                   {recentTraffic.map((e) => (
                     <div key={e.id} className="flex items-center gap-1.5 text-[10px]">
@@ -1122,8 +1100,8 @@ export default function DashboardPage() {
                         className={cn(
                           "shrink-0 rounded border px-1 py-0 font-mono text-[9px]",
                           e.method === "GET"
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-blue-500/30 bg-blue-500/10 text-blue-400",
+                            ? "border-success/30 bg-success/10 text-success"
+                            : "border-info/30 bg-info/10 text-info",
                         )}
                       >
                         {e.method}
@@ -1143,42 +1121,40 @@ export default function DashboardPage() {
 
         {/* 系统状态 & 待审批 */}
         <Card className="p-4">
-          <SectionTitle icon={ShieldCheckIcon}>系统状态</SectionTitle>
+          <SectionTitle icon={ShieldCheckIcon}>{tf("dashboard.systemStatus", "系统状态")}</SectionTitle>
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-              <div className="text-[10px] text-muted-foreground">LLM 配置</div>
+              <div className="text-[10px] text-muted-foreground">{tf("dashboard.llmConfig", "LLM 配置")}</div>
               <Badge
                 variant="outline"
                 className={cn(
                   "text-[10px]",
                   stats?.llm_configured
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                    : "border-red-500/30 bg-red-500/10 text-red-400",
+                    ? "border-success/30 bg-success/10 text-success"
+                    : "border-destructive/30 bg-destructive/10 text-destructive",
                 )}
               >
-                {stats?.llm_configured ? "已配置" : "未配置"}
+                {stats?.llm_configured ? tf("dashboard.configured", "已配置") : tf("dashboard.notConfigured", "未配置")}
               </Badge>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-              <div className="text-[10px] text-muted-foreground">流量捕获</div>
+              <div className="text-[10px] text-muted-foreground">{tf("dashboard.trafficCapture", "流量捕获")}</div>
               <Badge
                 variant="outline"
                 className={cn(
                   "text-[10px]",
-                  settings?.traffic_capture
-                    ? "border-violet-500/30 bg-violet-500/10 text-violet-400"
-                    : "text-muted-foreground",
+                  settings?.traffic_capture ? "border-primary/30 bg-primary/10 text-primary" : "text-muted-foreground",
                 )}
               >
-                {settings?.traffic_capture ? "开启" : "关闭"}
+                {settings?.traffic_capture ? t("common.on") : t("common.off")}
               </Badge>
             </div>
 
             {activeProfile && (
               <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
-                <div className="text-[10px] text-muted-foreground">激活模型</div>
+                <div className="text-[10px] text-muted-foreground">{tf("dashboard.activeModel", "激活模型")}</div>
                 <span className="font-mono text-[10px]">{activeProfile.model}</span>
               </div>
             )}
@@ -1211,7 +1187,9 @@ export default function DashboardPage() {
           {/* pending approvals */}
           {pendingCount > 0 && (
             <div className="mt-3">
-              <div className="mb-1.5 font-medium text-[10px] text-amber-400">待审批 ({pendingCount})</div>
+              <div className="mb-1.5 font-medium text-[10px] text-amber-400">
+                {tf("dashboard.pendingApprovals", "待审批 ({n})", { n: pendingCount })}
+              </div>
               <div className="flex flex-col gap-1.5">
                 {pending.slice(0, 3).map((p) => (
                   <Link
@@ -1221,7 +1199,7 @@ export default function DashboardPage() {
                   >
                     <div className="min-w-0">
                       <div className="font-medium text-[10px]">{p.tool_name}</div>
-                      <div className="text-[9px] text-muted-foreground">{p.agent_name}</div>
+                      <div className="text-[9px] text-muted-foreground">{displayBuiltinZh(p.agent_name)}</div>
                     </div>
                     <ArrowUpRightIcon className="size-3 shrink-0 text-amber-400" />
                   </Link>
@@ -1231,7 +1209,7 @@ export default function DashboardPage() {
                     href="/system/intercept/approvals"
                     className="text-center text-[10px] text-muted-foreground hover:text-foreground"
                   >
-                    还有 {pendingCount - 3} 条…
+                    {tf("dashboard.morePending", "还有 {n} 条…", { n: pendingCount - 3 })}
                   </Link>
                 )}
               </div>
@@ -1241,7 +1219,7 @@ export default function DashboardPage() {
           {pendingCount === 0 && (
             <div className="mt-3 rounded-lg border bg-muted/10 px-3 py-3 text-center text-[10px] text-muted-foreground">
               <ShieldCheckIcon className="mx-auto mb-1 size-4 text-emerald-500/50" />
-              无待审批拦截
+              {tf("dashboard.noPending", "无待审批拦截")}
             </div>
           )}
         </Card>

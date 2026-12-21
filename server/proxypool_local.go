@@ -15,7 +15,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"sort"
@@ -29,19 +28,21 @@ import (
 
 const (
 	settingProxyLocalPorts = "proxypool_local_ports" // 逗号分隔，覆盖默认探测端口
-	settingProxyAutoLocal  = "proxypool_auto_local"  // 默认 true：池不可用时自动接管本机 Clash
 )
 
 var defaultLocalProxyPorts = []int{7890, 7891, 7897, 7898, 7899, 1080, 10808, 10809, 12500, 2080, 8889, 9090}
 
 type localProxyCandidate struct {
-	URL       string `json:"url"`
-	Port      int    `json:"port"`
+	URL  string `json:"url"`
+	Port int    `json:"port"`
+	// Listening 表示 TCP 端口在监听。OK 还要求经它真实出网成功：两者分开，
+	// 前端才能区分「Clash 没启动」和「内核在跑但出口节点/规则不可用」。
+	Listening bool   `json:"listening"`
 	OK        bool   `json:"ok"`
 	LatencyMS int64  `json:"latency_ms"`
 	ExitIP    string `json:"exit_ip,omitempty"`
 	Error     string `json:"error,omitempty"`
-	Source    string `json:"source"` // clash-port / global-proxy / subscription-port
+	Source    string `json:"source"` // clash-port / mihomo-managed / global-proxy / subscription-port
 }
 
 // parseLocalPorts 解析设置里的端口列表；空/非法时回退默认列表。
@@ -115,6 +116,7 @@ func detectLocalProxyCandidates(ctx context.Context, pg interface {
 				return
 			}
 			_ = conn.Close()
+			c.Listening = true
 			// 主验活目标失败时用 generate_204 兜底：部分 Clash 规则会拦截 ipify，
 			// 但 204 探测仍能证明「这个端口能出网」。
 			probes := []string{target, "http://www.gstatic.com/generate_204"}
@@ -203,63 +205,6 @@ func (s *Server) applyDetectedLocalProxies(ctx context.Context, cands []localPro
 	return added, nil
 }
 
-// autoDetectLocalProxyForManager 在启动时调用：池为空或全部熔断时，自动把
-// 第一个可用本机 Clash 端口加入池。可在设置里用 proxypool_auto_local=false 关闭。
-func autoDetectLocalProxyForManager(ctx context.Context, m *Manager) {
-	if m == nil || m.pg == nil || m.traffic == nil {
-		return
-	}
-	if v, ok, err := m.pg.GetSetting(settingProxyAutoLocal); err == nil && ok {
-		v = strings.ToLower(strings.TrimSpace(v))
-		if v == "false" || v == "0" || v == "off" || v == "no" {
-			return
-		}
-	}
-	st := loadProxyPoolState(m.pg)
-	if !st.Enabled {
-		return
-	}
-	if m.traffic.ProxyPoolAvailable() > 0 {
-		return
-	}
-	// 把 global_proxy 如果是回环端口也纳入候选。
-	extra := []int{}
-	if gp, ok, _ := m.pg.GetSetting(settingGlobalProxy); ok {
-		if u, err := traffic.ValidateProxyURL(gp); err == nil && isLoopbackHost(u.Hostname()) {
-			if p, err := strconv.Atoi(u.Port()); err == nil {
-				extra = append(extra, p)
-			}
-		}
-	}
-	cands := detectLocalProxyCandidates(ctx, m.pg, extra, "")
-	added := addLocalCandidates(st, cands, "")
-	if added == 0 {
-		return
-	}
-	if err := m.traffic.SetProxyPool(st.Entries, st.Strategy); err != nil {
-		return
-	}
-	if err := saveProxyPoolState(m.pg, *st); err != nil {
-		return
-	}
-	for _, c := range cands {
-		if c.OK {
-			m.traffic.ProxyPoolClearBreak(c.URL)
-		}
-	}
-	m.persistProxyBreaks()
-	// 日志只写端口/数量，不写 URL（URL 可能带凭据）。
-	ports := make([]string, 0, len(cands))
-	for _, c := range cands {
-		if c.OK {
-			ports = append(ports, strconv.Itoa(c.Port))
-		}
-	}
-	if len(ports) > 0 {
-		log.Printf("[proxypool] 本机 Clash 自动接管：可用端口 %s，池加入 %d 条", strings.Join(ports, ","), added)
-	}
-}
-
 // isLoopbackHost 判断 host 是否是回环地址（含 localhost）。
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -268,6 +213,30 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+// managedMihomoPort 返回平台自管 mihomo 当前监听的 mixed-port；未运行返回 0。
+func managedMihomoPort(m *Manager) int {
+	if m == nil || m.mihomo == nil {
+		return 0
+	}
+	st := m.mihomo.Status()
+	if !st.Running || st.Port <= 0 {
+		return 0
+	}
+	return st.Port
+}
+
+// markCandidateSource 给指定端口打来源标。端口为 0 时不做任何事。
+func markCandidateSource(cands []localProxyCandidate, port int, source string) {
+	if port <= 0 {
+		return
+	}
+	for i := range cands {
+		if cands[i].Port == port {
+			cands[i].Source = source
+		}
+	}
 }
 
 // proxyPoolDetectLocal 是 UI 的「检测本机 Clash」入口。
@@ -281,7 +250,13 @@ func (s *Server) proxyPoolDetectLocal(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Target) == "" {
 		req.Target = settingOr(s.m.pg, settingProxyCheckTarget, defaultProxyCheckTarget)
 	}
-	cands := detectLocalProxyCandidates(r.Context(), s.m.pg, req.Ports, req.Target)
+	managedPort := managedMihomoPort(s.m)
+	extra := append([]int(nil), req.Ports...)
+	if managedPort > 0 {
+		extra = append(extra, managedPort)
+	}
+	cands := detectLocalProxyCandidates(r.Context(), s.m.pg, extra, req.Target)
+	markCandidateSource(cands, managedPort, "mihomo-managed")
 	added := 0
 	if req.Use {
 		var err error

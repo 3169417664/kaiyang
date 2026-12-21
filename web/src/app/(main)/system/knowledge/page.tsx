@@ -5,6 +5,8 @@ import * as React from "react";
 import { RefreshCwIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +16,7 @@ import { api } from "@/lib/api";
 import type { KnowledgeConfig, KnowledgeDoc, KnowledgeHit } from "@/lib/types";
 
 export default function KnowledgePage() {
+  const confirm = useConfirm();
   const [docs, setDocs] = React.useState<KnowledgeDoc[]>([]);
   const [scope, setScope] = React.useState<"global" | "task">("global");
   const [taskId, setTaskId] = React.useState("");
@@ -69,21 +72,22 @@ export default function KnowledgePage() {
   }
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">知识库</h1>
-          <p className="mt-1 text-muted-foreground text-sm">全局 + 任务双层 RAG；pgvector/embedder 缺失时自动降级关键词检索。</p>
-        </div>
-        <div className="flex items-end gap-2">
-          <select className="h-9 rounded-md border bg-background px-3 text-sm" value={scope} onChange={(e) => setScope(e.target.value as "global" | "task")}>
-            <option value="global">全局知识库</option>
-            <option value="task">任务知识库</option>
-          </select>
-          {scope === "task" && <Input className="w-36" value={taskId} onChange={(e) => setTaskId(e.target.value.replace(/[^0-9]/g, ""))} placeholder="任务 ID" />}
-          <Button variant="outline" onClick={load}><RefreshCwIcon className="size-4" /> 刷新</Button>
-        </div>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="知识库"
+        title="知识库"
+        description="全局 + 任务双层 RAG；pgvector/embedder 缺失时自动降级关键词检索。"
+        actions={
+          <>
+            <select className="h-8 rounded-md border bg-background px-3 text-sm" value={scope} onChange={(e) => setScope(e.target.value as "global" | "task")}>
+              <option value="global">全局知识库</option>
+              <option value="task">任务知识库</option>
+            </select>
+            {scope === "task" && <Input className="h-8 w-36" value={taskId} onChange={(e) => setTaskId(e.target.value.replace(/[^0-9]/g, ""))} placeholder="任务 ID" />}
+            <Button variant="outline" size="sm" onClick={load}><RefreshCwIcon className="size-4" /> 刷新</Button>
+          </>
+        }
+      />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -159,7 +163,13 @@ export default function KnowledgePage() {
                   <td className="py-2 pr-4"><Badge variant={d.indexed ? "secondary" : "outline"}>{d.indexed ? "已索引" : "未索引"}</Badge></td>
                   <td className="py-2 pr-4">
                     <Button size="sm" variant="ghost" className="text-destructive" onClick={async () => {
-                      if (!window.confirm(`删除文档「${d.title}」？`)) return;
+                      const ok = await confirm({
+                        title: `删除文档「${d.title}」？`,
+                        description: "删除后文档与索引一并移除，不可恢复。",
+                        confirmText: "删除",
+                        destructive: true,
+                      });
+                      if (!ok) return;
                       try { await api.deleteKnowledgeDoc(d.id); toast.success("已删除"); await load(); }
                       catch (e) { toast.error((e as Error).message || "删除失败"); }
                     }}><Trash2Icon className="size-4" /></Button>

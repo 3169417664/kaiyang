@@ -9,6 +9,7 @@ import {
   NetworkIcon, RadarIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, WorkflowIcon,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -148,29 +149,24 @@ function Faq({ q, children }: { q: string; children: React.ReactNode }) {
 
 export default function HelpPage() {
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <CircleHelpIcon className="size-5" /> 开阳 KAIYANG · 使用帮助
-          </CardTitle>
-          <p className="text-muted-foreground text-sm leading-relaxed">
-            开阳是一个多 Agent 自主渗透测试平台：规划者（planner）读态势派意图，执行者（worker）逐条验证并写回事实，
-            发现、证据、流量与命令全程留痕，最后一键出中文报告。本页按「上手 → 模块 → 配置 → 排障」组织，
-            左侧目录可跳转。
-          </p>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          {[
-            "任务范围 task_scope = 唯一授权边界",
-            "凭据进保险库，接口只回掩码",
-            "全部命令与流量可回看",
-            "报告：中文 docx",
-          ].map((t) => (
-            <Badge key={t} variant="outline" className="font-normal">{t}</Badge>
-          ))}
-        </CardContent>
-      </Card>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+      <PageHeader
+        eyebrow="帮助"
+        title="开阳 KAIYANG · 使用帮助"
+        description="开阳是一个多 Agent 自主渗透测试平台：规划者（planner）读态势派意图，执行者（worker）逐条验证并写回事实，发现、证据、流量与命令全程留痕，最后一键出中文报告。本页按「上手 → 模块 → 配置 → 排障」组织，左侧目录可跳转。"
+        actions={
+          <>
+            {[
+              "任务范围 task_scope = 唯一授权边界",
+              "凭据进保险库，接口只回掩码",
+              "全部命令与流量可回看",
+              "报告：中文 docx",
+            ].map((t) => (
+              <Badge key={t} variant="outline" className="font-normal">{t}</Badge>
+            ))}
+          </>
+        }
+      />
 
       <Alert>
         <ShieldCheckIcon />

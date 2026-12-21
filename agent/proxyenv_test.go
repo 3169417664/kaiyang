@@ -12,8 +12,8 @@ func TestProxyEnvEmptyIsNil(t *testing.T) {
 }
 
 func TestProxyEnvSetsAllProxyForSocks5(t *testing.T) {
-	// Capture-off egress path: a socks5 proxy, no MITM CA. ALL_PROXY must be set
-	// (curl reads socks5 only from there), and no CA vars should appear.
+	// Capture-off egress path: a socks5 proxy, no MITM CA. ALL_PROXY 必须带
+	// socks5h://（远端解析），且不写 HTTP(S)_PROXY（curl 会把 socks 当 HTTP 代理用坏）。
 	env := proxyEnv("socks5://10.0.0.1:1080", "")
 	has := func(prefix string) bool {
 		for _, e := range env {
@@ -23,10 +23,13 @@ func TestProxyEnvSetsAllProxyForSocks5(t *testing.T) {
 		}
 		return false
 	}
-	for _, want := range []string{"HTTP_PROXY=", "HTTPS_PROXY=", "ALL_PROXY=", "all_proxy="} {
+	for _, want := range []string{"ALL_PROXY=socks5h://10.0.0.1:1080", "all_proxy=socks5h://10.0.0.1:1080", "EGRESS_PROXY=socks5://10.0.0.1:1080"} {
 		if !has(want) {
 			t.Errorf("proxyEnv missing %s: %v", want, env)
 		}
+	}
+	if has("HTTP_PROXY=") || has("HTTPS_PROXY=") {
+		t.Errorf("socks5 egress must not write HTTP(S)_PROXY: %v", env)
 	}
 	if has("SSL_CERT_FILE=") || has("CURL_CA_BUNDLE=") {
 		t.Errorf("proxyEnv without CA must not inject CA vars: %v", env)

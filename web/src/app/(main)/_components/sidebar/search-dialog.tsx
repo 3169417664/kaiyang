@@ -17,32 +17,35 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import type { NavMainItem } from "@/navigation/sidebar/sidebar-items";
-import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
+import { navDomainKey, navItemKey } from "@/lib/i18n/core";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { usePermissions } from "@/hooks/use-permissions";
+import type { NavGroup, NavMainItem } from "@/navigation/sidebar/sidebar-items";
+import { filterSidebarByPermissions, sidebarItems } from "@/navigation/sidebar/sidebar-items";
 
 type SearchItem = {
   id: string;
   group: string;
+  groupKey: string;
   label: string;
+  labelKey: string;
   url: string;
   icon?: NavMainItem["icon"];
   disabled?: boolean;
   newTab?: boolean;
 };
 
-const sidebarGroupLabels = new Set(sidebarItems.flatMap((group) => (group.label ? [group.label] : [])));
-
-function getSubItemGroup(groupLabel: string | undefined, itemTitle: string) {
-  return sidebarGroupLabels.has(itemTitle) ? (groupLabel ?? "Other") : itemTitle;
-}
-
-const searchItems: SearchItem[] = sidebarItems.flatMap((group) =>
+function buildSearchItems(groups: NavGroup[]): SearchItem[] {
+  return groups.flatMap((group) =>
   group.items.flatMap((item) => {
+    const groupKey = navDomainKey(group.id ?? "");
     if (item.subItems) {
       return item.subItems.map((sub) => ({
         id: sub.id,
-        group: getSubItemGroup(group.label, item.title),
+        group: group.label ?? "Other",
+        groupKey,
         label: sub.title,
+        labelKey: navItemKey(sub.id),
         url: sub.url,
         icon: item.icon,
         disabled: sub.disabled,
@@ -53,7 +56,9 @@ const searchItems: SearchItem[] = sidebarItems.flatMap((group) =>
       {
         id: item.id,
         group: group.label ?? "Other",
+        groupKey,
         label: item.title,
+        labelKey: navItemKey(item.id),
         url: item.url,
         icon: item.icon,
         disabled: item.disabled,
@@ -61,13 +66,12 @@ const searchItems: SearchItem[] = sidebarItems.flatMap((group) =>
       },
     ];
   }),
-);
+  );
+}
 
 function getAvailableItems(items: SearchItem[]) {
   return items.filter((item) => !item.disabled && !item.url.includes("coming-soon"));
 }
-
-const recommendations = getAvailableItems(searchItems);
 
 function groupBy(items: SearchItem[]) {
   const groups = [...new Set(items.map((item) => item.group))];
@@ -78,9 +82,16 @@ function groupBy(items: SearchItem[]) {
 }
 
 export function SearchDialog() {
+  const { t, tf } = useT();
+  const { permissions } = usePermissions();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const router = useRouter();
+  const searchItems = React.useMemo(
+    () => buildSearchItems(filterSidebarByPermissions(sidebarItems, permissions)),
+    [permissions],
+  );
+  const recommendations = React.useMemo(() => getAvailableItems(searchItems), [searchItems]);
 
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -108,24 +119,38 @@ export function SearchDialog() {
     }
   };
 
+  // 展示层按 locale 翻译；过滤值保留原文，保证任一语言下都能用中文原词搜到。
+  const localized = (item: SearchItem) => ({
+    group: tf(item.groupKey, item.group),
+    label: tf(item.labelKey, item.label),
+  });
+
   const renderGroups = (items: SearchItem[]) =>
     groupBy(items).map(({ group, items: groupItems }, index) => (
       <React.Fragment key={group}>
         {index > 0 && <CommandSeparator />}
-        <CommandGroup heading={group}>
-          {groupItems.map((item) => (
-            <CommandItem
-              disabled={item.disabled}
-              key={`${group}-${item.id}`}
-              value={`${item.group} ${item.label}`}
-              onSelect={() => handleSelect(item)}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                {item.icon && <item.icon />}
-                <span className="truncate">{item.label}</span>
-              </span>
-            </CommandItem>
-          ))}
+        <CommandGroup
+          heading={(() => {
+            const src = searchItems.find((i) => i.group === group);
+            return src ? tf(src.groupKey, src.group) : group;
+          })()}
+        >
+          {groupItems.map((item) => {
+            const l = localized(item);
+            return (
+              <CommandItem
+                disabled={item.disabled}
+                key={`${group}-${item.id}`}
+                value={`${item.group} ${item.label} ${l.group} ${l.label}`}
+                onSelect={() => handleSelect(item)}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  {item.icon && <item.icon />}
+                  <span className="truncate">{l.label}</span>
+                </span>
+              </CommandItem>
+            );
+          })}
         </CommandGroup>
       </React.Fragment>
     ));
@@ -138,16 +163,20 @@ export function SearchDialog() {
         className="px-0! font-normal text-muted-foreground hover:no-underline"
       >
         <Search data-icon="inline-start" />
-        Search
+        {t("common.search")}
         <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-medium text-[10px]">
           <span className="text-xs">⌘</span>J
         </kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <Command>
-          <CommandInput placeholder="Search dashboards, users, and more…" value={query} onValueChange={setQuery} />
+          <CommandInput
+            placeholder={tf("shell.searchPlaceholder", "Search dashboards, users, and more…")}
+            value={query}
+            onValueChange={setQuery}
+          />
           <CommandList>
-            <CommandEmpty>No results found.</CommandEmpty>
+            <CommandEmpty>{tf("shell.noResults", "No results found.")}</CommandEmpty>
             {query ? renderGroups(searchItems) : renderGroups(recommendations)}
           </CommandList>
         </Command>

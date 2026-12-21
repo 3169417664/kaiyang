@@ -95,25 +95,16 @@ func downloadOnce(ctx context.Context, c *http.Client, rawURL, dst string, size 
 
 	// hop 处理 416 回退：服务器少数实现不接受 Range，本地清掉断点全量重下。
 	for hop := 0; ; hop++ {
-		// rawURL 已被 checkURLCtx / embeddedGitHubURL / mirrorChecker 约束：
-		// 镜像地址必须内嵌官方 GitHub URL，重定向每一跳同样过检查器。
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		reqCtx, cerr := checkerForURL(ctx, rawURL)
+		if cerr != nil {
+			return "", false, cerr
+		}
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			return "", false, err
 		}
-		// 镜像候选不是官方白名单域名。放行条件与 probeMirror 一致：镜像 URL
-		// 必须内嵌一个能通过官方白名单的原始 GitHub 地址（防借道 SSRF）；
-		// 校验器挂进请求 ctx，重定向的每一跳同样受约束。
-		reqCtx := ctx
 		if err := checkURLCtx(reqCtx, req.URL); err != nil {
-			if _, embErr := embeddedGitHubURL(req.URL); embErr != nil {
-				return "", false, nonRetryable(err)
-			}
-			reqCtx = withChecker(ctx, mirrorChecker(req.URL))
-			req = req.WithContext(reqCtx)
-			if err := checkURLCtx(reqCtx, req.URL); err != nil {
-				return "", false, nonRetryable(err)
-			}
+			return "", false, err
 		}
 		req.Header.Set("User-Agent", "kaiyang-selfupdate")
 		if have > 0 {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/url"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -358,11 +359,15 @@ type Manager struct {
 	llmRecOn    bool   // LLM 录制开关（默认关；settings.llm_record）
 	// 联网搜索开关与来源（默认关；settings.web_search_*）。brave-free 需要 braveKey；tavily 需要 tavilyKey。
 	// webSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关。
+	// webSearchBaseURL/APIKey 是 DeepSeek 独立搜索凭据（空=回退激活的官方 https LLM 配置）。
 	webSearchOn      bool
 	webSearchBackend string
 	braveKey         string
 	tavilyKey        string
 	webSearchProxy   string
+	webSearchBaseURL string
+	webSearchAPIKey  string
+	webSearchModel   string // 兼容保留：原生搜索接口不使用模型，忽略
 	// globalProxy is the egress proxy all target traffic routes through
 	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
 	// capture is on it becomes the MITM's upstream; when capture is off it is
@@ -493,6 +498,9 @@ const (
 	settingBraveKey            = "brave_search_api_key"
 	settingTavilyKey           = "tavily_search_api_key"
 	settingWebSearchProxy      = "web_search_proxy"
+	settingWebSearchBaseURL    = "web_search_base_url"
+	settingWebSearchAPIKey     = "web_search_api_key"
+	settingWebSearchModel      = "web_search_model"
 	// settingGlobalProxy is the global egress proxy for all target traffic
 	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
 	// only routes the search backend) and the per-profile LLM proxy.
@@ -543,9 +551,13 @@ const (
 	settingNoaCompaction = "noa_compaction"
 	// defaultWebSearchBackend is used when web search is on but no backend was picked.
 	defaultWebSearchBackend = "ddgs"
-	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
-	// key, so it only works on an anthropic-format profile pointed at DeepSeek.
+	// deepSeekWebSearchBackend = 官方 DeepSeek 搜索接口（/v1/tools/search）：
+	// 优先用独立保存的 web_search_base_url/api_key，缺失时才回退激活的
+	// LLM 配置（且仅限官方 https 端点）。搜索直连 REST，不再消耗模型调用。
 	deepSeekWebSearchBackend = "deepseek"
+	// deepSeekOfficialBaseURL is used when an independent search key is saved
+	// without an explicit base URL.
+	deepSeekOfficialBaseURL = "https://api.deepseek.com"
 	// defaultWorkers is the concurrent work-agent count when the setting is unset.
 	defaultWorkers = 3
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
@@ -855,6 +867,15 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
 		m.webSearchProxy = v
 	}
+	if v, ok, _ := pg.GetSetting(settingWebSearchBaseURL); ok {
+		m.webSearchBaseURL = strings.TrimSpace(v)
+	}
+	if v, ok, _ := pg.GetSetting(settingWebSearchAPIKey); ok {
+		m.webSearchAPIKey = strings.TrimSpace(v)
+	}
+	if v, ok, _ := pg.GetSetting(settingWebSearchModel); ok {
+		m.webSearchModel = strings.TrimSpace(v) // 兼容保留：原生搜索接口不使用模型
+	}
 	// Global egress proxy (default: direct). When capture is on, feed it to the
 	// MITM as its upstream so recorded traffic exits through it; when capture is
 	// off, ProxyAddr hands it to agents directly (bash env / WebFetch).
@@ -1081,24 +1102,108 @@ func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
 	}
 	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
 	if backend == deepSeekWebSearchBackend {
-		o.DeepSeekBaseURL, o.DeepSeekAPIKey, o.DeepSeekModel = m.deepSeekSearchCreds()
+		base, key, _ := m.deepSeekSearchCreds()
+		// A keyed backend without usable credentials would make the SDK fail at
+		// session build; leave the tool off instead (the settings page offers a
+		// test button that explains the failure).
+		if key == "" || !deepSeekBaseUsable(base) {
+			on = false
+		}
+		o.Enabled = on
+		o.DeepSeekBaseURL, o.DeepSeekAPIKey = base, key
 	}
 	return o
 }
 
-// deepSeekSearchCreds resolves the credentials the "deepseek" search backend
-// borrows from the active LLM profile (it has no key of its own). Whether that
-// profile can actually drive server-side search — DeepSeek exposes it only on
-// the Anthropic-format endpoint — is deliberately NOT validated here: the UI
-// states the requirement and the user decides. A profile that can't serve it
-// simply fails at search time (or at the settings page's 测试 button), which is
-// the same feedback every other backend gives for a bad key.
+// deepSeekSearchCreds prefers the independent search credentials saved in
+// web_search_base_url/api_key. Only when either one is missing does it fall back
+// to the active LLM profile, and only when that profile is an official DeepSeek
+// endpoint over https — the key travels as a Bearer token, so a plaintext or
+// third-party profile is never borrowed silently. The model is not returned:
+// the native search API takes no model parameter.
 func (m *Manager) deepSeekSearchCreds() (baseURL, apiKey, model string) {
-	p, err := m.pg.ActiveProfile()
-	if err != nil || p == nil {
+	m.mu.RLock()
+	baseURL, apiKey = m.webSearchBaseURL, m.webSearchAPIKey
+	m.mu.RUnlock()
+	if apiKey != "" {
+		if baseURL == "" {
+			baseURL = deepSeekOfficialBaseURL
+		}
+		if !deepSeekBaseUsable(baseURL) {
+			return "", "", ""
+		}
+		return baseURL, apiKey, ""
+	}
+	if m.pg == nil {
 		return "", "", ""
 	}
-	return p.BaseURL, p.APIKey, p.Model
+	p, err := m.pg.ActiveProfile()
+	if err != nil || p == nil || !deepSeekOfficialBase(p.BaseURL) {
+		return "", "", ""
+	}
+	return p.BaseURL, p.APIKey, ""
+}
+
+// deepSeekOfficialBase reports whether base is an https endpoint on DeepSeek's
+// own domain. Used for the active-profile fallback, where the operator did not
+// explicitly choose a search endpoint.
+func deepSeekOfficialBase(base string) bool {
+	u := parseDeepSeekBase(base)
+	if u == nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "deepseek.com" || strings.HasSuffix(h, ".deepseek.com")
+}
+
+// parseDeepSeekBase parses a configured base, treating a bare host as https
+// (the UI shows the same normalization). nil means unusable.
+func parseDeepSeekBase(base string) *url.URL {
+	b := strings.TrimSpace(base)
+	if b == "" {
+		return nil
+	}
+	if !strings.Contains(b, "://") {
+		b = "https://" + b
+	}
+	u, err := url.Parse(b)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	return u
+}
+
+// deepSeekBaseUsable rejects endpoints that would send the Bearer key somewhere
+// unsafe: official hosts must use https, and only http(s) URLs are accepted.
+// Third-party gateways may be plain http because they are often internal
+// proxies chosen explicitly by the operator.
+func deepSeekBaseUsable(base string) bool {
+	u := parseDeepSeekBase(base)
+	if u == nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return false
+	}
+	if deepSeekOfficialBase(base) {
+		return true
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "deepseek.com" || strings.HasSuffix(h, ".deepseek.com") {
+		// 官方域名的明文端点会以 Bearer 发送 Key，必须拒绝。
+		return false
+	}
+	return true
+}
+
+// WebSearchIndependent returns the independently saved DeepSeek search
+// credentials. The key is never echoed to the UI — the settings payload only
+// reports whether it is set.
+func (m *Manager) WebSearchIndependent() (baseURL, apiKey, model string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.webSearchBaseURL, m.webSearchAPIKey, m.webSearchModel
 }
 
 // WebSearchEnabled reports whether web search is enabled.
@@ -1134,7 +1239,7 @@ func (m *Manager) ProxyPoolEnabled() bool {
 // proxy are each left untouched when nil (so toggling the switch doesn't wipe a saved
 // key/proxy; pass a pointer to "" to clear). Callers must rebuild agents (applyLLM)
 // afterwards so the settings take effect.
-func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, proxy *string) error {
+func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, proxy, baseURL, apiKey, model *string) error {
 	backend = strings.TrimSpace(backend)
 	if backend == "" {
 		backend = defaultWebSearchBackend
@@ -1172,6 +1277,27 @@ func (m *Manager) SetWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 		}
 		m.mu.Lock()
 		m.webSearchProxy = p
+		m.mu.Unlock()
+	}
+	// DeepSeek 独立搜索凭据：与 brave/tavily 同款「null=不改，""=清除」语义。
+	for _, item := range []struct {
+		key   string
+		value *string
+		dst   *string
+	}{
+		{settingWebSearchBaseURL, baseURL, &m.webSearchBaseURL},
+		{settingWebSearchAPIKey, apiKey, &m.webSearchAPIKey},
+		{settingWebSearchModel, model, &m.webSearchModel}, // 兼容保留：原生接口忽略
+	} {
+		if item.value == nil {
+			continue
+		}
+		v := strings.TrimSpace(*item.value)
+		if err := m.pg.SetSetting(item.key, v); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		*item.dst = v
 		m.mu.Unlock()
 	}
 	return nil
@@ -1309,7 +1435,9 @@ func (m *Manager) ProxyAddr() string {
 			if g != "" {
 				return g
 			}
-			if m.traffic.StrictEgress() {
+			// P0：池已配置但全部熔断时失败关闭（无论是否严格出口）——录制代理挂了
+			// 不能变成「绕过出口直连」，那会把真实 IP 直接暴露给目标。
+			if m.traffic.ProxyPoolConfigured() || m.traffic.StrictEgress() {
 				return strictEgressBlockProxy
 			}
 			return ""
@@ -1321,7 +1449,9 @@ func (m *Manager) ProxyAddr() string {
 		if p := m.traffic.ProxyPoolPick(""); p != "" {
 			return p
 		}
-		if m.traffic.StrictEgress() && m.traffic.ProxyPoolConfigured() {
+		// P0：池已配置但全部熔断：有全局代理就走全局代理（仍是代理），
+		// 没有就返回哨兵地址让请求失败——绝不回退直连（无论是否严格出口）。
+		if m.traffic.ProxyPoolConfigured() {
 			m.mu.RLock()
 			g := m.globalProxy
 			m.mu.RUnlock()

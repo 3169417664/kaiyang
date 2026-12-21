@@ -1,56 +1,26 @@
 "use client";
 
 import * as React from "react";
+
+import { BotIcon, ListFilterIcon, PencilIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
-import {
-  BotIcon,
-  ListFilterIcon,
-  PencilIcon,
-  PlusIcon,
-  ShieldAlertIcon,
-  Trash2Icon,
-} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { displayBuiltinZh } from "@/lib/i18n/builtin-labels";
+import { tfNow } from "@/lib/i18n/now";
 import type {
   InterceptAction,
   InterceptRule,
@@ -89,7 +59,11 @@ function JudgeSparkbars({ daily }: { daily: JudgeDayUsage[] }) {
         return (
           <div
             key={d.date}
-            title={`${d.date} · ${d.calls} 次 · ${fmtTokens(total)} tokens`}
+            title={tfNow("icept.i030", "{date} · {calls} 次 · {total} tokens", {
+              date: d.date,
+              calls: d.calls,
+              total: fmtTokens(total),
+            })}
             className="min-w-[2px] flex-1 rounded-sm bg-violet-500/60 hover:bg-violet-500"
             style={{ height: `${h}%` }}
           />
@@ -109,36 +83,37 @@ function sdkTool(key: string, description: string): Tool {
 }
 
 const SDK_EXEC: Tool[] = [
-  sdkTool("Bash",        "在 shell 中执行命令"),
-  sdkTool("WebFetch",    "发起 HTTP/HTTPS 请求（含代理支持）"),
-  sdkTool("web_search",  "网络搜索"),
-  sdkTool("shell_open",  "开启持久 PTY 交互会话"),
-  sdkTool("shell_send",  "向交互会话发送输入"),
-  sdkTool("shell_read",  "读取交互会话输出"),
-  sdkTool("shell_close", "关闭交互会话"),
-  sdkTool("shell_list",  "列出所有交互会话"),
+  sdkTool("Bash", tfNow("icept.i031", "在 shell 中执行命令")),
+  sdkTool("WebFetch", tfNow("icept.i032", "发起 HTTP/HTTPS 请求（含代理支持）")),
+  sdkTool("web_search", tfNow("icept.i033", "网络搜索")),
+  sdkTool("shell_open", tfNow("icept.i034", "开启持久 PTY 交互会话")),
+  sdkTool("shell_send", tfNow("icept.i035", "向交互会话发送输入")),
+  sdkTool("shell_read", tfNow("icept.i036", "读取交互会话输出")),
+  sdkTool("shell_close", tfNow("icept.i037", "关闭交互会话")),
+  sdkTool("shell_list", tfNow("icept.i038", "列出所有交互会话")),
 ];
 
 const SDK_WRITE: Tool[] = [
-  sdkTool("Write",     "写入文件"),
-  sdkTool("Edit",      "编辑文件（精确替换）"),
-  sdkTool("MultiEdit", "批量编辑文件"),
+  sdkTool("Write", tfNow("icept.i039", "写入文件")),
+  sdkTool("Edit", tfNow("icept.i040", "编辑文件（精确替换）")),
+  sdkTool("MultiEdit", tfNow("icept.i041", "批量编辑文件")),
 ];
 
 const SDK_KEYS = new Set([...SDK_EXEC, ...SDK_WRITE].map((t) => t.key));
 
 function groupTools(dbTools: Tool[]) {
-  const sys: Tool[] = [], custom: Tool[] = [];
+  const sys: Tool[] = [],
+    custom: Tool[] = [];
   for (const t of dbTools) {
     if (SDK_KEYS.has(t.key)) continue; // already covered by hardcoded groups
     if (t.system) sys.push(t);
-    else          custom.push(t);
+    else custom.push(t);
   }
   return [
-    { label: "执行类",      tools: SDK_EXEC },
-    { label: "写入/编辑类", tools: SDK_WRITE },
-    { label: "系统工具",    tools: sys },
-    { label: "自定义工具",  tools: custom },
+    { label: tfNow("icept.i042", "执行类"), tools: SDK_EXEC },
+    { label: tfNow("icept.i043", "写入/编辑类"), tools: SDK_WRITE },
+    { label: tfNow("icept.i044", "系统工具"), tools: sys },
+    { label: tfNow("icept.i045", "自定义工具"), tools: custom },
   ].filter((g) => g.tools.length > 0);
 }
 
@@ -178,18 +153,20 @@ const defaultForm = (): RuleForm => ({
 // ---- small components ----
 
 function ActionBadge({ action }: { action: InterceptAction }) {
-  if (action === "allow") return <Badge variant="secondary">允许</Badge>;
-  if (action === "deny")  return <Badge variant="destructive">禁止</Badge>;
-  if (action === "judge") return <Badge variant="default">Agent 研判</Badge>;
-  return <Badge variant="outline" className="border-amber-400 text-amber-600">申请</Badge>;
+  if (action === "allow") return <Badge variant="secondary">{tfNow("tasks.i106", "允许")}</Badge>;
+  if (action === "deny") return <Badge variant="destructive">{tfNow("tasks.i105", "禁止")}</Badge>;
+  if (action === "judge") return <Badge variant="default">{tfNow("icept.i046", "Agent 研判")}</Badge>;
+  return (
+    <Badge variant="outline" className="border-amber-400 text-amber-600">
+      {tfNow("icept.i047", "申请")}
+    </Badge>
+  );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
-        {label}
-      </Label>
+      <Label className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{label}</Label>
       {children}
     </div>
   );
@@ -232,7 +209,7 @@ function JudgeCard() {
       setCfg(j);
       setProfiles(ps);
     } catch (e) {
-      toast.error(`加载模型兜底配置失败: ${(e as Error).message}`);
+      toast.error(tfNow("icept.i048", "加载模型兜底配置失败: {message}", { message: (e as Error).message }));
     } finally {
       setLoading(false);
     }
@@ -255,10 +232,10 @@ function JudgeCard() {
     setSaving(true);
     try {
       await api.interceptSetJudgeConfig(cfg);
-      toast.success("模型兜底配置已保存");
+      toast.success(tfNow("icept.i049", "模型兜底配置已保存"));
       await load(); // 回读:提示词若清空则回填内置模板
     } catch (e) {
-      toast.error(`保存失败: ${(e as Error).message}`);
+      toast.error(tfNow("icept.i050", "保存失败: {message}", { message: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -271,9 +248,9 @@ function JudgeCard() {
       await api.interceptSetJudgeConfig({ ...cfg, prompt: "" });
       const j = await api.interceptGetJudgeConfig();
       setCfg(j);
-      toast.success("已恢复内置默认模板");
+      toast.success(tfNow("icept.i051", "已恢复内置默认模板"));
     } catch (e) {
-      toast.error(`恢复失败: ${(e as Error).message}`);
+      toast.error(tfNow("icept.i052", "恢复失败: {message}", { message: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -290,14 +267,19 @@ function JudgeCard() {
         <div className="flex items-center gap-2.5">
           <BotIcon className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600" : "text-muted-foreground"}`} />
           <div>
-            <p className="font-semibold text-sm leading-tight">模型兜底审批</p>
+            <p className="font-semibold text-sm leading-tight">{tfNow("icept.i053", "模型兜底审批")}</p>
             <p className="mt-0.5 text-muted-foreground text-xs">
-              在<span className="font-medium text-foreground">拦截范围</span>内、且<span className="font-medium text-foreground">没有任何拦截规则命中</span>的命令，才由模型做语义判断（放行 / 转人工 / 拦截）
+              {tfNow("icept.i235", "在")}<span className="font-medium text-foreground">{tfNow("icept.i054", "拦截范围")}</span>
+              {tfNow("icept.i055", "内、且")}
+              <span className="font-medium text-foreground">{tfNow("icept.i056", "没有任何拦截规则命中")}</span>
+              {tfNow("icept.i236", "的命令，才由模型做语义判断（放行 / 转人工 / 拦截）")}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className="text-muted-foreground text-xs">{cfg.enabled ? "已启用" : "未启用"}</span>
+          <span className="text-muted-foreground text-xs">
+            {cfg.enabled ? tfNow("icept.i057", "已启用") : tfNow("sync.i015", "未启用")}
+          </span>
           <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
         </div>
       </div>
@@ -308,26 +290,26 @@ function JudgeCard() {
           <CardContent className="p-4">
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <p className="font-medium text-sm">审批 Token 消耗</p>
+                <p className="font-medium text-sm">{tfNow("icept.i058", "审批 Token 消耗")}</p>
                 <p className="text-muted-foreground text-xs">
-                  模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起
+                  {tfNow("icept.i237", "模型兜底审批累计用量,单独计量(worker=judge),不与各模型配置的统计混在一起")}
                 </p>
               </div>
               <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={loadUsage}>
-                刷新
+                {tfNow("common.refresh", "刷新")}
               </Button>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              <JudgeStat label="审批调用" value={usage.calls.toLocaleString()} />
-              <JudgeStat label="输入 Token" value={fmtTokens(usage.input_tokens)} />
-              <JudgeStat label="输出 Token" value={fmtTokens(usage.output_tokens)} />
-              <JudgeStat label="缓存读" value={fmtTokens(usage.cache_read_tokens)} />
-              <JudgeStat label="缓存写" value={fmtTokens(usage.cache_write_tokens)} />
+              <JudgeStat label={tfNow("icept.i059", "审批调用")} value={usage.calls.toLocaleString()} />
+              <JudgeStat label={tfNow("icept.i060", "输入 Token")} value={fmtTokens(usage.input_tokens)} />
+              <JudgeStat label={tfNow("icept.i061", "输出 Token")} value={fmtTokens(usage.output_tokens)} />
+              <JudgeStat label={tfNow("dashboard.cacheRead", "缓存读")} value={fmtTokens(usage.cache_read_tokens)} />
+              <JudgeStat label={tfNow("icept.i062", "缓存写")} value={fmtTokens(usage.cache_write_tokens)} />
             </div>
             {usage.daily.length > 0 && (
               <div className="mt-4">
                 <p className="mb-2 text-[10px] text-muted-foreground uppercase tracking-wider">
-                  近 30 天每日消耗(输入 + 输出)
+                  {tfNow("icept.i238", "近 30 天每日消耗(输入 + 输出)")}
                 </p>
                 <JudgeSparkbars daily={usage.daily} />
               </div>
@@ -343,21 +325,23 @@ function JudgeCard() {
             <CardContent className="flex h-full flex-col gap-2 p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-medium text-sm">审批提示词</p>
-                  <p className="text-muted-foreground text-xs">模型据此判定 ALLOW / ASK / DENY，可直接编辑</p>
+                  <p className="font-medium text-sm">{tfNow("icept.i063", "审批提示词")}</p>
+                  <p className="text-muted-foreground text-xs">
+                    {tfNow("icept.i064", "模型据此判定 ALLOW / ASK / DENY，可直接编辑")}
+                  </p>
                 </div>
                 <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
-                  恢复默认模板
+                  {tfNow("icept.i239", "恢复默认模板")}
                 </Button>
               </div>
               <Textarea
                 className="min-h-[22rem] flex-1 resize-none font-mono text-xs leading-relaxed"
                 value={cfg.prompt}
                 onChange={(e) => patch({ prompt: e.target.value })}
-                placeholder="留空使用内置模板"
+                placeholder={tfNow("icept.i065", "留空使用内置模板")}
                 spellCheck={false}
               />
-              <p className="text-right text-[11px] text-muted-foreground">{cfg.prompt.length} 字</p>
+              <p className="text-right text-[11px] text-muted-foreground">{cfg.prompt.length} {tfNow("icept.i240", "字")}</p>
             </CardContent>
           </Card>
 
@@ -365,12 +349,16 @@ function JudgeCard() {
           <Card className="lg:col-span-2">
             <CardContent className="space-y-5 p-4">
               <div className="space-y-4">
-                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">判定模型与策略</p>
-                <Field label="审批模型">
+                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                  {tfNow("icept.i066", "判定模型与策略")}
+                </p>
+                <Field label={tfNow("icept.i067", "审批模型")}>
                   <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={FOLLOW_ACTIVE}>跟随激活配置</SelectItem>
+                      <SelectItem value={FOLLOW_ACTIVE}>{tfNow("icept.i068", "跟随激活配置")}</SelectItem>
                       {profiles.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
                           {p.name}（{p.model}）
@@ -379,7 +367,7 @@ function JudgeCard() {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label="模型判定超时（秒）">
+                <Field label={tfNow("icept.i069", "模型判定超时（秒）")}>
                   <Input
                     type="number"
                     min={1}
@@ -390,23 +378,25 @@ function JudgeCard() {
                     }}
                   />
                   <p className="text-muted-foreground mt-1 text-xs">
-                    思考型模型（强制 adaptive thinking 的那些）的判定耗时随命令长度而变：
-                    短命令几秒，长命令（几百上千字符的 shell 脚本）明显更久；正文为空时还会
-                    升预算重试。给短了会把「模型其实能判定」误判成超时失败——默认 180 秒。
+                    {tfNow("icept.i241", "思考型模型（强制 adaptive thinking 的那些）的判定耗时随命令长度而变：短命令几秒，长命令（几百上千字符的 shell 脚本）明显更久；正文为空时还会升预算重试。给短了会把「模型其实能判定」误判成超时失败——默认 180 秒。")}
                   </p>
                 </Field>
-                <Field label="模型失败时（出错 / 超时 / 无法解析）">
-                  <Select value={cfg.fail_action} onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                <Field label={tfNow("icept.i070", "模型失败时（出错 / 超时 / 无法解析）")}>
+                  <Select
+                    value={cfg.fail_action}
+                    onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="ask">转人工审批（推荐）</SelectItem>
-                      <SelectItem value="allow">放行</SelectItem>
-                      <SelectItem value="deny">拦截</SelectItem>
+                      <SelectItem value="ask">{tfNow("icept.i071", "转人工审批（推荐）")}</SelectItem>
+                      <SelectItem value="allow">{tfNow("status.audit.allow", "放行")}</SelectItem>
+                      <SelectItem value="deny">{tfNow("status.audit.block", "拦截")}</SelectItem>
                     </SelectContent>
                   </Select>
                   <span className="text-muted-foreground text-xs">
-                    模型挂掉时「放行」等于关卡自动敞开（多半是配置问题：thinking 不兼容、额度耗尽、上游 5xx），
-                    推荐转人工——至少会留下一条待办记录。
+                    {tfNow("icept.i242", "模型挂掉时「放行」等于关卡自动敞开（多半是配置问题：thinking 不兼容、额度耗尽、上游 5xx），推荐转人工——至少会留下一条待办记录。")}
                   </span>
                 </Field>
               </div>
@@ -414,8 +404,10 @@ function JudgeCard() {
               <Separator />
 
               <div className="space-y-4">
-                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">人工审批（模型判为「转人工」时）</p>
-                <Field label="审批等待超时（秒）">
+                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                  {tfNow("icept.i072", "人工审批（模型判为「转人工」时）")}
+                </p>
+                <Field label={tfNow("icept.i073", "审批等待超时（秒）")}>
                   <Input
                     type="number"
                     min={5}
@@ -426,18 +418,21 @@ function JudgeCard() {
                     }}
                   />
                 </Field>
-                <Field label="超时后默认动作">
-                  <Select value={cfg.ask_timeout_action} onValueChange={(v) => patch({ ask_timeout_action: v as JudgeConfig["ask_timeout_action"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                <Field label={tfNow("icept.i074", "超时后默认动作")}>
+                  <Select
+                    value={cfg.ask_timeout_action}
+                    onValueChange={(v) => patch({ ask_timeout_action: v as JudgeConfig["ask_timeout_action"] })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="allow">放行（推荐 · 人不在时不卡死）</SelectItem>
-                      <SelectItem value="deny">拦截</SelectItem>
+                      <SelectItem value="allow">{tfNow("icept.i075", "放行（推荐 · 人不在时不卡死）")}</SelectItem>
+                      <SelectItem value="deny">{tfNow("status.audit.block", "拦截")}</SelectItem>
                     </SelectContent>
                   </Select>
                   <span className="text-muted-foreground text-xs">
-                    人工审批会【同步阻塞】执行它的 worker。选「拦截」时，你人不在电脑前
-                    整条渗透链就停在这一条命令上；选「放行」则继续跑，事后仍可在
-                    「拦截审批」页看到记录并追认。
+                    {tfNow("icept.i243", "人工审批会【同步阻塞】执行它的 worker。选「拦截」时，你人不在电脑前整条渗透链就停在这一条命令上；选「放行」则继续跑，事后仍可在 「拦截审批」页看到记录并追认。")}
                   </span>
                 </Field>
               </div>
@@ -448,7 +443,7 @@ function JudgeCard() {
 
       <div className="flex justify-end">
         <Button size="sm" onClick={save} disabled={saving || loading}>
-          {saving ? "保存中…" : "保存配置"}
+          {saving ? tfNow("common.saving", "保存中…") : tfNow("vi.saveConfig", "保存配置")}
         </Button>
       </div>
     </div>
@@ -458,22 +453,22 @@ function JudgeCard() {
 // ---- page ----
 
 export default function InterceptPage() {
-  const [rules, setRules]     = React.useState<InterceptRule[]>([]);
+  const [rules, setRules] = React.useState<InterceptRule[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [open, setOpen]       = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<InterceptRule | null>(null);
-  const [form, setForm]       = React.useState<RuleForm>(defaultForm());
-  const [saving, setSaving]   = React.useState(false);
+  const [form, setForm] = React.useState<RuleForm>(defaultForm());
+  const [saving, setSaving] = React.useState(false);
   const [regexErr, setRegexErr] = React.useState("");
   const [regexWarn, setRegexWarn] = React.useState(false); // true = JS 无法解析但可能是合法 Go 语法
 
   // ---- tool scope dialog ----
-  const [scopeOpen, setScopeOpen]       = React.useState(false);
-  const [allTools, setAllTools]         = React.useState<Tool[]>([]);
+  const [scopeOpen, setScopeOpen] = React.useState(false);
+  const [allTools, setAllTools] = React.useState<Tool[]>([]);
   const [enabledTools, setEnabledTools] = React.useState<Set<string>>(new Set());
   const [scopeLoading, setScopeLoading] = React.useState(false);
-  const [scopeSaving, setScopeSaving]   = React.useState(false);
-  const [scopeTools, setScopeTools]     = React.useState<string[]>([]); // 页头信息条:当前进入拦截的工具
+  const [scopeSaving, setScopeSaving] = React.useState(false);
+  const [scopeTools, setScopeTools] = React.useState<string[]>([]); // 页头信息条:当前进入拦截的工具
 
   // ---- data ----
 
@@ -491,16 +486,23 @@ export default function InterceptPage() {
       const r = await api.interceptRules();
       setRules(r);
     } catch {
-      toast.error("加载拦截规则失败");
+      toast.error(tfNow("icept.i076", "加载拦截规则失败"));
     } finally {
       setLoading(false);
     }
   }, []);
 
-  React.useEffect(() => { load(); loadScope(); }, [load, loadScope]);
+  React.useEffect(() => {
+    load();
+    loadScope();
+  }, [load, loadScope]);
 
   React.useEffect(() => {
-    if (form.match_type !== "regex" || !form.pattern) { setRegexErr(""); setRegexWarn(false); return; }
+    if (form.match_type !== "regex" || !form.pattern) {
+      setRegexErr("");
+      setRegexWarn(false);
+      return;
+    }
     try {
       new RegExp(form.pattern);
       setRegexErr("");
@@ -515,7 +517,9 @@ export default function InterceptPage() {
 
   // ---- rule handlers ----
 
-  function set(patch: Partial<RuleForm>) { setForm(f => ({ ...f, ...patch })); }
+  function set(patch: Partial<RuleForm>) {
+    setForm((f) => ({ ...f, ...patch }));
+  }
 
   function openNew() {
     setEditing(null);
@@ -527,11 +531,17 @@ export default function InterceptPage() {
   function openEdit(rule: InterceptRule) {
     setEditing(rule);
     setForm({
-      name: rule.name, enabled: rule.enabled, priority: rule.priority,
-      match_target: rule.match_target, match_type: rule.match_type,
+      name: rule.name,
+      enabled: rule.enabled,
+      priority: rule.priority,
+      match_target: rule.match_target,
+      match_type: rule.match_type,
       tool_scope: rule.tool_scope ?? [],
-      pattern: rule.pattern, action: rule.action, message: rule.message,
-      timeout_enabled: rule.timeout_enabled, timeout_seconds: rule.timeout_seconds,
+      pattern: rule.pattern,
+      action: rule.action,
+      message: rule.message,
+      timeout_enabled: rule.timeout_enabled,
+      timeout_seconds: rule.timeout_seconds,
       timeout_action: rule.timeout_action,
     });
     setRegexErr("");
@@ -539,17 +549,26 @@ export default function InterceptPage() {
   }
 
   async function handleSave() {
-    if (!form.name.trim())    { toast.error("名称不能为空"); return; }
-    if (!form.pattern.trim()) { toast.error("模式不能为空"); return; }
-    if (regexErr)             { toast.error("正则表达式语法无效"); return; }
+    if (!form.name.trim()) {
+      toast.error(tfNow("icept.i077", "名称不能为空"));
+      return;
+    }
+    if (!form.pattern.trim()) {
+      toast.error(tfNow("icept.i078", "模式不能为空"));
+      return;
+    }
+    if (regexErr) {
+      toast.error(tfNow("icept.i079", "正则表达式语法无效"));
+      return;
+    }
     setSaving(true);
     try {
       if (editing) {
         await api.updateInterceptRule(editing.id, form);
-        toast.success("规则已更新");
+        toast.success(tfNow("icept.i012", "规则已更新"));
       } else {
         await api.createInterceptRule(form);
-        toast.success("规则已创建");
+        toast.success(tfNow("icept.i013", "规则已创建"));
       }
       setOpen(false);
       await load();
@@ -563,7 +582,7 @@ export default function InterceptPage() {
   async function handleDelete(id: number) {
     try {
       await api.deleteInterceptRule(id);
-      toast.success("规则已删除");
+      toast.success(tfNow("icept.i016", "规则已删除"));
       await load();
     } catch (e) {
       toast.error((e as Error).message);
@@ -589,16 +608,17 @@ export default function InterceptPage() {
       setAllTools(tools);
       setEnabledTools(new Set(cfg.enabled_tools));
     } catch (e) {
-      toast.error(`加载失败: ${(e as Error).message}`);
+      toast.error(tfNow("icept.i080", "加载失败: {message}", { message: (e as Error).message }));
     } finally {
       setScopeLoading(false);
     }
   }
 
   function toggleTool(key: string, val: boolean) {
-    setEnabledTools(prev => {
+    setEnabledTools((prev) => {
       const next = new Set(prev);
-      if (val) next.add(key); else next.delete(key);
+      if (val) next.add(key);
+      else next.delete(key);
       return next;
     });
   }
@@ -607,11 +627,11 @@ export default function InterceptPage() {
     setScopeSaving(true);
     try {
       await api.interceptSetToolConfig([...enabledTools]);
-      toast.success("拦截范围已保存");
+      toast.success(tfNow("icept.i081", "拦截范围已保存"));
       setScopeTools([...enabledTools]);
       setScopeOpen(false);
     } catch (e) {
-      toast.error(`保存失败: ${(e as Error).message}`);
+      toast.error(tfNow("icept.i050", "保存失败: {message}", { message: (e as Error).message }));
     } finally {
       setScopeSaving(false);
     }
@@ -623,14 +643,13 @@ export default function InterceptPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5 p-6">
-
       {/* ---- header ---- */}
       <div className="flex items-center gap-2.5">
         <ShieldAlertIcon className="h-5 w-5 shrink-0" />
         <div>
-          <h1 className="font-semibold text-lg leading-tight">命令拦截</h1>
+          <h1 className="font-semibold text-lg leading-tight">{tfNow("icept.i082", "命令拦截")}</h1>
           <p className="mt-0.5 text-muted-foreground text-sm">
-            工具执行前先按拦截规则匹配；未命中的命令可交由模型兜底判定
+            {tfNow("icept.i244", "工具执行前先按拦截规则匹配；未命中的命令可交由模型兜底判定")}
           </p>
         </div>
       </div>
@@ -638,21 +657,21 @@ export default function InterceptPage() {
       {/* ---- 拦截范围信息条（规则匹配与模型兜底共用：不在范围内的工具两者都不介入）---- */}
       <div
         className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-          scopeTools.length === 0
-            ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20"
-            : "bg-muted/40"
+          scopeTools.length === 0 ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20" : "bg-muted/40"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-medium">拦截范围</span>
+          <span className="shrink-0 font-medium">{tfNow("icept.i054", "拦截范围")}</span>
           {scopeTools.length === 0 ? (
             <span className="text-amber-700 dark:text-amber-500">
-              未启用任何工具 — 拦截规则与模型兜底均不会生效
+              {tfNow("icept.i229", "未启用任何工具 — 拦截规则与模型兜底均不会生效")}
             </span>
           ) : (
             <>
-              <Badge variant="secondary" className="shrink-0">{scopeTools.length} 个工具</Badge>
+              <Badge variant="secondary" className="shrink-0">
+                {scopeTools.length} {tfNow("sync.i038", "个工具")}
+              </Badge>
               <span className="truncate text-muted-foreground" title={scopeTools.join("、")}>
                 {scopeTools.join("、")}
               </span>
@@ -666,80 +685,82 @@ export default function InterceptPage() {
           onClick={openScope}
         >
           <ListFilterIcon className="h-4 w-4" />
-          调整范围
+          {tfNow("icept.i245", "调整范围")}
         </Button>
       </div>
 
       <Tabs defaultValue="rules" className="flex-1">
         <TabsList>
-          <TabsTrigger value="rules">拦截规则</TabsTrigger>
-          <TabsTrigger value="judge">模型配置</TabsTrigger>
+          <TabsTrigger value="rules">{tfNow("nav.intercept", "拦截规则")}</TabsTrigger>
+          <TabsTrigger value="judge">{tfNow("llm.tabProfiles", "模型配置")}</TabsTrigger>
         </TabsList>
 
         {/* ---- tab: 拦截规则 ---- */}
         <TabsContent value="rules" className="mt-4 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-muted-foreground text-xs">
-              按优先级（数字越大越先）逐条匹配，首条命中的规则生效
+              {tfNow("icept.i230", "按优先级（数字越大越先）逐条匹配，首条命中的规则生效")}
             </p>
             <Button onClick={openNew} size="sm" className="shrink-0">
               <PlusIcon className="h-4 w-4" />
-              新建规则
+              {tfNow("icept.i094", "新建规则")}
             </Button>
           </div>
 
           <Card>
             <CardContent className="p-0">
-          {loading ? (
-            <p className="p-6 text-muted-foreground text-sm">加载中…</p>
-          ) : rules.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-              <ShieldAlertIcon className="h-8 w-8 text-muted-foreground/40" />
-              <p className="text-muted-foreground text-sm">暂无规则</p>
-              <Button size="sm" variant="outline" onClick={openNew}>
-                <PlusIcon className="h-4 w-4" />
-                新建第一条规则
-              </Button>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[72px]">优先级</TableHead>
-                  <TableHead>名称</TableHead>
-                  <TableHead className="w-[90px]">目标</TableHead>
-                  <TableHead className="w-[80px]">类型</TableHead>
-                  <TableHead>模式</TableHead>
-                  <TableHead className="w-[72px]">策略</TableHead>
-                  <TableHead className="w-[64px] text-center">启用</TableHead>
-                  <TableHead className="w-[80px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.map((rule) => (
-                  <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
-                    <TableCell>
-                      <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
-                    </TableCell>
-                    <TableCell className="font-medium text-sm">{rule.name}</TableCell>
-                    <TableCell>
-                      <span className="text-muted-foreground text-xs">
-                        {rule.match_target === "tool_name" ? "工具名" : "输入内容"}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-muted-foreground text-xs">
-                        {rule.match_type === "regex" ? "正则" : "字符串"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="max-w-[220px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                        {rule.pattern}
-                      </code>
-                    </TableCell>
-                    <TableCell>
-                      <ActionBadge action={rule.action} />
-                      {/*
+              {loading ? (
+                <p className="p-6 text-muted-foreground text-sm">{tfNow("common.loading", "加载中…")}</p>
+              ) : rules.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                  <ShieldAlertIcon className="h-8 w-8 text-muted-foreground/40" />
+                  <p className="text-muted-foreground text-sm">{tfNow("icept.i083", "暂无规则")}</p>
+                  <Button size="sm" variant="outline" onClick={openNew}>
+                    <PlusIcon className="h-4 w-4" />
+                    {tfNow("icept.i234", "新建第一条规则")}
+                  </Button>
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-[72px]">{tfNow("icept.i084", "优先级")}</TableHead>
+                      <TableHead>{tfNow("tasks.table.name", "名称")}</TableHead>
+                      <TableHead className="w-[90px]">{tfNow("tasks.table.goal", "目标")}</TableHead>
+                      <TableHead className="w-[80px]">{tfNow("tasks.i071", "类型")}</TableHead>
+                      <TableHead>{tfNow("icept.i085", "模式")}</TableHead>
+                      <TableHead className="w-[72px]">{tfNow("icept.i086", "策略")}</TableHead>
+                      <TableHead className="w-[64px] text-center">{tfNow("icept.i020", "启用")}</TableHead>
+                      <TableHead className="w-[80px]" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rules.map((rule) => (
+                      <TableRow key={rule.id} className={!rule.enabled ? "opacity-40" : ""}>
+                        <TableCell>
+                          <span className="font-mono text-xs tabular-nums">{rule.priority}</span>
+                        </TableCell>
+                        <TableCell className="font-medium text-sm">{displayBuiltinZh(rule.name)}</TableCell>
+                        <TableCell>
+                          <span className="text-muted-foreground text-xs">
+                            {rule.match_target === "tool_name"
+                              ? tfNow("icept.i087", "工具名")
+                              : tfNow("icept.i088", "输入内容")}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <span className="text-muted-foreground text-xs">
+                            {rule.match_type === "regex" ? tfNow("icept.i089", "正则") : tfNow("icept.i090", "字符串")}
+                          </span>
+                        </TableCell>
+                        <TableCell className="max-w-[220px]">
+                          <code className="block truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                            {rule.pattern}
+                          </code>
+                        </TableCell>
+                        <TableCell>
+                          <ActionBadge action={rule.action} />
+                          {/*
                         超时策略要显式展示，因为它现在**真的生效**了。
 
                         2026-10-22 之前，规则的 timeout_enabled/seconds/action
@@ -748,40 +769,41 @@ export default function InterceptPage() {
                         不一致。现在规则自己的声明优先于全局，所以必须让用户
                         看得到「这条规则自己是怎么算的」。
                       */}
-                      <div className="mt-1 whitespace-nowrap text-[10px] text-muted-foreground">
-                        {rule.timeout_enabled
-                          ? `超时 ${rule.timeout_seconds}s → ${rule.timeout_action === "allow" ? "放行" : "拒绝"}`
-                          : "超时用全局配置"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch
-                        checked={rule.enabled}
-                        onCheckedChange={() => handleToggle(rule)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-0.5">
-                        <Button
-                          size="icon" variant="ghost" className="h-7 w-7"
-                          onClick={() => openEdit(rule)}
-                        >
-                          <PencilIcon className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          size="icon" variant="ghost"
-                          className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => handleDelete(rule.id)}
-                        >
-                          <Trash2Icon className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
+                          <div className="mt-1 whitespace-nowrap text-[10px] text-muted-foreground">
+                            {rule.timeout_enabled
+                              ? tfNow("icept.i091", "超时 {timeoutSeconds}s → {allow}", {
+                                  timeoutSeconds: rule.timeout_seconds,
+                                  allow:
+                                    rule.timeout_action === "allow"
+                                      ? tfNow("status.audit.allow", "放行")
+                                      : tfNow("assets.reject", "拒绝"),
+                                })
+                              : tfNow("icept.i092", "超时用全局配置")}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-center">
+                          <Switch checked={rule.enabled} onCheckedChange={() => handleToggle(rule)} />
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(rule)}>
+                              <PencilIcon className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-destructive hover:text-destructive"
+                              onClick={() => handleDelete(rule.id)}
+                            >
+                              <Trash2Icon className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -796,22 +818,22 @@ export default function InterceptPage() {
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b px-6 py-4">
-            <SheetTitle>{editing ? "编辑规则" : "新建规则"}</SheetTitle>
+            <SheetTitle>{editing ? tfNow("icept.i093", "编辑规则") : tfNow("icept.i094", "新建规则")}</SheetTitle>
             <SheetDescription className="text-xs">
-              优先级越大越先匹配；首条命中规则生效，后续跳过
+              {tfNow("icept.i231", "优先级越大越先匹配；首条命中规则生效，后续跳过")}
             </SheetDescription>
           </SheetHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
-            <Field label="名称">
+            <Field label={tfNow("tasks.table.name", "名称")}>
               <Input
-                placeholder="给规则起个名字"
+                placeholder={tfNow("icept.i095", "给规则起个名字")}
                 value={form.name}
                 onChange={(e) => set({ name: e.target.value })}
               />
             </Field>
 
-            <Field label="优先级（数字越大越先匹配）">
+            <Field label={tfNow("icept.i096", "优先级（数字越大越先匹配）")}>
               <Input
                 type="number"
                 value={form.priority}
@@ -821,21 +843,23 @@ export default function InterceptPage() {
 
             <Separator />
 
-            <Field label="匹配目标">
+            <Field label={tfNow("icept.i097", "匹配目标")}>
               <Select
                 value={form.match_target}
                 onValueChange={(v) => set({ match_target: v as RuleForm["match_target"] })}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="tool_name">工具名（tool_name）</SelectItem>
-                  <SelectItem value="tool_input">输入内容（tool_input JSON）</SelectItem>
+                  <SelectItem value="tool_name">{tfNow("icept.i098", "工具名（tool_name）")}</SelectItem>
+                  <SelectItem value="tool_input">{tfNow("icept.i099", "输入内容（tool_input JSON）")}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
 
             {form.match_target === "tool_input" && (
-              <Field label="适用工具（留空 = 不限工具）">
+              <Field label={tfNow("icept.i100", "适用工具（留空 = 不限工具）")}>
                 <Input
                   value={form.tool_scope.join(", ")}
                   onChange={(e) =>
@@ -846,75 +870,79 @@ export default function InterceptPage() {
                         .filter(Boolean),
                     })
                   }
-                  placeholder="留空表示对所有工具生效；限定 shell 类可填 Bash, shell_open"
+                  placeholder={tfNow("icept.i101", "留空表示对所有工具生效；限定 shell 类可填 Bash, shell_open")}
                 />
                 <p className="text-muted-foreground text-xs">
-                  同一段文字出现在写文件工具的正文里是数据，出现在命令字段里才是命令。
-                  给命令类规则填上工具清单，可避免被报告正文误触发。
+                  {tfNow("icept.i246", "同一段文字出现在写文件工具的正文里是数据，出现在命令字段里才是命令。给命令类规则填上工具清单，可避免被报告正文误触发。")}
                 </p>
               </Field>
             )}
 
-            <Field label="匹配类型">
-              <Select
-                value={form.match_type}
-                onValueChange={(v) => set({ match_type: v as RuleForm["match_type"] })}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+            <Field label={tfNow("icept.i024", "匹配类型")}>
+              <Select value={form.match_type} onValueChange={(v) => set({ match_type: v as RuleForm["match_type"] })}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="string">字符串包含</SelectItem>
-                  <SelectItem value="regex">正则表达式</SelectItem>
+                  <SelectItem value="string">{tfNow("icept.i102", "字符串包含")}</SelectItem>
+                  <SelectItem value="regex">{tfNow("icept.i103", "正则表达式")}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
 
-            <Field label="模式">
+            <Field label={tfNow("icept.i085", "模式")}>
               <Input
                 placeholder={form.match_type === "regex" ? "^Bash$" : "rm -rf"}
                 value={form.pattern}
                 onChange={(e) => set({ pattern: e.target.value })}
                 className={regexErr ? "border-destructive focus-visible:ring-destructive" : ""}
               />
-              {regexErr && (
-                <p className="mt-1 text-destructive text-xs">{regexErr}</p>
-              )}
+              {regexErr && <p className="mt-1 text-destructive text-xs">{regexErr}</p>}
               {regexWarn && (
-                <p className="mt-1 text-amber-600 text-xs">包含 Go RE2 扩展语法（如 <code className="font-mono">(?i)</code>），浏览器无法预览，提交后由服务端验证</p>
+                <p className="mt-1 text-amber-600 text-xs">
+                  {tfNow("icept.i104", "包含 Go RE2 扩展语法（如")} <code className="font-mono">(?i)</code>
+                  {tfNow("icept.i105", "），浏览器无法预览，提交后由服务端验证")}
+                </p>
               )}
             </Field>
 
             <Separator />
 
-            <Field label="拦截策略">
-              <Select
-                value={form.action}
-                onValueChange={(v) => set({ action: v as InterceptAction })}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+            <Field label={tfNow("icept.i106", "拦截策略")}>
+              <Select value={form.action} onValueChange={(v) => set({ action: v as InterceptAction })}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="allow">允许 — 直接放行，跳过后续规则</SelectItem>
-                  <SelectItem value="deny">禁止 — 阻断，返回拒绝消息给模型</SelectItem>
-                  <SelectItem value="ask">向用户申请 — 等待审批</SelectItem>
-                  <SelectItem value="judge">Agent 研判 — 命中后由模型判断风险再决定</SelectItem>
+                  <SelectItem value="allow">{tfNow("icept.i107", "允许 — 直接放行，跳过后续规则")}</SelectItem>
+                  <SelectItem value="deny">{tfNow("icept.i108", "禁止 — 阻断，返回拒绝消息给模型")}</SelectItem>
+                  <SelectItem value="ask">{tfNow("icept.i109", "向用户申请 — 等待审批")}</SelectItem>
+                  <SelectItem value="judge">
+                    {tfNow("icept.i110", "Agent 研判 — 命中后由模型判断风险再决定")}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </Field>
 
             {form.action === "judge" && (
               <div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3 text-xs">
-                <p className="mb-1 font-medium text-blue-600 dark:text-blue-400">Agent 研判</p>
+                <p className="mb-1 font-medium text-blue-600 dark:text-blue-400">{tfNow("icept.i046", "Agent 研判")}</p>
                 <p className="text-muted-foreground">
-                  命中后调用「模型配置」里的裁决模型：只读/正常渗透动作放行，直接破坏真实资产的动作拦截，
-                  判不准才转人工。会多一次 LLM 调用（超时、失败策略、用量统计都走「模型配置」）。
-                  即使全局兜底审批开关关闭，本规则仍会生效。
+                  {tfNow("icept.i247", "命中后调用「模型配置」里的裁决模型：只读/正常渗透动作放行，直接破坏真实资产的动作拦截，判不准才转人工。会多一次 LLM 调用（超时、失败策略、用量统计都走「模型配置」）。即使全局兜底审批开关关闭，本规则仍会生效。")}
                 </p>
               </div>
             )}
 
             {form.action !== "allow" && form.action !== "judge" && (
-              <Field label={form.action === "deny" ? "拒绝消息（返回给模型）" : "审批说明（可选）"}>
+              <Field
+                label={
+                  form.action === "deny"
+                    ? tfNow("icept.i111", "拒绝消息（返回给模型）")
+                    : tfNow("icept.i112", "审批说明（可选）")
+                }
+              >
                 <Textarea
-                  placeholder={form.action === "deny" ? "操作被安全策略阻止" : ""}
+                  placeholder={form.action === "deny" ? tfNow("icept.i113", "操作被安全策略阻止") : ""}
                   value={form.message}
                   onChange={(e) => set({ message: e.target.value })}
                   rows={2}
@@ -928,17 +956,14 @@ export default function InterceptPage() {
                 <Separator />
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="font-medium text-sm">启用审批超时</p>
-                    <p className="text-muted-foreground text-xs">超时后自动处置，不再等待</p>
+                    <p className="font-medium text-sm">{tfNow("icept.i114", "启用审批超时")}</p>
+                    <p className="text-muted-foreground text-xs">{tfNow("icept.i115", "超时后自动处置，不再等待")}</p>
                   </div>
-                  <Switch
-                    checked={form.timeout_enabled}
-                    onCheckedChange={(v) => set({ timeout_enabled: v })}
-                  />
+                  <Switch checked={form.timeout_enabled} onCheckedChange={(v) => set({ timeout_enabled: v })} />
                 </div>
                 {form.timeout_enabled && (
                   <div className="flex items-end gap-3">
-                    <Field label="超时时间（秒）">
+                    <Field label={tfNow("icept.i116", "超时时间（秒）")}>
                       <Input
                         type="number"
                         min={5}
@@ -950,15 +975,17 @@ export default function InterceptPage() {
                         }}
                       />
                     </Field>
-                    <Field label="超时动作">
+                    <Field label={tfNow("icept.i117", "超时动作")}>
                       <Select
                         value={form.timeout_action}
                         onValueChange={(v) => set({ timeout_action: v as "deny" | "allow" })}
                       >
-                        <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="w-32">
+                          <SelectValue />
+                        </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="deny">自动拒绝</SelectItem>
-                          <SelectItem value="allow">自动允许</SelectItem>
+                          <SelectItem value="deny">{tfNow("icept.i118", "自动拒绝")}</SelectItem>
+                          <SelectItem value="allow">{tfNow("icept.i119", "自动允许")}</SelectItem>
                         </SelectContent>
                       </Select>
                     </Field>
@@ -970,19 +997,19 @@ export default function InterceptPage() {
             <Separator />
 
             <div className="flex items-center gap-3">
-              <Switch
-                id="rule-enabled"
-                checked={form.enabled}
-                onCheckedChange={(v) => set({ enabled: v })}
-              />
-              <Label htmlFor="rule-enabled" className="cursor-pointer">启用此规则</Label>
+              <Switch id="rule-enabled" checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} />
+              <Label htmlFor="rule-enabled" className="cursor-pointer">
+                {tfNow("icept.i120", "启用此规则")}
+              </Label>
             </div>
           </div>
 
           <SheetFooter className="flex-row justify-end gap-2 border-t px-6 py-4">
-            <Button variant="outline" onClick={() => setOpen(false)}>取消</Button>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {tfNow("common.cancel", "取消")}
+            </Button>
             <Button onClick={handleSave} disabled={saving || !!regexErr}>
-              {saving ? "保存中…" : "保存"}
+              {saving ? tfNow("common.saving", "保存中…") : tfNow("common.save", "保存")}
             </Button>
           </SheetFooter>
         </SheetContent>
@@ -990,20 +1017,23 @@ export default function InterceptPage() {
 
       {/* ---- scope dialog ---- */}
       <Dialog open={scopeOpen} onOpenChange={setScopeOpen}>
-        <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-lg" style={{ maxHeight: "min(80vh, 560px)" }}>
+        <DialogContent
+          className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+          style={{ maxHeight: "min(80vh, 560px)" }}
+        >
           <DialogHeader className="shrink-0 border-b px-6 py-4">
             <DialogTitle className="flex items-center gap-2">
               <ListFilterIcon className="h-4 w-4" />
-              拦截范围
+              {tfNow("icept.i054", "拦截范围")}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              只有启用拦截的工具才会进入规则匹配；其余工具直接放行
+              {tfNow("icept.i248", "只有启用拦截的工具才会进入规则匹配；其余工具直接放行")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
             {scopeLoading ? (
-              <p className="py-4 text-muted-foreground text-sm">加载中…</p>
+              <p className="py-4 text-muted-foreground text-sm">{tfNow("common.loading", "加载中…")}</p>
             ) : (
               toolGroups.map((group, gi) => (
                 <div key={group.label}>
@@ -1022,8 +1052,10 @@ export default function InterceptPage() {
                         <label htmlFor={`scope-${t.key}`} className="min-w-0 flex-1 cursor-pointer">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-sm">{t.key}</span>
-                            {(t.kind && t.kind !== "builtin") && (
-                              <Badge variant="outline" className="px-1 py-0 text-[10px]">{t.kind}</Badge>
+                            {t.kind && t.kind !== "builtin" && (
+                              <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                                {t.kind}
+                              </Badge>
                             )}
                           </div>
                           {t.description && (
@@ -1039,9 +1071,11 @@ export default function InterceptPage() {
           </div>
 
           <div className="flex shrink-0 justify-end gap-2 border-t px-6 py-3">
-            <Button variant="outline" size="sm" onClick={() => setScopeOpen(false)}>取消</Button>
+            <Button variant="outline" size="sm" onClick={() => setScopeOpen(false)}>
+              {tfNow("common.cancel", "取消")}
+            </Button>
             <Button size="sm" onClick={saveScope} disabled={scopeSaving || scopeLoading}>
-              {scopeSaving ? "保存中…" : "保存"}
+              {scopeSaving ? tfNow("common.saving", "保存中…") : tfNow("common.save", "保存")}
             </Button>
           </div>
         </DialogContent>

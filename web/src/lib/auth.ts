@@ -1,3 +1,5 @@
+import { withBase } from "@/lib/base-path";
+
 const TOKEN_KEY = "kaiyang_token";
 const LEGACY_TOKEN_KEY = "pojun_token";
 const SESSION_MARKER = "kaiyang_authed";
@@ -46,7 +48,7 @@ export const auth = {
     document.cookie = `${LEGACY_TOKEN_KEY}=; path=/; max-age=0`;
     // 通知后端作废会话并清除 HttpOnly Cookie（失败也不阻塞本地登出）。
     try {
-      void fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      void fetch(withBase("/api/auth/logout"), { method: "POST", credentials: "same-origin" });
     } catch {
       // ignore
     }

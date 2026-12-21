@@ -32,6 +32,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { PageHeader } from "@/components/page-header";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { api } from "@/lib/api";
 import type { WebShellAuditEntry, WebShellRow, WebShellStats } from "@/lib/types";
 
@@ -39,6 +41,7 @@ import type { WebShellAuditEntry, WebShellRow, WebShellStats } from "@/lib/types
 // 资产关联。必须绑定任务并勾选已授权；请求模板加密存保险库（永不回显）；
 // 执行统一走平台出口链；探活以「随机标记回显」为准，200 但无标记按失联计。
 export default function WebShellsPage() {
+  const confirm = useConfirm();
   const [rows, setRows] = React.useState<WebShellRow[]>([]);
   const [stats, setStats] = React.useState<WebShellStats | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -238,7 +241,13 @@ export default function WebShellsPage() {
   };
 
   const del = async (r: WebShellRow) => {
-    if (!window.confirm(`删除 WebShell#${r.id}？执行审计会保留。`)) return;
+    const ok = await confirm({
+      title: `删除 WebShell#${r.id}？`,
+      description: "执行审计会保留；请求模板将一并清理，删除后不可恢复。",
+      confirmText: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteWebshell(r.id);
       void load();
@@ -291,41 +300,36 @@ export default function WebShellsPage() {
   };
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">WebShell 台账</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
-            已获取 WebShell 的统一台账：登记与执行需绑定任务并确认授权；请求模板加密存保险库，
-            执行统一走平台出口链。探活以「随机标记回显」为准，200 但无标记按失联计。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-            <span className="inline-flex items-center gap-1">
-              <HeartPulseIcon className="size-3.5 text-emerald-600" /> 存活 {stats?.alive ?? "—"}
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="作战"
+        title="WebShell 台账"
+        description="已获取 WebShell 的统一台账：登记与执行需绑定任务并确认授权；请求模板加密存保险库，执行统一走平台出口链。探活以「随机标记回显」为准，200 但无标记按失联计。"
+        actions={
+          <>
+            <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
+              <span className="inline-flex items-center gap-1">
+                <HeartPulseIcon className="size-3.5 text-emerald-600" /> 存活 {stats?.alive ?? "—"}
+              </span>
+              <span>失联 {stats?.dead ?? "—"}</span>
+              <span>未探活 {stats?.unchecked ?? "—"}</span>
             </span>
-            <span>失联 {stats?.dead ?? "—"}</span>
-            <span>未探活 {stats?.unchecked ?? "—"}</span>
-          </span>
-          <Button variant="outline" onClick={() => void probeAll()} disabled={probing}>
-            {probing ? <Loader2Icon className="size-4 animate-spin" /> : <HeartPulseIcon className="size-4" />}
-            全部探活
-          </Button>
-          <Button variant="outline" size="icon" onClick={() => void load()} disabled={loading} title="刷新">
-            <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
-          </Button>
-          <Button onClick={() => setAddOpen(true)}>
-            <PlusIcon className="size-4" /> 登记 WebShell
-          </Button>
-        </div>
-      </div>
+            <Button variant="outline" onClick={() => void probeAll()} disabled={probing}>
+              {probing ? <Loader2Icon className="size-4 animate-spin" /> : <HeartPulseIcon className="size-4" />}
+              全部探活
+            </Button>
+            <Button variant="outline" size="icon" onClick={() => void load()} disabled={loading} title="刷新">
+              <RefreshCwIcon className={loading ? "size-4 animate-spin" : "size-4"} />
+            </Button>
+            <Button onClick={() => setAddOpen(true)}>
+              <PlusIcon className="size-4" /> 登记 WebShell
+            </Button>
+          </>
+        }
+      />
 
       <Card>
-        <CardHeader>
-          <CardTitle>台账</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 overflow-x-auto">
+        <CardContent className="space-y-3 overflow-x-auto pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[12rem] flex-1">
               <SearchIcon className="pointer-events-none absolute top-2.5 left-2 size-4 text-muted-foreground" />
