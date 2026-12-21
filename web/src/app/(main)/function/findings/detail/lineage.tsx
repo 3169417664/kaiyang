@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { ExplorationGraph } from "@/components/exploration-graph";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { Edge, TaskNode } from "@/lib/types";
 
 // FindingLineageView renders the exploration sub-graph from the task's initial
@@ -35,7 +36,7 @@ export function FindingLineageView({ findingId }: { findingId: string }) {
   if (loaded && nodes.length === 0) {
     return (
       <p className="p-6 text-muted-foreground text-sm">
-        无链路可展示（该漏洞未关联探索节点，或所属任务已删除）。
+        {tfNow("findings.i101", "无链路可展示（该漏洞未关联探索节点，或所属任务已删除）。")}
       </p>
     );
   }
@@ -45,7 +46,7 @@ export function FindingLineageView({ findingId }: { findingId: string }) {
       nodes={nodes}
       edges={edges}
       className="h-[68vh]"
-      emptyHint={loaded ? "无链路" : "加载中…"}
+      emptyHint={loaded ? tfNow("findings.i020", "无链路") : tfNow("common.loading", "加载中…")}
     />
   );
 }

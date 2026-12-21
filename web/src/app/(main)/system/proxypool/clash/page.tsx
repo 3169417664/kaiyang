@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+
 import Link from "next/link";
+
 import {
   ArrowLeftIcon,
   DownloadIcon,
@@ -14,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,7 +25,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+import { CLASH_SUB_URL_KEY as SUB_URL_KEY } from "@/lib/proxypool-subscription";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import type { MihomoStatus, ProxyPoolSubscription } from "@/lib/types";
 
@@ -33,28 +38,28 @@ type DelayInfo = { ms: number; err?: string; at: number };
 const MODES: { value: PlanMode; label: string; hint: string }[] = [
   {
     value: "group",
-    label: "订阅分组（默认）",
-    hint: "按订阅自带的策略组做出口（如「自动选择」「香港」）；组内规则由订阅作者定义。",
+    label: tfNow("prox.i001", "订阅分组（默认）"),
+    hint: tfNow("prox.i002", "按订阅自带的策略组做出口（如「自动选择」「香港」）；组内规则由订阅作者定义。"),
   },
   {
     value: "node",
-    label: "指定节点（固定出口）",
-    hint: "所有请求固定走某一个节点，适合需要稳定出口 IP 的场景。",
+    label: tfNow("prox.i003", "指定节点（固定出口）"),
+    hint: tfNow("prox.i004", "所有请求固定走某一个节点，适合需要稳定出口 IP 的场景。"),
   },
   {
     value: "load-balance",
-    label: "轮询（每请求换节点）",
-    hint: "在勾选节点上建 POJUN-AUTO 组，strategy=round-robin；同一目标也会换出口。",
+    label: tfNow("prox.i005", "轮询（每请求换节点）"),
+    hint: tfNow("prox.i006", "在勾选节点上建 POJUN-AUTO 组，strategy=round-robin；同一目标也会换出口。"),
   },
   {
     value: "url-test",
-    label: "自动测速（选最快）",
-    hint: "在勾选节点上建 url-test 组，按 300s 周期测速自动选延迟最低的节点。",
+    label: tfNow("prox.i007", "自动测速（选最快）"),
+    hint: tfNow("prox.i008", "在勾选节点上建 url-test 组，按 300s 周期测速自动选延迟最低的节点。"),
   },
   {
     value: "fallback",
-    label: "故障转移（按勾选顺序）",
-    hint: "在勾选节点上建 fallback 组，按勾选顺序尝试，当前节点不可用时自动换下一个。",
+    label: tfNow("prox.i009", "故障转移（按勾选顺序）"),
+    hint: tfNow("prox.i010", "在勾选节点上建 fallback 组，按勾选顺序尝试，当前节点不可用时自动换下一个。"),
   },
 ];
 
@@ -65,7 +70,6 @@ type AppliedPlan = {
   at: string;
 };
 
-const SUB_URL_KEY = "pojun_clash_sub_url_v1";
 const SELECT_KEY = "pojun_clash_selection_v1";
 const DELAY_KEY = "pojun_clash_delays_v1";
 const PLAN_KEY = "pojun_clash_plan_v1";
@@ -98,13 +102,12 @@ function delayBadge(info?: DelayInfo) {
   if (!info) return <span className="text-xs text-muted-foreground">—</span>;
   if (info.err || info.ms <= 0) {
     return (
-      <Badge variant="destructive" title={info.err || "超时"}>
-        超时
+      <Badge variant="destructive" title={info.err || tfNow("tasks.timeout", "超时")}>
+        {tfNow("tasks.timeout", "超时")}
       </Badge>
     );
   }
-  const cls =
-    info.ms < 150 ? "bg-emerald-600" : info.ms < 400 ? "bg-amber-500" : "bg-orange-600";
+  const cls = info.ms < 150 ? "bg-success" : info.ms < 400 ? "bg-warning" : "bg-primary";
   return <Badge className={cls + " tabular-nums"}>{info.ms} ms</Badge>;
 }
 
@@ -116,18 +119,17 @@ export default function ClashNodesPage() {
   const [subURL, setSubURL] = React.useState("");
   const [subLoading, setSubLoading] = React.useState(false);
   const [sub, setSub] = React.useState<ProxyPoolSubscription | null>(null);
+  // 订阅拉取失败原因要留在页面上：toast 几秒就消失，用户回来只看到按钮置灰。
+  const [subError, setSubError] = React.useState("");
+  // 订阅源不可达时回退到当前运行配置，避免「内核在跑但页面无订阅可用」。
+  const [subFallback, setSubFallback] = React.useState(false);
   const [mode, setMode] = React.useState<PlanMode>("group");
   const [groupPick, setGroupPick] = React.useState("");
   const [nodePick, setNodePick] = React.useState("");
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [delays, setDelays] = React.useState<Record<string, DelayInfo>>({});
   const [search, setSearch] = React.useState("");
-  const [sortPref, setSortPref] = useStoredSortPreference<"name" | "delay">(
-    SORT_KEY,
-    SORT_FIELDS,
-    "name",
-    "asc",
-  );
+  const [sortPref, setSortPref] = useStoredSortPreference<"name" | "delay">(SORT_KEY, SORT_FIELDS, "name", "asc");
   const [testing, setTesting] = React.useState(false);
   const [testingOne, setTestingOne] = React.useState("");
   const [usePool, setUsePool] = React.useState(true);
@@ -138,9 +140,10 @@ export default function ClashNodesPage() {
   const groupNames = sub?.group_names ?? [];
 
   const load = React.useCallback(() => {
-    api.proxyPoolMihomoStatus()
+    api
+      .proxyPoolMihomoStatus()
       .then((r) => setStatus(r.status))
-      .catch((e) => toast.error("读取 mihomo 状态失败: " + String(e)));
+      .catch((e) => toast.error(tfNow("prox.i011", "读取 mihomo 状态失败: ") + String(e)));
     api
       .proxyPoolGet()
       .then((r) => {
@@ -169,8 +172,12 @@ export default function ClashNodesPage() {
     const savedURL = getLocalStorageValue(SUB_URL_KEY) || "";
     if (savedURL) {
       setSubURL(savedURL);
-      // 刷新后自动重拉订阅，节点信息不再丢。
+      // 刷新后自动重拉订阅，节点信息不再丢；失败会回退到运行配置并持久提示。
       void fetchSub(savedURL, true);
+    } else {
+      // 可能刚在代理池页导入过订阅；没有地址时先尝试当前运行配置，
+      // 避免节点页空着且按钮无解释地置灰。
+      void loadRunningConfig(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -188,49 +195,83 @@ export default function ClashNodesPage() {
     writeJSON(DELAY_KEY, delays);
   }, [delays, sub]);
 
+  const applySubscription = (r: ProxyPoolSubscription, url: string) => {
+    setSub(r);
+    const names = (r.nodes ?? []).map((n) => n.name);
+    // 换订阅时旧延迟与节点不再对应（同名节点可能已是另一台服务器），整份作废。
+    const sameSub = url === "" || (getLocalStorageValue(SUB_URL_KEY) || "") === url;
+    // 与上次保存的勾选求交：保存过就沿用（含「故意清空」），没保存过或节点
+    // 全部改名时才默认全选。
+    const saved = readJSON<string[] | null>(SELECT_KEY, null);
+    const kept = Array.isArray(saved) ? saved.filter((n) => names.includes(n)) : [];
+    const keepSaved = Array.isArray(saved) && (saved.length === 0 || kept.length > 0);
+    setSelected(new Set(keepSaved ? kept : names));
+    setGroupPick((prev) => (prev && (r.group_names ?? []).includes(prev) ? prev : (r.group_names?.[0] ?? "")));
+    setNodePick((prev) => (prev && names.includes(prev) ? prev : (names[0] ?? "")));
+    // 延迟结果只保留仍然存在的节点（写回 localStorage 由 delays 的持久化 effect 统一做）。
+    setDelays((prev) => {
+      if (!sameSub) return {};
+      const next: Record<string, DelayInfo> = {};
+      for (const n of names) if (prev[n]) next[n] = prev[n];
+      return next;
+    });
+    if (url) setLocalStorageValue(SUB_URL_KEY, url);
+  };
+
+  // 订阅源不可用时的回退：读取上次成功启动的配置，至少还能调整出口策略。
+  const loadRunningConfig = async (silent = false) => {
+    try {
+      const r = await api.proxyPoolMihomoConfig();
+      if (r.format !== "clash" || !r.clash_yaml) {
+        throw new Error(tfNow("prox.i012", "后端没有可用的运行配置"));
+      }
+      applySubscription(r, "");
+      setSubFallback(true);
+      if (!silent) toast.info(tfNow("prox.i013", "已加载上次启动的 mihomo 配置"), { duration: 6000 });
+      return true;
+    } catch (e) {
+      if (!silent) toast.error(tfNow("prox.i014", "读取上次启动的配置失败: ") + String(e), { duration: 8000 });
+      return false;
+    }
+  };
+
   const fetchSub = async (rawURL: string, silent = false) => {
     const u = rawURL.trim();
     if (!u) {
-      toast.error("请填写订阅地址");
+      if (!silent) toast.error(tfNow("prox.i015", "请填写订阅地址"));
       return;
     }
     setSubLoading(true);
+    setSubError("");
     try {
       const r = await api.proxyPoolSubscriptionFetch(u);
       if (r.format !== "clash") {
-        toast.error(r.note || "这不是 Clash 订阅（节点管理需要 Clash/mihomo YAML）");
+        const msg = r.note || tfNow("prox.i016", "这不是 Clash 订阅（节点管理需要 Clash/mihomo YAML）");
+        setSubError(msg);
+        if (!silent) toast.error(msg);
         return;
       }
-      setSub(r);
-      const names = (r.nodes ?? []).map((n) => n.name);
-      // 换订阅时旧延迟与节点不再对应（同名节点可能已是另一台服务器），整份作废。
-      const sameSub = (getLocalStorageValue(SUB_URL_KEY) || "") === u;
-      // 与上次保存的勾选求交：保存过就沿用（含「故意清空」），没保存过或节点
-      // 全部改名时才默认全选。
-      const saved = readJSON<string[] | null>(SELECT_KEY, null);
-      const kept = Array.isArray(saved) ? saved.filter((n) => names.includes(n)) : [];
-      const keepSaved = Array.isArray(saved) && (saved.length === 0 || kept.length > 0);
-      setSelected(new Set(keepSaved ? kept : names));
-      setGroupPick((prev) =>
-        prev && (r.group_names ?? []).includes(prev) ? prev : (r.group_names?.[0] ?? ""),
-      );
-      setNodePick((prev) => (prev && names.includes(prev) ? prev : (names[0] ?? "")));
-      // 延迟结果只保留仍然存在的节点（写回 localStorage 由 delays 的持久化 effect 统一做）。
-      setDelays((prev) => {
-        if (!sameSub) return {};
-        const next: Record<string, DelayInfo> = {};
-        for (const n of names) if (prev[n]) next[n] = prev[n];
-        return next;
-      });
-      setLocalStorageValue(SUB_URL_KEY, u);
+      applySubscription(r, u);
+      setSubFallback(false);
       if (!silent) {
         toast.success(
-          `订阅已解析：${r.nodes?.length ?? r.proxies ?? 0} 个节点、${r.group_names?.length ?? 0} 个分组`,
+          tfNow("prox.i017", "订阅已解析：{proxies} 个节点、{length} 个分组", {
+            proxies: r.nodes?.length ?? r.proxies ?? 0,
+            length: r.group_names?.length ?? 0,
+          }),
           { duration: 6000 },
         );
       }
     } catch (e) {
-      toast.error("拉取订阅失败: " + String(e));
+      const msg = String(e);
+      setSubError(msg);
+      // 订阅源 502/超时不应让页面变成死胡同：内核还在跑时用当前配置兜底。
+      const ok = await loadRunningConfig(true);
+      if (ok) {
+        if (!silent) toast.warning(tfNow("prox.i018", "订阅源不可用，已回退到当前运行中的配置"), { duration: 8000 });
+      } else if (!silent) {
+        toast.error(tfNow("prox.i019", "拉取订阅失败: ") + msg);
+      }
     } finally {
       setSubLoading(false);
     }
@@ -239,7 +280,7 @@ export default function ClashNodesPage() {
   const ensureCore = async (): Promise<MihomoStatus> => {
     const yaml = sub?.clash_yaml;
     if (!yaml) {
-      throw new Error("先拉取 Clash 订阅");
+      throw new Error(tfNow("prox.i020", "先拉取 Clash 订阅"));
     }
     // 用服务端最新状态判断，别信本页可能过期的 status：另一个标签页已启动内核、或
     // 本次状态请求失败时，误判「未运行」会重启内核——mixed-port 一变，代理池里的
@@ -257,13 +298,13 @@ export default function ClashNodesPage() {
       outbound: groupPick || undefined,
     });
     setStatus(r.status);
-    toast.info("已启动内核用于测速（未接入代理池）", { duration: 6000 });
+    toast.info(tfNow("prox.i021", "已启动内核用于测速（未接入代理池）"), { duration: 6000 });
     return r.status;
   };
 
   const runDelays = async (names: string[]) => {
     if (!names.length) {
-      toast.info("没有可测速的节点");
+      toast.info(tfNow("prox.i022", "没有可测速的节点"));
       return;
     }
     setTesting(true);
@@ -278,9 +319,9 @@ export default function ClashNodesPage() {
         return next;
       });
       const ok = (r.results ?? []).filter((x) => x.delay_ms > 0).length;
-      toast.success(`测速完成：${ok}/${names.length} 个节点可用`);
+      toast.success(tfNow("prox.i023", "测速完成：{ok}/{length} 个节点可用", { ok: ok, length: names.length }));
     } catch (e) {
-      toast.error("测速失败: " + String(e), { duration: 10000 });
+      toast.error(tfNow("prox.i024", "测速失败: ") + String(e), { duration: 10000 });
     } finally {
       setTesting(false);
     }
@@ -306,25 +347,24 @@ export default function ClashNodesPage() {
   const applyAndStart = async () => {
     const yaml = sub?.clash_yaml;
     if (!yaml) {
-      toast.error("先在右侧拉取 Clash 订阅");
+      toast.error(tfNow("prox.i025", "先在右侧拉取 Clash 订阅"));
       return;
     }
     if (mode === "group" && !groupPick) {
-      toast.error("订阅里没有可用分组");
+      toast.error(tfNow("prox.i026", "订阅里没有可用分组"));
       return;
     }
     if (mode === "node" && !nodePick) {
-      toast.error("订阅里没有可用节点");
+      toast.error(tfNow("prox.i027", "订阅里没有可用节点"));
       return;
     }
     if ((mode === "load-balance" || mode === "url-test" || mode === "fallback") && selected.size === 0) {
-      toast.error("该模式需要至少勾选一个节点");
+      toast.error(tfNow("prox.i028", "该模式需要至少勾选一个节点"));
       return;
     }
     setBusy(true);
     try {
-      const nodesArr =
-        mode === "load-balance" || mode === "url-test" || mode === "fallback" ? [...selected] : [];
+      const nodesArr = mode === "load-balance" || mode === "url-test" || mode === "fallback" ? [...selected] : [];
       const outbound = mode === "group" ? groupPick : mode === "node" ? nodePick : "";
       const r = await api.proxyPoolMihomoStart({
         yaml,
@@ -346,14 +386,16 @@ export default function ClashNodesPage() {
       setApplied(plan);
       writeJSON(PLAN_KEY, plan);
       toast.success(
-        `mihomo 已启动（端口 ${r.status.port}）${usePool ? "，已接入代理池" : ""}${
-          r.status.last_error ? `；${r.status.last_error}` : ""
-        }`,
+        tfNow("prox.i029", "mihomo 已启动（端口 {port}）{usepool}{lastError}", {
+          port: r.status.port,
+          usepool: usePool ? tfNow("prox.i030", "，已接入代理池") : "",
+          lastError: r.status.last_error ? `；${r.status.last_error}` : "",
+        }),
         { duration: 8000 },
       );
       load();
     } catch (e) {
-      toast.error("启动失败: " + String(e), { duration: 10000 });
+      toast.error(tfNow("prox.i031", "启动失败: ") + String(e), { duration: 10000 });
     } finally {
       setBusy(false);
     }
@@ -363,10 +405,10 @@ export default function ClashNodesPage() {
     setBusy(true);
     try {
       await api.proxyPoolMihomoStop();
-      toast.success("mihomo 已停止，代理池里的 mihomo-local 条目已移除");
+      toast.success(tfNow("prox.i032", "mihomo 已停止，代理池里的 mihomo-local 条目已移除"));
       load();
     } catch (e) {
-      toast.error("停止失败: " + String(e));
+      toast.error(tfNow("prox.i033", "停止失败: ") + String(e));
     } finally {
       setBusy(false);
     }
@@ -376,10 +418,13 @@ export default function ClashNodesPage() {
     setBusy(true);
     try {
       const r = await api.proxyPoolMihomoInstall({});
-      toast.success(`mihomo ${r.install?.version || "已安装"}`, { duration: 6000 });
+      toast.success(
+        tfNow("prox.i034", "mihomo {version}", { version: r.install?.version || tfNow("prox.i035", "已安装") }),
+        { duration: 6000 },
+      );
       load();
     } catch (e) {
-      toast.error("安装失败: " + String(e), { duration: 10000 });
+      toast.error(tfNow("prox.i036", "安装失败: ") + String(e), { duration: 10000 });
     } finally {
       setBusy(false);
     }
@@ -416,70 +461,78 @@ export default function ClashNodesPage() {
           <Link href="/system/proxypool">
             <Button variant="ghost" size="sm">
               <ArrowLeftIcon className="mr-1 size-4" />
-              返回代理池
+              {tfNow("prox.i173", "返回代理池")}
             </Button>
           </Link>
-          <h1 className="text-lg font-semibold">Clash 节点管理</h1>
+          <h1 className="text-lg font-semibold">{tfNow("prox.i037", "Clash 节点管理")}</h1>
           {status?.running ? (
             <Badge>
-              运行中 · 端口 {status.port}
+              {tfNow("prox.i174", "运行中 · 端口")} {status.port}
               {status.version ? ` · ${status.version.split(" ").slice(0, 3).join(" ")}` : ""}
-              {status.controller_port ? ` · 测速口 ${status.controller_port}` : ""}
+              {status.controller_port
+                ? tfNow("prox.i038", " · 测速口 {controllerPort}", { controllerPort: status.controller_port })
+                : ""}
             </Badge>
           ) : (
-            <Badge variant="secondary">未运行</Badge>
+            <Badge variant="secondary">{tfNow("prox.i039", "未运行")}</Badge>
           )}
-          {status?.installed ? <Badge variant="outline">已安装</Badge> : <Badge variant="destructive">未安装</Badge>}
+          {status?.installed ? (
+            <Badge variant="outline">{tfNow("prox.i035", "已安装")}</Badge>
+          ) : (
+            <Badge variant="destructive">{tfNow("prox.i040", "未安装")}</Badge>
+          )}
           <Badge variant={poolEnabled ? "default" : "secondary"}>
-            代理池 {poolEnabled ? "启用" : "停用"} · {poolEntries} 条
+            {tfNow("nav.proxypool", "代理池")} {poolEnabled ? tfNow("icept.i020", "启用") : tfNow("prox.i041", "停用")} · {poolEntries} {tfNow("traffic.totalUnit", "条")}
           </Badge>
-          {testedOK > 0 && <Badge variant="outline">已测速 {testedOK}</Badge>}
+          {testedOK > 0 && <Badge variant="outline">{tfNow("prox.i175", "已测速")} {testedOK}</Badge>}
         </div>
         <div className="flex flex-wrap gap-2">
           {!status?.installed && (
             <Button variant="outline" size="sm" onClick={() => void installMihomo()} disabled={busy}>
               <DownloadIcon className="mr-1 size-4" />
-              安装 mihomo
+              {tfNow("prox.i176", "安装 mihomo")}
             </Button>
           )}
           {status?.running && (
             <Button variant="outline" size="sm" onClick={() => void stopMihomo()} disabled={busy || testing}>
               <SquareIcon className="mr-1 size-4" />
-              停止
+              {tfNow("c2.stop", "停止")}
             </Button>
           )}
           <Button variant="outline" size="sm" onClick={load} disabled={busy}>
             <RefreshCwIcon className="mr-1 size-4" />
-            刷新
+            {tfNow("common.refresh", "刷新")}
           </Button>
         </div>
       </div>
 
       <Card>
         <CardContent className="grid gap-2 pt-4 text-xs text-muted-foreground sm:grid-cols-2">
-          <div className="truncate">配置：{status?.config_path || "—"}</div>
-          <div className="truncate">日志：{status?.log_path || "—"}</div>
+          <div className="truncate">{tfNow("prox.i177", "配置：")}{status?.config_path || "—"}</div>
+          <div className="truncate">{tfNow("prox.i178", "日志：")}{status?.log_path || "—"}</div>
           {livePlan && (
             <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-foreground">
-              <span className="text-muted-foreground">当前生效：</span>
-              <Badge variant="secondary">出口 {livePlan.outbound}</Badge>
-              {livePlan.mode && <Badge variant="outline">策略 {livePlan.mode}</Badge>}
+              <span className="text-muted-foreground">{tfNow("prox.i042", "当前生效：")}</span>
+              <Badge variant="secondary">{tfNow("tasks.i192", "出口")} {livePlan.outbound}</Badge>
+              {livePlan.mode && <Badge variant="outline">{tfNow("icept.i086", "策略")} {livePlan.mode}</Badge>}
               {livePlan.nodes.length > 0 && (
                 <span className="truncate">
-                  节点 {livePlan.nodes.slice(0, 6).join("、")}
-                  {livePlan.nodes.length > 6 ? ` 等 ${livePlan.nodes.length} 个` : ""}
+                  {tfNow("prox.i070", "节点")} {livePlan.nodes.slice(0, 6).join("、")}
+                  {livePlan.nodes.length > 6
+                    ? tfNow("prox.i043", " 等 {length} 个", { length: livePlan.nodes.length })
+                    : ""}
                 </span>
               )}
             </div>
           )}
-          {status?.last_error && <div className="sm:col-span-2 text-destructive">最近错误：{status.last_error}</div>}
+          {status?.last_error && <div className="sm:col-span-2 text-destructive">{tfNow("llm.i365", "最近错误：")}{status.last_error}</div>}
         </CardContent>
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         <Card className="min-w-0">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">订阅与节点</CardTitle>
+            <CardTitle className="text-sm font-medium">{tfNow("prox.i044", "订阅与节点")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex flex-wrap gap-2">
@@ -490,17 +543,25 @@ export default function ClashNodesPage() {
                 placeholder="https://example.com/api/v1/client/subscribe?token=..."
               />
               <Button size="sm" onClick={() => void fetchSub(subURL)} disabled={subLoading}>
-                {subLoading ? "拉取中…" : sub ? "重新拉取" : "拉取订阅"}
+                {subLoading
+                  ? tfNow("prox.i045", "拉取中…")
+                  : sub
+                    ? tfNow("prox.i046", "重新拉取")
+                    : tfNow("prox.i047", "拉取订阅")}
               </Button>
             </div>
             {sub ? (
               <>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <Badge variant="default">Clash YAML</Badge>
-                  <Badge variant="secondary">节点 {nodes.length}</Badge>
-                  <Badge variant="secondary">分组 {groupNames.length}</Badge>
-                  {sub.ignored ? <Badge variant="outline">忽略信息 {sub.ignored}</Badge> : null}
-                  <span className="text-muted-foreground">订阅地址已保存在本机浏览器，刷新会自动重拉</span>
+                  <Badge variant="secondary">{tfNow("prox.i070", "节点")} {nodes.length}</Badge>
+                  <Badge variant="secondary">{tfNow("prox.i068", "分组")} {groupNames.length}</Badge>
+                  {sub.ignored ? <Badge variant="outline">{tfNow("prox.i179", "忽略信息")} {sub.ignored}</Badge> : null}
+                  <span className="text-muted-foreground">
+                    {subFallback
+                      ? tfNow("prox.i048", "当前使用上次启动的配置；填入订阅地址可恢复自动重拉")
+                      : tfNow("prox.i049", "订阅地址已保存在本机浏览器，刷新会自动重拉")}
+                  </span>
                 </div>
                 {sub.note && <p className="break-words text-xs text-muted-foreground">{sub.note}</p>}
                 <div className="flex flex-wrap items-center gap-2">
@@ -510,7 +571,7 @@ export default function ClashNodesPage() {
                       className="pl-8"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="搜索节点名"
+                      placeholder={tfNow("prox.i050", "搜索节点名")}
                     />
                   </div>
                   <Select
@@ -521,8 +582,8 @@ export default function ClashNodesPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="name">按名称</SelectItem>
-                      <SelectItem value="delay">按延迟</SelectItem>
+                      <SelectItem value="name">{tfNow("prox.i051", "按名称")}</SelectItem>
+                      <SelectItem value="delay">{tfNow("prox.i052", "按延迟")}</SelectItem>
                     </SelectContent>
                   </Select>
                   <Button
@@ -533,10 +594,10 @@ export default function ClashNodesPage() {
                   >
                     <GaugeIcon className={"mr-1 size-4" + (testing ? " animate-pulse" : "")} />
                     {testing
-                      ? "测速中…"
+                      ? tfNow("prox.i053", "测速中…")
                       : search.trim()
-                        ? `测速当前 ${delayTargets.length} 个`
-                        : "全部测速"}
+                        ? tfNow("prox.i054", "测速当前 {length} 个", { length: delayTargets.length })
+                        : tfNow("prox.i055", "全部测速")}
                   </Button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -546,7 +607,7 @@ export default function ClashNodesPage() {
                     className="h-8 px-2"
                     onClick={() => setSelected(new Set(nodes.map((n) => n.name)))}
                   >
-                    全选
+                    {tfNow("common.selectAll", "全选")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -562,26 +623,21 @@ export default function ClashNodesPage() {
                       })
                     }
                   >
-                    反选
+                    {tfNow("prox.i180", "反选")}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 px-2"
-                    onClick={() => setSelected(new Set())}
-                  >
-                    清空
+                  <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => setSelected(new Set())}>
+                    {tfNow("traffic.i001", "清空")}
                   </Button>
-                  <span className="text-xs tabular-nums text-muted-foreground">已选 {selected.size}</span>
+                  <span className="text-xs tabular-nums text-muted-foreground">{tfNow("findings.i108", "已选")} {selected.size}</span>
                   {!status?.running && (
                     <span className="text-xs text-muted-foreground">
-                      （点「测速」会自动启动内核，但不会接入代理池）
+                      {tfNow("prox.i181", "（点「测速」会自动启动内核，但不会接入代理池）")}
                     </span>
                   )}
                 </div>
                 <div className="max-h-[460px] overflow-y-auto rounded-md border">
                   {visible.length === 0 ? (
-                    <p className="p-3 text-sm text-muted-foreground">没有匹配的节点</p>
+                    <p className="p-3 text-sm text-muted-foreground">{tfNow("prox.i056", "没有匹配的节点")}</p>
                   ) : (
                     visible.map((n) => {
                       const d = delays[n.name];
@@ -603,7 +659,7 @@ export default function ClashNodesPage() {
                           <span className="min-w-0 flex-1 truncate" title={n.name}>
                             {n.name}
                           </span>
-                          {active && <Badge variant="outline">当前</Badge>}
+                          {active && <Badge variant="outline">{tfNow("prox.i057", "当前")}</Badge>}
                           <Badge variant="outline" className="uppercase">
                             {n.type}
                           </Badge>
@@ -612,7 +668,7 @@ export default function ClashNodesPage() {
                             variant="ghost"
                             size="icon"
                             className="size-7"
-                            title="测试该节点延迟"
+                            title={tfNow("prox.i058", "测试该节点延迟")}
                             disabled={testing || busy || testingOne === n.name}
                             onClick={(e) => {
                               // 行是 <label>：不拦住的话点测速会顺带切换勾选。
@@ -621,9 +677,7 @@ export default function ClashNodesPage() {
                               void testOne(n.name);
                             }}
                           >
-                            <ZapIcon
-                              className={"size-3.5" + (testingOne === n.name ? " animate-pulse" : "")}
-                            />
+                            <ZapIcon className={"size-3.5" + (testingOne === n.name ? " animate-pulse" : "")} />
                           </Button>
                         </label>
                       );
@@ -631,15 +685,14 @@ export default function ClashNodesPage() {
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  延迟来自 mihomo 真实探测（每个节点单独请求 gstatic/204）；测速需要内核运行。
-                  勾选顺序影响「故障转移」优先级；轮询/测速模式只使用勾选节点。
+                  {tfNow("prox.i182", "延迟来自 mihomo 真实探测（每个节点单独请求 gstatic/204）；测速需要内核运行。勾选顺序影响「故障转移」优先级；轮询/测速模式只使用勾选节点。")}
                 </p>
               </>
             ) : (
               <p className="py-6 text-sm text-muted-foreground">
                 {subLoading
-                  ? "正在按上次的订阅地址重新拉取…"
-                  : "填入 Clash 订阅地址并拉取；地址会保存在本机浏览器，刷新后自动恢复节点列表。"}
+                  ? tfNow("prox.i059", "正在按上次的订阅地址重新拉取…")
+                  : tfNow("prox.i060", "填入 Clash 订阅地址并拉取；地址会保存在本机浏览器，刷新后自动恢复节点列表。")}
               </p>
             )}
           </CardContent>
@@ -647,11 +700,63 @@ export default function ClashNodesPage() {
 
         <Card className="min-w-0">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium">出口策略</CardTitle>
+            <CardTitle className="text-sm font-medium">{tfNow("prox.i061", "出口策略")}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            {!sub && (
+              <Alert variant={subError ? "destructive" : "default"}>
+                <AlertTitle>
+                  {subLoading
+                    ? tfNow("prox.i062", "正在加载订阅…")
+                    : subError
+                      ? tfNow("prox.i063", "订阅尚未加载")
+                      : tfNow("prox.i064", "还没有订阅")}
+                </AlertTitle>
+                <AlertDescription>
+                  {subError ? tfNow("prox.i065", "拉取失败：{suberror}。", { suberror: subError }) : ""}
+                  {tfNow("prox.i183", "应用策略需要完整订阅 YAML；先在上方拉取订阅，或使用上次启动的配置。")}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void fetchSub(subURL, false)}
+                      disabled={subLoading || !subURL.trim()}
+                    >
+                      {tfNow("prox.i046", "重新拉取")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void loadRunningConfig(false)}
+                      disabled={subLoading}
+                    >
+                      {tfNow("prox.i184", "使用上次启动的配置")}
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
+            {sub && subFallback && (
+              <Alert>
+                <AlertTitle>{tfNow("prox.i066", "正在使用上次启动的配置")}</AlertTitle>
+                <AlertDescription>
+                  {subError ? tfNow("prox.i067", "订阅源暂不可用（{suberror}）。", { suberror: subError }) : ""}
+                  {tfNow("prox.i185", "节点和分组来自上次成功启动的 mihomo 配置；订阅恢复后可重新拉取。")}
+                  <div className="mt-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void fetchSub(subURL, false)}
+                      disabled={subLoading || !subURL.trim()}
+                    >
+                      {tfNow("prox.i186", "重新拉取订阅")}
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
             <div className="grid gap-1.5">
-              <Label className="text-xs">策略</Label>
+              <Label className="text-xs">{tfNow("icept.i086", "策略")}</Label>
               <Select value={mode} onValueChange={(v) => setMode(v as PlanMode)}>
                 <SelectTrigger>
                   <SelectValue />
@@ -669,10 +774,10 @@ export default function ClashNodesPage() {
 
             {mode === "group" && (
               <div className="grid gap-1.5">
-                <Label className="text-xs">分组</Label>
+                <Label className="text-xs">{tfNow("prox.i068", "分组")}</Label>
                 <Select value={groupPick} onValueChange={setGroupPick}>
                   <SelectTrigger>
-                    <SelectValue placeholder="选择订阅分组" />
+                    <SelectValue placeholder={tfNow("prox.i069", "选择订阅分组")} />
                   </SelectTrigger>
                   <SelectContent>
                     {groupNames.map((g) => (
@@ -684,7 +789,7 @@ export default function ClashNodesPage() {
                 </Select>
                 {selectedGroup?.members?.length ? (
                   <p className="break-words text-xs text-muted-foreground">
-                    组内 {selectedGroup.members.length} 个节点：{selectedGroup.members.slice(0, 8).join("、")}
+                    {tfNow("prox.i187", "组内")} {selectedGroup.members.length} {tfNow("prox.i188", "个节点：")}{selectedGroup.members.slice(0, 8).join("、")}
                     {selectedGroup.members.length > 8 ? " …" : ""}
                   </p>
                 ) : null}
@@ -693,10 +798,10 @@ export default function ClashNodesPage() {
 
             {mode === "node" && (
               <div className="grid gap-1.5">
-                <Label className="text-xs">节点</Label>
+                <Label className="text-xs">{tfNow("prox.i070", "节点")}</Label>
                 <Select value={nodePick} onValueChange={setNodePick}>
                   <SelectTrigger>
-                    <SelectValue placeholder="选择节点" />
+                    <SelectValue placeholder={tfNow("prox.i071", "选择节点")} />
                   </SelectTrigger>
                   <SelectContent>
                     {[...nodes]
@@ -714,42 +819,53 @@ export default function ClashNodesPage() {
 
             {(mode === "load-balance" || mode === "url-test" || mode === "fallback") && (
               <p className="text-xs text-muted-foreground">
-                使用左侧勾选的 <span className="font-medium text-foreground">{selected.size}</span> 个节点
-                {selected.size === 0 ? "（至少勾选一个）" : ""}
-                {selected.size > 0 ? `，其中已测速 ${[...selected].filter((n) => okDelay(delays[n])).length} 个` : ""}。
+                {tfNow("prox.i189", "使用左侧勾选的")} <span className="font-medium text-foreground">{selected.size}</span> {tfNow("prox.i190", "个节点")}
+                {selected.size === 0 ? tfNow("prox.i072", "（至少勾选一个）") : ""}
+                {selected.size > 0
+                  ? tfNow("prox.i073", "，其中已测速 {length} 个", {
+                      length: [...selected].filter((n) => okDelay(delays[n])).length,
+                    })
+                  : ""}
+                。
               </p>
             )}
 
             <div className="flex items-center justify-between rounded-md border px-3 py-2">
               <div>
-                <p className="text-sm">启动后接入代理池</p>
-                <p className="text-xs text-muted-foreground">启用总开关并把 mihomo mixed-port 加入上游</p>
+                <p className="text-sm">{tfNow("prox.i074", "启动后接入代理池")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {tfNow("prox.i075", "启用总开关并把 mihomo mixed-port 加入上游")}
+                </p>
               </div>
               <Switch checked={usePool} onCheckedChange={setUsePool} />
             </div>
 
-            <Button
-              className="w-full"
-              onClick={() => void applyAndStart()}
-              disabled={busy || !sub || testing}
-            >
+            <Button className="w-full" onClick={() => void applyAndStart()} disabled={busy || !sub || testing}>
               <PlayIcon className="mr-1 size-4" />
-              {status?.running ? "重启并应用策略" : "启动并应用策略"}
+              {status?.running ? tfNow("prox.i076", "重启并应用策略") : tfNow("prox.i077", "启动并应用策略")}
             </Button>
+
+            {!sub && (
+              <p className="text-xs text-muted-foreground">
+                {subLoading
+                  ? tfNow("prox.i078", "订阅加载中，完成后即可应用策略。")
+                  : subError
+                    ? tfNow("prox.i079", "订阅拉取失败；修复订阅源或使用上次启动的配置后才能应用。")
+                    : tfNow("prox.i080", "先在上方拉取 Clash 订阅，按钮才可点击。")}
+              </p>
+            )}
 
             {applied && (
               <div className="rounded-md border bg-muted/30 p-2 text-xs">
                 <p className="text-muted-foreground">
-                  上次应用：{new Date(applied.at).toLocaleString()} · 策略 {applied.mode} · 出口 {applied.outbound || "—"}
+                  {tfNow("prox.i191", "上次应用：")}{new Date(applied.at).toLocaleString()} {tfNow("prox.i192", "· 策略")} {applied.mode} {tfNow("prox.i193", "· 出口")}{" "}
+                  {applied.outbound || "—"}
                 </p>
-                {applied.nodes.length > 0 && (
-                  <p className="mt-1 break-words">节点：{applied.nodes.join("、")}</p>
-                )}
+                {applied.nodes.length > 0 && <p className="mt-1 break-words">{tfNow("prox.i194", "节点：")}{applied.nodes.join("、")}</p>}
               </div>
             )}
             <p className="text-xs text-muted-foreground">
-              每次启动都会重写配置（规则收敛为 MATCH,&lt;出口&gt;，去掉 GEO/rule-providers），
-              避免受限网络下 MMDB 下载卡住启动。
+              {tfNow("prox.i195", "每次启动都会重写配置（规则收敛为 MATCH,&lt;出口&gt;，去掉 GEO/rule-providers）， 避免受限网络下 MMDB下载卡住启动。")}
             </p>
           </CardContent>
         </Card>

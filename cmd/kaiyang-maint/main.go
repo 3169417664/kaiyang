@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +37,7 @@ import (
 	"github.com/3169417664/kaiyang/agent"
 	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/docpreview"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -47,7 +50,7 @@ const (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: kaiyang-maint <scan-artifacts|previews|reset-prompts|fix-permissions|scope-audit|bench|idscan> --config <config.json> [--force] [--out file]")
+		fmt.Fprintln(os.Stderr, "usage: kaiyang-maint <scan-artifacts|previews|reset-prompts|reset-admin-password|reset-admin-mfa|fix-permissions|scope-audit|bench|idscan> --config <config.json> [--force] [--out file]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -62,10 +65,16 @@ func main() {
 		runBench(os.Args[2:])
 		return
 	}
+	// 破窗：删除 TOTP 状态并轮换 jwt.key，不需要连数据库。
+	if cmd == "reset-admin-mfa" {
+		runResetAdminMFA(os.Args[2:])
+		return
+	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", "/opt/kaiyang/config.json", "POJUN config.json 路径")
 	dataDir := fs.String("data", "", "数据目录（默认取 config 目录下的 data）")
 	force := fs.Bool("force", false, "reset-prompts: 覆盖自定义编辑；previews: 重新生成已 ready 的预览")
+	clearMFA := fs.Bool("clear-mfa", false, "reset-admin-password: 同时清除 TOTP 第二因子")
 	taskID := fs.Int64("task", 0, "previews: 只处理指定任务 ID")
 	all := fs.Bool("all", false, "previews: 处理所有任务")
 	outPath := fs.String("out", "", "scope-audit: 把逐行结果写成 JSON 文件（只读，不删除任何数据）")
@@ -93,6 +102,8 @@ func main() {
 		generatePreviews(pg, *dataDir, *taskID, *all, *force)
 	case "reset-prompts":
 		resetPrompts(pg, *force)
+	case "reset-admin-password":
+		resetAdminPassword(pg, *cfgPath, *dataDir, *clearMFA)
 	case "fix-permissions":
 		fixArtifactPermissions(*dataDir)
 	case "scope-audit":
@@ -170,6 +181,7 @@ func loadDSN(path string) (string, error) {
 	}
 	var c struct {
 		Database struct {
+			DSN      string `json:"dsn"`
 			Host     string `json:"host"`
 			Port     int    `json:"port"`
 			User     string `json:"user"`
@@ -182,6 +194,9 @@ func loadDSN(path string) (string, error) {
 		return "", err
 	}
 	d := c.Database
+	if strings.TrimSpace(d.DSN) != "" {
+		return strings.TrimSpace(d.DSN), nil
+	}
 	if d.Host == "" || d.User == "" || d.DBName == "" {
 		return "", fmt.Errorf("config.json 缺少 database 配置")
 	}
@@ -468,4 +483,83 @@ func fixArtifactPermissions(dataDir string) {
 		return nil
 	})
 	fmt.Printf("完成：已修复 %d 个附件文件权限（目录 0750 / 文件 0644）\n", fixed)
+}
+
+// resetAdminPassword 离线重置内置 admin 密码（KAIYANG 多用户 RBAC 版）：
+// 写 rbac_users（bcrypt + must_change_password=true + token_version 递增）、
+// 清该用户会话、轮换 jwt.key，并把一次性密码写入 data/initial-admin-password.txt。
+func resetAdminPassword(pg *db.DB, cfgPath, dataDir string, clearMFA bool) {
+	const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	gen := func(n int) string {
+		buf := make([]byte, n)
+		for i := range buf {
+			idx, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+			if err != nil {
+				fail(fmt.Errorf("生成随机串失败：%w", err))
+			}
+			buf[i] = chars[idx.Int64()]
+		}
+		return string(buf)
+	}
+	u, err := pg.GetRBACUserByUsername("admin")
+	if err != nil || u == nil {
+		fail(fmt.Errorf("未找到内置 admin 用户：%v", err))
+	}
+	pw := gen(16)
+	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+	if err != nil {
+		fail(fmt.Errorf("密码加密失败：%w", err))
+	}
+	if err := pg.UpdateRBACUserPassword(u.ID, string(hash)); err != nil {
+		fail(fmt.Errorf("写入管理员密码失败：%w", err))
+	}
+	_, _ = pg.Exec(`UPDATE rbac_users SET must_change_password=true, enabled=true WHERE id=$1`, u.ID)
+	pg.DeleteAuthSessionsForUser(u.ID)
+	// 轮换签名 key：服务重启后读取新 key，所有已签发 token 立即失效。
+	keyPath := filepath.Join(filepath.Dir(cfgPath), "jwt.key")
+	if err := os.WriteFile(keyPath, []byte(gen(32)), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "警告：轮换 jwt.key 失败（旧 token 仍然有效）：%v\n", err)
+	}
+	content := fmt.Sprintf("用户名: admin\n一次性密码: %s\n登录后必须立即修改密码；改密成功后本文件会被自动删除。\n", pw)
+	path := filepath.Join(dataDir, "initial-admin-password.txt")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "警告：写入密码文件失败：%v\n", err)
+	}
+	fmt.Printf("管理员密码已重置（需重启 kaiyang 服务后生效）：\n用户名: admin\n一次性密码: %s\n文件: %s (0600)\n", pw, path)
+	if clearMFA {
+		totpPath := filepath.Join(dataDir, "mfa", "totp.json")
+		if err := os.Remove(totpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "警告：清除 TOTP 状态失败：%v\n", err)
+		}
+		fmt.Println("TOTP 第二因子已清除（状态文件已删除，立即生效）。")
+	}
+}
+
+// runResetAdminMFA 是丢设备时的本地破窗：删除 data/mfa/totp.json 并轮换 jwt.key。
+func runResetAdminMFA(args []string) {
+	fs := flag.NewFlagSet("reset-admin-mfa", flag.ExitOnError)
+	cfgPath := fs.String("config", "/opt/kaiyang/config.json", "KAIYANG config.json 路径")
+	dataDir := fs.String("data", "", "数据目录（默认取 config 目录下的 data）")
+	_ = fs.Parse(args)
+	if *dataDir == "" {
+		*dataDir = filepath.Join(filepath.Dir(*cfgPath), "data")
+	}
+	totpPath := filepath.Join(*dataDir, "mfa", "totp.json")
+	if err := os.Remove(totpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fail(fmt.Errorf("删除 TOTP 状态失败：%w", err))
+	}
+	const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	buf := make([]byte, 32)
+	for i := range buf {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+		if err != nil {
+			fail(fmt.Errorf("生成 jwt key 失败：%w", err))
+		}
+		buf[i] = chars[n.Int64()]
+	}
+	keyPath := filepath.Join(filepath.Dir(*cfgPath), "jwt.key")
+	if err := os.WriteFile(keyPath, buf, 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "警告：轮换 jwt.key 失败（旧 token 仍然有效）：%v\n", err)
+	}
+	fmt.Printf("已删除 TOTP 状态：%s\njwt.key 已轮换：%s\n删除 TOTP 立即生效；JWT 轮换需重启 kaiyang 服务后生效。\n", totpPath, keyPath)
 }

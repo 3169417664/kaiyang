@@ -4,6 +4,9 @@ import * as React from "react";
 
 import { Trash2Icon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +31,7 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 export default function RbacPage() {
+  const confirm = useConfirm();
   const [users, setUsers] = React.useState<RbacUser[]>([]);
   const [roles, setRoles] = React.useState<RbacRole[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -53,19 +57,18 @@ export default function RbacPage() {
   }, [load]);
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">用户与角色</h1>
-          <p className="mt-1 text-muted-foreground text-sm">
-            固定三角色：管理员 / 操作员 / 只读用户。当前不做任务与资产的资源归属隔离。
-          </p>
-        </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <UserPlusIcon className="size-4" />
-          新建用户
-        </Button>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="安全"
+        title="用户与角色"
+        description="固定三角色：管理员 / 操作员 / 只读用户。当前不做任务与资产的资源归属隔离。"
+        actions={
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <UserPlusIcon className="size-4" />
+            新建用户
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -118,7 +121,13 @@ export default function RbacPage() {
                               variant="ghost"
                               className="text-destructive"
                               onClick={async () => {
-                                if (!window.confirm(`确认删除用户 ${u.username}？`)) return;
+                                const ok = await confirm({
+                                  title: `确认删除用户 ${u.username}？`,
+                                  description: "该用户的会话将失效，此操作不可恢复。",
+                                  confirmText: "删除",
+                                  destructive: true,
+                                });
+                                if (!ok) return;
                                 try {
                                   await api.rbacDeleteUser(u.id);
                                   toast.success("已删除");

@@ -2,6 +2,8 @@
 
 import * as React from "react";
 
+import { tfNow } from "@/lib/i18n/now";
+
 // 根错误边界：layout / 全局 provider 这一层抛出时，app/error.tsx 兜不住，
 // 必须由 global-error.tsx 接住（它要自带 <html>/<body>）。
 // 这里刻意只用内联样式：走到这一步时样式系统本身可能就是坏的。
@@ -32,9 +34,9 @@ export default function GlobalError({ error, reset }: ErrorProps) {
         }}
       >
         <div style={{ maxWidth: 720, width: "100%" }}>
-          <h1 style={{ fontSize: 18, margin: "0 0 8px" }}>应用启动失败</h1>
+          <h1 style={{ fontSize: 18, margin: "0 0 8px" }}>{tfNow("shell.i061", "应用启动失败")}</h1>
           <p style={{ fontSize: 13, color: "#a3a3a3", margin: "0 0 16px" }}>
-            页面在初始化时抛了异常。以下信息可用于定位（可直接截图反馈）。
+            {tfNow("shell.i174", "页面在初始化时抛了异常。以下信息可用于定位（可直接截图反馈）。")}
           </p>
           <pre
             style={{
@@ -65,7 +67,7 @@ export default function GlobalError({ error, reset }: ErrorProps) {
               cursor: "pointer",
             }}
           >
-            重试
+            {tfNow("common.retry", "重试")}
           </button>
         </div>
       </body>

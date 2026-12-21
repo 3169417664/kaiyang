@@ -46,6 +46,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
+import { StatHero } from "@/components/stat-hero";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -98,9 +99,9 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -122,10 +123,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePermissions } from "@/hooks/use-permissions";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
+import { taskStatusView } from "@/lib/status";
 import type {
-  TaskAuthConfigInput,
   AssetInterceptRuleInput,
   ChatAttachment,
   CleanupJob,
@@ -136,10 +139,12 @@ import type {
   Task,
   TaskArchive,
   TaskArchiveState,
+  TaskAuthConfigInput,
   TaskCategory,
   TaskStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
 import { BatchCreateDialog } from "./_components/batch-create-dialog";
 
 // fmtBytes renders a human file size for the upload manifest.
@@ -228,18 +233,31 @@ type DeleteCounts = Omit<DeleteTaskResult, "deleted" | "cleanup_warning">;
 
 function deleteDetails(result: DeleteCounts): string[] {
   const details: string[] = [];
-  if (result.assets_deleted > 0) details.push(`删除资产 ${result.assets_deleted} 条`);
-  if (result.assets_detached > 0) details.push(`解除共享资产关联 ${result.assets_detached} 条`);
-  if (result.traffic_deleted > 0) details.push(`删除流量 ${result.traffic_deleted} 条`);
-  if (result.files_deleted) details.push("删除任务文件");
-  if (result.findings_deleted > 0) details.push(`删除漏洞 ${result.findings_deleted} 条`);
-  if (result.llm_records_deleted > 0) details.push(`删除 LLM 请求/响应记录 ${result.llm_records_deleted} 条`);
+  if (result.assets_deleted > 0)
+    details.push(tfNow("tasks.i345", "删除资产 {assetsDeleted} 条", { assetsDeleted: result.assets_deleted }));
+  if (result.assets_detached > 0)
+    details.push(
+      tfNow("tasks.i346", "解除共享资产关联 {assetsDetached} 条", { assetsDetached: result.assets_detached }),
+    );
+  if (result.traffic_deleted > 0)
+    details.push(tfNow("tasks.i347", "删除流量 {trafficDeleted} 条", { trafficDeleted: result.traffic_deleted }));
+  if (result.files_deleted) details.push(tfNow("tasks.i348", "删除任务文件"));
+  if (result.findings_deleted > 0)
+    details.push(tfNow("tasks.i349", "删除漏洞 {findingsDeleted} 条", { findingsDeleted: result.findings_deleted }));
+  if (result.llm_records_deleted > 0)
+    details.push(
+      tfNow("tasks.i350", "删除 LLM 请求/响应记录 {llmRecordsDeleted} 条", {
+        llmRecordsDeleted: result.llm_records_deleted,
+      }),
+    );
   return details;
 }
 
 function deleteSummary(result: DeleteTaskResult): string {
   const details = deleteDetails(result);
-  return details.length > 0 ? `任务已删除（${details.join("，")}）` : "任务已删除";
+  return details.length > 0
+    ? tfNow("tasks.i351", "任务已删除（{join}）", { join: details.join("，") })
+    : tfNow("tasks.i352", "任务已删除");
 }
 
 // fmtDateTime renders a unix-seconds timestamp as a compact local date-time
@@ -251,14 +269,14 @@ function fmtDateTime(unix?: number): string {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
-  { value: "created", label: "已创建" },
-  { value: "queued", label: "排队中" },
-  { value: "running", label: "运行中" },
-  { value: "paused", label: "已暂停" },
-  { value: "done", label: "已完成" },
-  { value: "failed", label: "失败" },
-  { value: "timeout", label: "已超时" },
+const STATUS_OPTIONS: { value: TaskStatus }[] = [
+  { value: "created" },
+  { value: "queued" },
+  { value: "running" },
+  { value: "paused" },
+  { value: "done" },
+  { value: "failed" },
+  { value: "timeout" },
 ];
 
 // Select 不接受空字符串 value,所以「无分类」在筛选器、新建表单和批量移动里
@@ -269,6 +287,12 @@ const UNCATEGORIZED_VALUE = "uncategorized";
 // (done/failed/timeout 为终态);paused 才可继续。行内按钮与批量控制共用此判断,
 // 两边不会出现一个可点、另一个不可点的分歧。
 const PAUSABLE_STATUSES = new Set<TaskStatus>(["created", "queued", "running"]);
+
+// taskEffectiveStatus：created_only（只登记未开跑）是独立视图状态，优先于 paused/status。
+function taskEffectiveStatus(task: Task): string {
+  if (task.created_only) return "created_only";
+  return task.paused && PAUSABLE_STATUSES.has(task.status) ? "paused" : task.status;
+}
 const ARCHIVABLE_STATUSES = new Set<TaskStatus>(["paused", "done", "failed", "timeout"]);
 
 function taskControlAction(status: TaskStatus): "pause" | "resume" | null {
@@ -405,6 +429,7 @@ function CleanupBanner({
 }
 
 export default function TasksPage() {
+  const { t, tf } = useT();
   const { permissions } = usePermissions();
   const canRetryCleanup = permissions === null || permissions.has("config:write");
   const [cleanupJobs, setCleanupJobs] = React.useState<CleanupJob[]>([]);
@@ -417,7 +442,7 @@ export default function TasksPage() {
   const [statusFilter, setStatusFilter] = React.useState<TaskStatus | "all">("all");
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [filtersHydrated, setFiltersHydrated] = React.useState(false);
-  const [sortPreference, setSortPreference] = useStoredSortPreference(
+  const [sortPreference, setSortPreference, sortHydrated] = useStoredSortPreference(
     TASK_SORT_PREFERENCE_KEY,
     TASK_SORT_FIELDS,
     "id",
@@ -612,10 +637,15 @@ export default function TasksPage() {
   // re-render the whole page for nothing. Bail out when it matches.
   const lastRef = React.useRef<string>("");
 
+  // 请求序号防竞态：晚到的旧响应不得覆盖新筛选下的新数据（内部版 v0.12.63 取长）。
+  const taskLoadSeq = React.useRef(0);
+
   const load = React.useCallback(() => {
+    const seq = ++taskLoadSeq.current;
     api
       .tasks()
       .then((r) => {
+        if (seq !== taskLoadSeq.current) return;
         const next = r.tasks.map((t) => (t.id === r.active ? { ...t, active: true } : t));
         const sig = JSON.stringify(next);
         if (sig === lastRef.current) return;
@@ -639,12 +669,17 @@ export default function TasksPage() {
       });
   }, []);
 
+  // 偏好水合完成前不发首查：否则先用默认排序拉一页，再被水合后的条件覆盖，
+  // 后退/刷新时短暂显示错误列表（内部版 v0.12.63 取长）。
+  const preferencesReady = filtersHydrated && sortHydrated;
+
   React.useEffect(() => {
+    if (!preferencesReady) return;
     load();
     loadCategories();
     const i = setInterval(load, POLL_MS);
     return () => clearInterval(i);
-  }, [load, loadCategories]);
+  }, [preferencesReady, load, loadCategories]);
 
   const refreshCategoriesAndTasks = React.useCallback(() => {
     lastRef.current = "";
@@ -688,14 +723,24 @@ export default function TasksPage() {
     async (id: string, options: DeleteTaskOptions) => {
       try {
         const result = await api.deleteTask(id, options);
+        const suffix =
+          result.cleanup_queued || options.delete_traffic || options.delete_llm_records || options.delete_files
+            ? tfNow("tasks.i359", "；流量/文件/审计清理已转后台")
+            : "";
         if (result.cleanup_warning) {
-          toast.warning(`${deleteSummary(result)}；部分外部数据清理未完成：${result.cleanup_warning}`);
+          toast.warning(
+            tfNow("tasks.i360", "{result}{suffix}；部分外部数据清理未完成：{cleanupWarning}", {
+              result: deleteSummary(result),
+              suffix: suffix,
+              cleanupWarning: result.cleanup_warning,
+            }),
+          );
         } else {
           toast.success(deleteSummary(result));
         }
         load();
       } catch (e) {
-        toast.error(`删除失败：${(e as Error).message}`);
+        toast.error(tfNow("chat.i029", "删除失败：{message}", { message: (e as Error).message }));
         throw e;
       }
     },
@@ -710,10 +755,20 @@ export default function TasksPage() {
       try {
         const result = await api.controlTask(id, action);
         toast.success(
-          action === "pause" ? `任务 #${id} 已暂停` : `任务 #${id} 已继续${result.queued ? "，已进入队列" : ""}`,
+          action === "pause"
+            ? tfNow("tasks.i361", "任务 #{id} 已暂停", { id: id })
+            : tfNow("tasks.i362", "任务 #{id} 已继续{queued}", {
+                id: id,
+                queued: result.queued ? tfNow("tasks.i363", "，已进入队列") : "",
+              }),
         );
       } catch (e) {
-        toast.error(`${action === "pause" ? "暂停" : "继续"}失败：${(e as Error).message}`);
+        toast.error(
+          tfNow("tasks.i364", "{pause}失败：{message}", {
+            pause: action === "pause" ? tfNow("tasks.control.pause", "暂停") : tfNow("tasks.i365", "继续"),
+            message: (e as Error).message,
+          }),
+        );
       } finally {
         // 无论成败都刷新:失败多半是状态已变化,重新拉取才能让按钮回到正确形态。
         lastRef.current = "";
@@ -730,10 +785,16 @@ export default function TasksPage() {
       try {
         const result = await api.restartTask(id);
         toast.success(
-          `任务 #${id} 已重新启动${result.reset_intents > 0 ? `，${result.reset_intents} 条残留意图已重置` : ""}`,
+          tfNow("tasks.i367", "任务 #{id} 已重新启动{resetIntents}", {
+            id: id,
+            resetIntents:
+              result.reset_intents > 0
+                ? tfNow("tasks.i334", "，{resetIntents} 条残留意图已重置", { resetIntents: result.reset_intents })
+                : "",
+          }),
         );
       } catch (e) {
-        toast.error(`重新启动失败：${(e as Error).message}`);
+        toast.error(tfNow("tasks.i335", "重新启动失败：{message}", { message: (e as Error).message }));
       } finally {
         lastRef.current = "";
         load();
@@ -762,11 +823,20 @@ export default function TasksPage() {
       const pinned = taskIsPinned(task);
       try {
         await api.pinTask(task.id, !pinned);
-        toast.success(pinned ? `任务 #${task.id} 已取消置顶` : `任务 #${task.id} 已置顶`);
+        toast.success(
+          pinned
+            ? tfNow("tasks.i368", "任务 #{id} 已取消置顶", { id: task.id })
+            : tfNow("tasks.i369", "任务 #{id} 已置顶", { id: task.id }),
+        );
         lastRef.current = "";
         load();
       } catch (error) {
-        toast.error(`${pinned ? "取消置顶" : "置顶"}失败：${(error as Error).message}`);
+        toast.error(
+          tfNow("chat.i035", "{pinned}失败：{message}", {
+            pinned: pinned ? tfNow("chat.i020", "取消置顶") : tfNow("chat.i021", "置顶"),
+            message: (error as Error).message,
+          }),
+        );
         throw error;
       }
     },
@@ -777,12 +847,12 @@ export default function TasksPage() {
     async (task: Task) => {
       try {
         await api.archiveTask(task.id);
-        toast.success(`任务 #${task.id} 已进入归档队列`);
+        toast.success(tfNow("tasks.i370", "任务 #{id} 已进入归档队列", { id: task.id }));
         setActiveTab("archived");
         lastRef.current = "";
         load();
       } catch (error) {
-        toast.error(`归档失败：${(error as Error).message}`);
+        toast.error(tfNow("tasks.i332", "归档失败：{message}", { message: (error as Error).message }));
         throw error;
       }
     },
@@ -829,9 +899,17 @@ export default function TasksPage() {
           return next;
         });
         const details = deleteDetails(total);
-        const summary = `已删除 ${deleted.length} 个任务${details.length > 0 ? `（${details.join("，")}）` : ""}`;
+        const summary = tfNow("tasks.i371", "已删除 {length} 个任务{join}", {
+          length: deleted.length,
+          join: details.length > 0 ? `（${details.join("，")}）` : "",
+        });
         if (warnings.length > 0) {
-          toast.warning(`${summary}；部分外部数据清理未完成：${warnings.join("；")}`);
+          toast.warning(
+            tfNow("tasks.i372", "{summary}；部分外部数据清理未完成：{join}", {
+              summary: summary,
+              join: warnings.join("；"),
+            }),
+          );
         } else {
           toast.success(summary);
         }
@@ -841,7 +919,13 @@ export default function TasksPage() {
           .slice(0, 3)
           .map((f) => `#${f.id}（${f.message}）`)
           .join("；");
-        toast.error(`${failed.length} 个任务删除失败：${head}${failed.length > 3 ? " 等" : ""}`);
+        toast.error(
+          tfNow("tasks.i373", "{length} 个任务删除失败：{head}{length2}", {
+            length: failed.length,
+            head: head,
+            length2: failed.length > 3 ? tfNow("chat.i033", " 等") : "",
+          }),
+        );
       }
       load();
     },
@@ -867,13 +951,22 @@ export default function TasksPage() {
     const result = await api.archiveTasks(archivableTaskIDs);
     const succeeded = result.items.filter((item) => item.ok);
     const failed = result.items.filter((item) => !item.ok);
-    if (succeeded.length > 0) toast.success(`已将 ${succeeded.length} 个任务加入归档队列`);
+    if (succeeded.length > 0)
+      toast.success(tfNow("tasks.i374", "已将 {length} 个任务加入归档队列", { length: succeeded.length }));
     if (failed.length > 0) {
       toast.error(
-        `${failed.length} 个任务无法归档：${failed
-          .slice(0, 3)
-          .map((item) => `#${item.id}（${item.error || "状态已变化"}）`)
-          .join("；")}`,
+        tfNow("tasks.i375", "{length} 个任务无法归档：{join}", {
+          length: failed.length,
+          join: failed
+            .slice(0, 3)
+            .map((item) =>
+              tfNow("tasks.i376", "#{id}（{error}）", {
+                id: item.id,
+                error: item.error || tfNow("tasks.i377", "状态已变化"),
+              }),
+            )
+            .join("；"),
+        }),
       );
     }
     setSelectedIds(new Set());
@@ -886,7 +979,7 @@ export default function TasksPage() {
     async (action: "pause" | "resume", ids: string[]) => {
       if (ids.length === 0 || batchControlling) return;
       if (ids.length > 100) {
-        toast.error("一次最多控制 100 个任务");
+        toast.error(tfNow("tasks.i378", "一次最多控制 100 个任务"));
         return;
       }
       setBatchControlling(action);
@@ -897,21 +990,40 @@ export default function TasksPage() {
         if (succeeded.length > 0) {
           toast.success(
             action === "pause"
-              ? `已暂停 ${succeeded.length} 个任务`
-              : `已继续 ${succeeded.length} 个任务${succeeded.some((item) => item.queued) ? "，部分任务已进入队列" : ""}`,
+              ? tfNow("tasks.i379", "已暂停 {length} 个任务", { length: succeeded.length })
+              : tfNow("tasks.i380", "已继续 {length} 个任务{queued}", {
+                  length: succeeded.length,
+                  queued: succeeded.some((item) => item.queued) ? tfNow("tasks.i381", "，部分任务已进入队列") : "",
+                }),
           );
         }
         if (failed.length > 0) {
           const details = failed
             .slice(0, 3)
-            .map((item) => `#${item.id}（${item.error || "状态已变化"}）`)
+            .map((item) =>
+              tfNow("tasks.i376", "#{id}（{error}）", {
+                id: item.id,
+                error: item.error || tfNow("tasks.i377", "状态已变化"),
+              }),
+            )
             .join("；");
-          toast.error(`${failed.length} 个任务操作失败：${details}${failed.length > 3 ? " 等" : ""}`);
+          toast.error(
+            tfNow("tasks.i382", "{length} 个任务操作失败：{details}{length2}", {
+              length: failed.length,
+              details: details,
+              length2: failed.length > 3 ? tfNow("chat.i033", " 等") : "",
+            }),
+          );
         }
         lastRef.current = "";
         load();
       } catch (error) {
-        toast.error(`${action === "pause" ? "批量暂停" : "批量继续"}失败：${(error as Error).message}`);
+        toast.error(
+          tfNow("tasks.i364", "{pause}失败：{message}", {
+            pause: action === "pause" ? tfNow("tasks.i383", "批量暂停") : tfNow("tasks.i384", "批量继续"),
+            message: (error as Error).message,
+          }),
+        );
       } finally {
         setBatchControlling(null);
       }
@@ -925,7 +1037,7 @@ export default function TasksPage() {
       const ids = [...selectedIds];
       if (ids.length === 0 || movingCategory) return;
       if (ids.length > 100) {
-        toast.error("一次最多修改 100 个任务的分类");
+        toast.error(tfNow("tasks.i385", "一次最多修改 100 个任务的分类"));
         return;
       }
       setMovingCategory(true);
@@ -933,21 +1045,34 @@ export default function TasksPage() {
         const result = await api.updateTasksCategory(ids, categoryID);
         const succeeded = result.items.filter((item) => item.ok);
         const failed = result.items.filter((item) => !item.ok);
-        const target = result.category?.name ?? "未分类";
+        const target = result.category?.name ?? tfNow("tasks.uncategorized", "未分类");
         if (succeeded.length > 0) {
-          toast.success(`已将 ${succeeded.length} 个任务移动到「${target}」`);
+          toast.success(
+            tfNow("tasks.i386", "已将 {length} 个任务移动到「{target}」", { length: succeeded.length, target: target }),
+          );
           setSelectedIds(new Set());
         }
         if (failed.length > 0) {
           const details = failed
             .slice(0, 3)
-            .map((item) => `#${item.id}（${item.error || "任务已不存在"}）`)
+            .map((item) =>
+              tfNow("tasks.i376", "#{id}（{error}）", {
+                id: item.id,
+                error: item.error || tfNow("tasks.i387", "任务已不存在"),
+              }),
+            )
             .join("；");
-          toast.error(`${failed.length} 个任务未能移动：${details}${failed.length > 3 ? " 等" : ""}`);
+          toast.error(
+            tfNow("tasks.i388", "{length} 个任务未能移动：{details}{length2}", {
+              length: failed.length,
+              details: details,
+              length2: failed.length > 3 ? tfNow("chat.i033", " 等") : "",
+            }),
+          );
         }
         refreshCategoriesAndTasks();
       } catch (error) {
-        toast.error(`修改分类失败：${(error as Error).message}`);
+        toast.error(tfNow("tasks.i389", "修改分类失败：{message}", { message: (error as Error).message }));
       } finally {
         setMovingCategory(false);
       }
@@ -956,288 +1081,337 @@ export default function TasksPage() {
   );
 
   return (
-    <>
-      {cleanupJobs.length > 0 && (
-        <CleanupBanner
+    <div className="flex min-w-0 flex-col gap-5">
+      <StatHero
+        eyebrow={t("tasks.eyebrow")}
+        title={t("tasks.title")}
+        description={t("tasks.description")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <BatchCreateDialog onCreated={refreshCategoriesAndTasks} />
+            <CreateTaskSheet
+              tasks={tasks}
+              categories={categories}
+              onCreated={refreshCategoriesAndTasks}
+              onCategoriesChanged={refreshCategoriesAndTasks}
+            />
+          </div>
+        }
+        stats={[
+          { label: t("tasks.running"), value: tasks.filter((t) => taskEffectiveStatus(t) === "running").length },
+          { label: t("tasks.queued"), value: tasks.filter((t) => taskEffectiveStatus(t) === "queued").length },
+          {
+            label: t("tasks.table.findings"),
+            value: tasks.reduce(
+              (n, t) =>
+                n +
+                (t.findings?.critical ?? 0) +
+                (t.findings?.high ?? 0) +
+                (t.findings?.medium ?? 0) +
+                (t.findings?.low ?? 0),
+              0,
+            ),
+          },
+        ]}
+      />
+      {cleanupJobs.length > 0 && <CleanupBanner
           jobs={cleanupJobs}
           retrying={retryingCleanup}
           canRetry={canRetryCleanup}
           onRetry={retryCleanup}
-        />
-      )}
+        />}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-4">
-      <TabsList className="mx-4 lg:mx-6">
-        <TabsTrigger value="current">当前任务</TabsTrigger>
-        <TabsTrigger value="archived">已归档</TabsTrigger>
-      </TabsList>
-      <TabsContent value="current">
-        <Card>
-          <CardContent className="flex flex-col gap-4 px-0 pt-6">
-            <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
-              <div className="relative w-full sm:max-w-xs">
-                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="搜索描述 / 目标 / ID"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  className="pl-8"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    aria-label="清除搜索"
-                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    <XIcon className="size-4" />
-                  </button>
-                )}
-              </div>
-              <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as TaskStatus | "all")}>
-                <SelectTrigger className="w-36">
-                  <SelectValue placeholder="状态" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="all">全部状态</SelectItem>
-                    {STATUS_OPTIONS.map((s) => (
-                      <SelectItem key={s.value} value={s.value}>
-                        {s.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-                <SelectTrigger className="w-40">
-                  <SelectValue placeholder="任务分类" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="all">全部分类</SelectItem>
-                    <SelectItem value={UNCATEGORIZED_VALUE}>未分类</SelectItem>
-                    {categories.map((category) => (
-                      <SelectItem key={category.id} value={String(category.id)}>
-                        {category.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <span className="text-muted-foreground text-xs tabular-nums">
-                {filtered.length}/{tasks.length} 条
-              </span>
-              {selectedIds.size > 0 && (
-                <>
-                  <span className="text-xs tabular-nums">已选 {selectedIds.size} 个</span>
-                  <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-                    取消选择
-                  </Button>
-                  {pausableTaskIDs.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={batchControlling !== null}
-                      onClick={() => void controlSelectedTasks("pause", pausableTaskIDs)}
-                    >
-                      {batchControlling === "pause" ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <PauseIcon data-icon="inline-start" />
-                      )}
-                      暂停 {pausableTaskIDs.length}
-                    </Button>
-                  )}
-                  {resumableTaskIDs.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={batchControlling !== null}
-                      onClick={() => void controlSelectedTasks("resume", resumableTaskIDs)}
-                    >
-                      {batchControlling === "resume" ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <PlayIcon data-icon="inline-start" />
-                      )}
-                      继续 {resumableTaskIDs.length}
-                    </Button>
-                  )}
-                  {archivableTaskIDs.length > 0 && (
-                    <ArchiveConfirmDialog
-                      count={archivableTaskIDs.length}
-                      onConfirm={archiveSelectedTasks}
-                      trigger={
-                        <Button size="sm" variant="outline">
-                          <ArchiveIcon data-icon="inline-start" />
-                          归档 {archivableTaskIDs.length}
-                        </Button>
-                      }
-                    />
-                  )}
-                  <MoveTasksCategoryDialog
-                    categories={categories}
-                    count={selectedIds.size}
-                    moving={movingCategory}
-                    onMove={moveSelectedTasksCategory}
+        <TabsList variant="line" className="mb-1">
+          <TabsTrigger value="current">{t("tasks.tab.current")}</TabsTrigger>
+          <TabsTrigger value="archived">{t("tasks.tab.archived")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="current">
+          <Card>
+            <CardContent className="flex flex-col gap-4 px-0 pt-6">
+              <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6">
+                <div className="relative w-full sm:max-w-xs">
+                  <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder={tf("tasks.searchPlaceholder", "搜索描述 / 目标 / ID")}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="pl-8"
                   />
-                  <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
-                </>
-              )}
-              <ConcurrencySettingsDialog />
-              <CategoryManagementSheet
-                categories={categories}
-                tasks={tasks}
-                onChanged={refreshCategoriesAndTasks}
-                onTaskMoved={applyTaskCategoryMove}
-              />
-              <BatchCreateDialog onCreated={refreshCategoriesAndTasks} />
-              <CreateTaskSheet
-                tasks={tasks}
-                categories={categories}
-                onCreated={refreshCategoriesAndTasks}
-                onCategoriesChanged={refreshCategoriesAndTasks}
-              />
-            </div>
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      aria-label={tf("tasks.clearSearch", "清除搜索")}
+                      className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      <XIcon className="size-4" />
+                    </button>
+                  )}
+                </div>
+                <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as TaskStatus | "all")}>
+                  <SelectTrigger className="w-36">
+                    <SelectValue placeholder={t("common.status")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">{tf("tasks.filter.allStatuses", "全部状态")}</SelectItem>
+                      {STATUS_OPTIONS.map((s) => (
+                        <SelectItem key={s.value} value={s.value}>
+                          {tf(`status.task.${s.value}`, "")}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder={tf("tasks.filter.category", "任务分类")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">{tf("tasks.filter.allCategories", "全部分类")}</SelectItem>
+                      <SelectItem value={UNCATEGORIZED_VALUE}>{tf("tasks.uncategorized", "未分类")}</SelectItem>
+                      {categories.map((category) => (
+                        <SelectItem key={category.id} value={String(category.id)}>
+                          {category.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {filtered.length}/{tasks.length} {tfNow("traffic.totalUnit", "条")}
+                </span>
+                {selectedIds.size > 0 && (
+                  <>
+                    <span className="text-xs tabular-nums">
+                      {tf("tasks.selectedCount", "已选 {n} 个", { n: selectedIds.size })}
+                    </span>
+                    <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                      {tf("tasks.clearSelection", "取消选择")}
+                    </Button>
+                    {pausableTaskIDs.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={batchControlling !== null}
+                        onClick={() => void controlSelectedTasks("pause", pausableTaskIDs)}
+                      >
+                        {batchControlling === "pause" ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PauseIcon data-icon="inline-start" />
+                        )}
+                        {t("tasks.control.pause")} {pausableTaskIDs.length}
+                      </Button>
+                    )}
+                    {resumableTaskIDs.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={batchControlling !== null}
+                        onClick={() => void controlSelectedTasks("resume", resumableTaskIDs)}
+                      >
+                        {batchControlling === "resume" ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlayIcon data-icon="inline-start" />
+                        )}
+                        {t("tasks.control.resume")} {resumableTaskIDs.length}
+                      </Button>
+                    )}
+                    {archivableTaskIDs.length > 0 && (
+                      <ArchiveConfirmDialog
+                        count={archivableTaskIDs.length}
+                        onConfirm={archiveSelectedTasks}
+                        trigger={
+                          <Button size="sm" variant="outline">
+                            <ArchiveIcon data-icon="inline-start" />
+                            {tf("tasks.archiveN", "归档 {n}", { n: archivableTaskIDs.length })}
+                          </Button>
+                        }
+                      />
+                    )}
+                    <MoveTasksCategoryDialog
+                      categories={categories}
+                      count={selectedIds.size}
+                      moving={movingCategory}
+                      onMove={moveSelectedTasksCategory}
+                    />
+                    <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
+                  </>
+                )}
+                <ConcurrencySettingsDialog />
+                <CategoryManagementSheet
+                  categories={categories}
+                  tasks={tasks}
+                  onChanged={refreshCategoriesAndTasks}
+                  onTaskMoved={applyTaskCategoryMove}
+                />
+                <BatchCreateDialog onCreated={refreshCategoriesAndTasks} />
+                <CreateTaskSheet
+                  tasks={tasks}
+                  categories={categories}
+                  onCreated={refreshCategoriesAndTasks}
+                  onCategoriesChanged={refreshCategoriesAndTasks}
+                />
+              </div>
 
-            {tasks.length === 0 ? (
-              llmReady === false ? (
-                // 冷启动第一屏：没配 LLM 时空列表只会让人茫然——直接给出下一步。
-                <div className="mx-4 flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-16 text-center lg:mx-6">
-                  <p className="font-medium text-sm text-foreground">先配置 LLM 通道，再创建第一个任务</p>
-                  <p className="text-muted-foreground max-w-md text-sm">
-                    探索由 LLM 多 Agent 驱动：没有可用通道，任务创建后也无法推进。
-                    支持 Anthropic / OpenAI / 任意 OpenAI 兼容网关，建议配 ≥2 个通道开启轮询。
-                  </p>
-                  <Button asChild size="sm">
-                    <Link href="/system/llm">去配置 LLM</Link>
-                  </Button>
+              {tasks.length === 0 ? (
+                llmReady === false ? (
+                  // 冷启动第一屏：没配 LLM 时空列表只会让人茫然——直接给出下一步。
+                  <div className="mx-4 flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-16 text-center lg:mx-6">
+                    <p className="font-medium text-sm text-foreground">
+                      {tf("tasks.emptyNoLLMTitle", "先配置 LLM 通道，再创建第一个任务")}
+                    </p>
+                    <p className="text-muted-foreground max-w-md text-sm">
+                      {tf(
+                        "tasks.emptyNoLLMBody",
+                        "探索由 LLM 多 Agent 驱动：没有可用通道，任务创建后也无法推进。支持 Anthropic / OpenAI / 任意 OpenAI 兼容网关，建议配 ≥2 个通道开启轮询。",
+                      )}
+                    </p>
+                    <Button asChild size="sm">
+                      <Link href="/system/llm">{tf("tasks.goConfigureLLM", "去配置 LLM")}</Link>
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
+                    {tf("tasks.emptyNoTasks", "暂无任务，点击右上角「新建任务」开始。")}
+                  </div>
+                )
+              ) : filtered.length === 0 ? (
+                <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
+                  {tf("tasks.emptyNoMatch", "没有匹配的任务。")}
                 </div>
               ) : (
-                <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
-                  暂无任务，点击右上角「新建任务」开始。
-                </div>
-              )
-            ) : filtered.length === 0 ? (
-              <div className="mx-4 flex items-center justify-center rounded-lg border border-dashed py-20 text-muted-foreground text-sm lg:mx-6">
-                没有匹配的任务。
-              </div>
-            ) : (
-              <>
-                {/* 手机端（<md）卡片列表：表格 1624px 宽，在手机上只剩 ID/操作两列。
+                <>
+                  {/* 手机端（<md）卡片列表：表格 1624px 宽，在手机上只剩 ID/操作两列。
                     卡片把名称/状态/描述/目标进度/漏洞数/时长/Token/操作都放在一屏内。 */}
-                <div className="divide-y border-t md:hidden">
-                  {paginated.map((task) => (
-                    <TaskMobileCard
-                      key={task.id}
-                      task={task}
-                      nowSec={task.status === "running" ? nowSec : 0}
-                      onDelete={deleteTask}
-                      onControl={controlTask}
-                      onRestart={restartTask}
-                      onRename={renameTask}
-                      onTogglePinned={toggleTaskPinned}
-                      onArchive={queueTaskArchive}
-                      selected={selectedIds.has(task.id)}
-                      onSelectedChange={toggleSelected}
-                    />
-                  ))}
-                </div>
-                <Table className="hidden **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4 md:table">
-                <TableHeader className="[&_tr]:border-t">
-                  <TableRow>
-                    <TableHead className="w-10">
-                      <Checkbox
-                        checked={headerChecked}
-                        onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
-                        aria-label="选择本页全部任务"
+                  <div className="divide-y border-t md:hidden">
+                    {paginated.map((task) => (
+                      <TaskMobileCard
+                        key={task.id}
+                        task={task}
+                        nowSec={task.status === "running" ? nowSec : 0}
+                        onDelete={deleteTask}
+                        onControl={controlTask}
+                        onRestart={restartTask}
+                        onRename={renameTask}
+                        onTogglePinned={toggleTaskPinned}
+                        onArchive={queueTaskArchive}
+                        selected={selectedIds.has(task.id)}
+                        onSelectedChange={toggleSelected}
                       />
-                    </TableHead>
-                    <SortableTaskHead
-                      field="id"
-                      label="ID"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      className="font-mono"
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead>名称</TableHead>
-                    <TableHead>描述</TableHead>
-                    <TableHead>目标</TableHead>
-                    <SortableTaskHead
-                      field="status"
-                      label="状态"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead className="text-center">目标进度</TableHead>
-                    <TableHead className="text-center" title="严重 / 高 / 中 / 低">
-                      漏洞 <span className="font-normal text-muted-foreground">严/高/中/低</span>
-                    </TableHead>
-                    <TableHead className="text-center">运行中 Worker</TableHead>
-                    <SortableTaskHead
-                      field="created"
-                      label="创建时间"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      align="right"
-                      onSort={sortTasksBy}
-                    />
-                    <SortableTaskHead
-                      field="duration"
-                      label="运行时长"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      align="right"
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead className="text-right">Token</TableHead>
-                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))]">
-                      操作
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {paginated.map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      // running 任务才吃 nowSec;其余行传 0 —— props 不变,memo 就能拦下每秒 tick
-                      // 带来的整表重渲染,只让在跑的那几行走时长。
-                      nowSec={task.status === "running" ? nowSec : 0}
-                      onDelete={deleteTask}
-                      onControl={controlTask}
-                      onRestart={restartTask}
-                      onRename={renameTask}
-                      onTogglePinned={toggleTaskPinned}
-                      onArchive={queueTaskArchive}
-                      selected={selectedIds.has(task.id)}
-                      onSelectedChange={toggleSelected}
-                    />
-                  ))}
-                </TableBody>
-              </Table>
-              </>
-            )}
-            <TablePagination
-              page={page}
-              pageSize={pageSize}
-              total={filtered.length}
-              onPageChange={setPage}
-              onPageSizeChange={(nextPageSize) => {
-                setPageSize(nextPageSize);
-                setPage(1);
-              }}
-            />
-          </CardContent>
-        </Card>
-      </TabsContent>
-      <TabsContent value="archived">
-        <TaskArchivesPanel onChanged={load} />
-      </TabsContent>
+                    ))}
+                  </div>
+                  <Table className="hidden **:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4 md:table">
+                    <TableHeader className="[&_tr]:border-t">
+                      <TableRow>
+                        <TableHead className="w-10">
+                          <Checkbox
+                            checked={headerChecked}
+                            onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
+                            aria-label={tf("tasks.selectAllPage", "选择本页全部任务")}
+                          />
+                        </TableHead>
+                        <SortableTaskHead
+                          field="id"
+                          label={t("tasks.table.id")}
+                          activeField={sortField}
+                          direction={sortDirection}
+                          className="w-24 font-mono text-[11px]"
+                          onSort={sortTasksBy}
+                        />
+                        <TableHead>{t("tasks.table.name")}</TableHead>
+                        <TableHead className="hidden min-[1700px]:table-cell">{t("tasks.table.description")}</TableHead>
+                        <TableHead className="hidden min-[1700px]:table-cell">{t("tasks.table.goal")}</TableHead>
+                        <SortableTaskHead
+                          field="status"
+                          label={t("tasks.table.status")}
+                          activeField={sortField}
+                          direction={sortDirection}
+                          onSort={sortTasksBy}
+                        />
+                        <TableHead className="hidden w-20 text-center xl:table-cell">
+                          {t("tasks.table.goalProgress")}
+                        </TableHead>
+                        <TableHead
+                          className="hidden w-32 text-center xl:table-cell"
+                          title={tf("tasks.sevHeader", "严重 / 高 / 中 / 低")}
+                        >
+                          {t("tasks.table.findings")}
+                        </TableHead>
+                        <TableHead className="w-24 text-center" title={tf("shell.runningWorkers", "运行中 Worker")}>
+                          Worker
+                        </TableHead>
+                        <TableHead className="text-center">{tf("tasks.runningWorkersCol", "运行中 Worker")}</TableHead>
+                        <SortableTaskHead
+                          field="created"
+                          label={tf("tasks.createdCol", "创建时间")}
+                          activeField={sortField}
+                          direction={sortDirection}
+                          align="right"
+                          onSort={sortTasksBy}
+                        />
+                        <SortableTaskHead
+                          field="duration"
+                          label={tf("tasks.durationCol", "运行时长")}
+                          activeField={sortField}
+                          direction={sortDirection}
+                          align="right"
+                          onSort={sortTasksBy}
+                        />
+                        <TableHead
+                          className="hidden w-44 text-right min-[1700px]:table-cell"
+                          title={tf("tasks.tokenHeader", "输入 / 缓存 / 输出（悬停单行查看精确值）")}
+                        >
+                          {t("tasks.table.token")}
+                        </TableHead>
+                        <TableHead className="sticky right-0 z-10 w-60 bg-card text-right shadow-[-1px_0_0_0_var(--border)]">
+                          {t("common.actions")}
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {paginated.map((task) => (
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          // running 任务才吃 nowSec;其余行传 0 —— props 不变,memo 就能拦下每秒 tick
+                          // 带来的整表重渲染,只让在跑的那几行走时长。
+                          nowSec={task.status === "running" ? nowSec : 0}
+                          onDelete={deleteTask}
+                          onControl={controlTask}
+                          onRestart={restartTask}
+                          onRename={renameTask}
+                          onTogglePinned={toggleTaskPinned}
+                          onArchive={queueTaskArchive}
+                          selected={selectedIds.has(task.id)}
+                          onSelectedChange={toggleSelected}
+                        />
+                      ))}
+                    </TableBody>
+                  </Table>
+                </>
+              )}
+              <TablePagination
+                page={page}
+                pageSize={pageSize}
+                total={filtered.length}
+                onPageChange={setPage}
+                onPageSizeChange={(nextPageSize) => {
+                  setPageSize(nextPageSize);
+                  setPage(1);
+                }}
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="archived">
+          <TaskArchivesPanel onChanged={load} />
+        </TabsContent>
       </Tabs>
-    </>
+    </div>
   );
 }
 
@@ -1270,8 +1444,12 @@ function SortableTaskHead({
   let ariaSort: React.AriaAttributes["aria-sort"] = "none";
   if (active) ariaSort = direction === "asc" ? "ascending" : "descending";
 
-  let actionLabel = `按${label}倒序排序`;
-  if (active) actionLabel = `${label}当前${direction === "asc" ? "正序" : "倒序"}，点击切换排序方向`;
+  let actionLabel = tfNow("tasks.i392", "按{label}倒序排序", { label: label });
+  if (active)
+    actionLabel = tfNow("tasks.i393", "{label}当前{asc}，点击切换排序方向", {
+      label: label,
+      asc: direction === "asc" ? tfNow("tasks.i090", "正序") : tfNow("tasks.i091", "倒序"),
+    });
 
   return (
     <TableHead className={className} aria-sort={ariaSort}>
@@ -1318,10 +1496,14 @@ function ConcurrencySettingsDialog() {
     setSaving(true);
     try {
       await api.setSettings({ task_concurrency_enabled: enabled, task_concurrency_limit: nextLimit });
-      toast.success(enabled ? `已开启并发限制：最多同时运行 ${nextLimit} 个任务` : "已关闭任务并发限制");
+      toast.success(
+        enabled
+          ? tfNow("tasks.i394", "已开启并发限制：最多同时运行 {nextlimit} 个任务", { nextlimit: nextLimit })
+          : tfNow("tasks.i395", "已关闭任务并发限制"),
+      );
       setOpen(false);
     } catch (error) {
-      toast.error(`保存失败：${(error as Error).message}`);
+      toast.error(tfNow("findings.i050", "保存失败：{message}", { message: (error as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -1330,28 +1512,28 @@ function ConcurrencySettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" className="ml-auto" aria-label="任务并发设置">
-          <SlidersHorizontalIcon /> 并发设置
+        <Button size="sm" variant="outline" className="ml-auto" aria-label={tfNow("tasks.i396", "任务并发设置")}>
+          <SlidersHorizontalIcon /> {tfNow("tasks.i706", "并发设置")}
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>任务并发限制</DialogTitle>
+          <DialogTitle>{tfNow("tasks.i397", "任务并发限制")}</DialogTitle>
           <DialogDescription>
-            限制同时运行的任务数量。达到上限后，新任务会按创建顺序排队并在空位出现时自动启动。
+            {tfNow("tasks.i707", "限制同时运行的任务数量。达到上限后，新任务会按创建顺序排队并在空位出现时自动启动。")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-5 py-2">
           <div className="flex items-center justify-between gap-4">
             <div className="grid gap-1">
-              <Label htmlFor="task-concurrency-enabled">开启任务并发限制</Label>
-              <span className="text-muted-foreground text-xs">默认关闭</span>
+              <Label htmlFor="task-concurrency-enabled">{tfNow("tasks.i398", "开启任务并发限制")}</Label>
+              <span className="text-muted-foreground text-xs">{tfNow("tasks.i399", "默认关闭")}</span>
             </div>
             <Switch id="task-concurrency-enabled" checked={enabled} onCheckedChange={setEnabled} disabled={loading} />
           </div>
           {enabled && (
             <div className="grid gap-2">
-              <Label htmlFor="task-concurrency-limit">同时运行上限</Label>
+              <Label htmlFor="task-concurrency-limit">{tfNow("tasks.i400", "同时运行上限")}</Label>
               <Input
                 id="task-concurrency-limit"
                 type="number"
@@ -1366,10 +1548,10 @@ function ConcurrencySettingsDialog() {
         </div>
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">取消</Button>
+            <Button variant="outline">{tfNow("common.cancel", "取消")}</Button>
           </DialogClose>
           <Button onClick={save} disabled={loading || saving}>
-            {saving && <Loader2Icon className="animate-spin" />} 保存
+            {saving && <Loader2Icon className="animate-spin" />} {tfNow("common.save", "保存")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1410,7 +1592,7 @@ const TaskRow = React.memo(function TaskRow({
         <Checkbox
           checked={selected}
           onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
-          aria-label={`选择任务 ${task.id}`}
+          aria-label={tfNow("tasks.i401", "选择任务 {id}", { id: task.id })}
         />
       </TableCell>
       <TableCell>
@@ -1419,11 +1601,13 @@ const TaskRow = React.memo(function TaskRow({
       <TableCell className="font-medium">
         <div className="flex max-w-xs items-center gap-2">
           <TaskNameEditor task={task} onRename={onRename} />
-          {task.active && <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />}
-          {taskIsPinned(task) && <PinIcon className="size-4 shrink-0 text-primary" aria-label="已置顶" />}
+          {task.active && <StarIcon className="size-4 shrink-0 fill-warning text-warning" />}
+          {taskIsPinned(task) && (
+            <PinIcon className="size-4 shrink-0 text-primary" aria-label={tfNow("chat.i017", "已置顶")} />
+          )}
         </div>
       </TableCell>
-      <TableCell className="max-w-40 text-muted-foreground">
+      <TableCell className="hidden max-w-40 text-muted-foreground min-[1700px]:table-cell">
         <Link
           href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
           className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -1432,11 +1616,19 @@ const TaskRow = React.memo(function TaskRow({
           {task.description}
         </Link>
       </TableCell>
-      <TableCell className="max-w-40 truncate text-muted-foreground" title={task.goal}>
+      <TableCell className="hidden max-w-40 truncate text-muted-foreground min-[1700px]:table-cell" title={task.goal}>
         {task.goal}
       </TableCell>
       <TableCell>
-        <StatusBadge domain="task" value={task.status} dot />
+        <div className="flex items-center justify-center gap-1">
+          <StatusBadge domain="task" value={task.status} dot />
+          {/* 自主推进徽章：开启自主推进且任务在跑/暂停时展示（运行中/暂停才需要关注推进节奏） */}
+          {task.autopilot === true && (task.status === "running" || task.status === "paused") && (
+            <Badge variant="secondary" className="px-1.5 text-[10px] text-primary" title="自主推进中">
+              自主
+            </Badge>
+          )}
+        </div>
       </TableCell>
       <TableCell className="text-center text-muted-foreground text-xs tabular-nums">
         {typeof task.goals_total === "number" && task.goals_total > 0 ? (
@@ -1445,23 +1637,38 @@ const TaskRow = React.memo(function TaskRow({
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className="text-center text-xs tabular-nums">
+      <TableCell className="hidden px-2 text-center xl:table-cell">
         {(() => {
           const f = task.findings;
           const total = f ? f.critical + f.high + f.medium + f.low : 0;
           if (!f || total === 0) return <span className="text-muted-foreground">0</span>;
-          const seg = (n: number, cls: string) => (
-            <span className={n > 0 ? cls : "text-muted-foreground"}>{n}</span>
-          );
+          const chip = (n: number, label: string, cls: string) =>
+            n > 0 ? (
+              <span
+                className={cn(
+                  "inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-[2px] px-1 font-mono text-[9px]",
+                  cls,
+                )}
+                title={`${label} ${n}`}
+              >
+                {label}
+                {n}
+              </span>
+            ) : null;
           return (
-            <span className="whitespace-nowrap font-medium" title="严重 / 高 / 中 / 低">
-              {seg(f.critical, "text-rose-600 dark:text-rose-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.high, "text-red-600 dark:text-red-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.medium, "text-amber-600 dark:text-amber-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.low, "text-slate-600 dark:text-slate-400")}
+            <span
+              className="inline-flex items-center gap-1"
+              title={tfNow("tasks.i402", "严重 {critical} · 高危 {high} · 中危 {medium} · 低危 {low}", {
+                critical: f.critical,
+                high: f.high,
+                medium: f.medium,
+                low: f.low,
+              })}
+            >
+              {chip(f.critical, tfNow("tasks.i403", "严"), "bg-destructive text-destructive-foreground")}
+              {chip(f.high, tfNow("tasks.i404", "高"), "bg-destructive/15 text-destructive")}
+              {chip(f.medium, tfNow("tasks.i405", "中"), "bg-warning/15 text-warning")}
+              {chip(f.low, tfNow("tasks.i406", "低"), "bg-muted text-muted-foreground")}
             </span>
           );
         })()}
@@ -1480,10 +1687,12 @@ const TaskRow = React.memo(function TaskRow({
           // 实测（线上 2026-10-20）：planner 卡住后 6 小时零规划轮、零新意图，
           // 界面只显示「运行中 Worker 0」，完全看不出任务已经僵死。
           <span
-            className="font-medium text-amber-600 dark:text-amber-400"
-            title={`已 ${fmtDuration(nowSec - (task.last_activity_unix ?? nowSec))} 无任何活动——planner 可能已卡住（可暂停/恢复任务触发重新规划）`}
+            className="font-medium text-warning"
+            title={tfNow("tasks.i407", "已 {nowsec} 无任何活动——planner 可能已卡住（可暂停/恢复任务触发重新规划）", {
+              nowsec: fmtDuration(nowSec - (task.last_activity_unix ?? nowSec)),
+            })}
           >
-            疑似卡住
+            {tfNow("tasks.i708", "疑似卡住")}
           </span>
         ) : (
           <span className="text-muted-foreground">0</span>
@@ -1504,28 +1713,40 @@ const TaskRow = React.memo(function TaskRow({
         })()}
       </TableCell>
       <TableCell
-        className="whitespace-nowrap text-right text-xs tabular-nums"
+        // table-fixed 下固定宽度 + nowrap 的文字会溢出到右侧 sticky 操作列（与眼睛图标重叠）。
+        // 这里保留固定列宽，但用 truncate 裁剪并以 title 提供精确值。
+        className="hidden text-right text-xs tabular-nums min-[1700px]:table-cell"
         title={
           task.tokens
-            ? `输入 ${task.tokens.input_tokens} · 缓存 ${task.tokens.cache_read_tokens} · 输出 ${task.tokens.output_tokens}`
+            ? tfNow("tasks.i408", "输入 {inputTokens} · 缓存 {cacheReadTokens} · 输出 {outputTokens}", {
+                inputTokens: task.tokens.input_tokens,
+                cacheReadTokens: task.tokens.cache_read_tokens,
+                outputTokens: task.tokens.output_tokens,
+              })
             : undefined
         }
       >
         {task.tokens ? (
           <span className="text-muted-foreground">
-            入 <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
-            {" · 缓 "}
+            {tfNow("tasks.i256", "入")} <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
+            {tfNow("tasks.i409", " · 缓 ")}
             <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
-            {" · 出 "}
+            {tfNow("tasks.i410", " · 出 ")}
             <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
           </span>
         ) : (
           "—"
         )}
       </TableCell>
-      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))] group-hover:bg-muted/50">
+      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/50">
         <div className="flex items-center justify-end gap-0.5">
-          <Button size="icon" variant="ghost" asChild aria-label="查看任务详情" title="查看任务详情">
+          <Button
+            size="icon"
+            variant="ghost"
+            asChild
+            aria-label={tfNow("tasks.i411", "查看任务详情")}
+            title={tfNow("tasks.i411", "查看任务详情")}
+          >
             <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
               <EyeIcon />
             </Link>
@@ -1577,20 +1798,30 @@ function TaskMobileCard({
           className="mt-1"
           checked={selected}
           onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
-          aria-label={`选择任务 ${task.id}`}
+          aria-label={tfNow("tasks.i401", "选择任务 {id}", { id: task.id })}
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <TaskNameEditor task={task} onRename={onRename} />
-            {task.active && <StarIcon className="size-3.5 shrink-0 fill-amber-400 text-amber-400" />}
-            {taskIsPinned(task) && <PinIcon className="size-3.5 shrink-0 text-primary" aria-label="已置顶" />}
+            {task.active && <StarIcon className="size-3.5 shrink-0 fill-warning text-warning" />}
+            {taskIsPinned(task) && (
+              <PinIcon className="size-3.5 shrink-0 text-primary" aria-label={tfNow("chat.i017", "已置顶")} />
+            )}
           </div>
           <div className="mt-0.5 flex items-center gap-2 text-muted-foreground text-xs">
             <code className="rounded bg-muted px-1 font-mono">{task.id}</code>
             <span className="tabular-nums">{fmtDateTime(task.created_unix)}</span>
           </div>
         </div>
-        <StatusBadge domain="task" value={task.status} dot />
+        <div className="flex shrink-0 items-center gap-1">
+          {/* 自主推进徽章：开启自主推进且任务在跑/暂停时展示（运行中/暂停才需要关注推进节奏） */}
+          {task.autopilot === true && (task.status === "running" || task.status === "paused") && (
+            <Badge variant="secondary" className="px-1.5 text-[10px] text-primary" title="自主推进中">
+              自主
+            </Badge>
+          )}
+          <StatusBadge domain="task" value={task.status} dot />
+        </div>
       </div>
       {task.description ? (
         <Link
@@ -1602,19 +1833,21 @@ function TaskMobileCard({
       ) : null}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className="text-muted-foreground">
-          目标{" "}
+          {tfNow("nav.domain.targets", "目标")}{" "}
           <span className="text-foreground tabular-nums">
-            {typeof task.goals_total === "number" && task.goals_total > 0 ? `${task.goals_met}/${task.goals_total}` : "—"}
+            {typeof task.goals_total === "number" && task.goals_total > 0
+              ? `${task.goals_met}/${task.goals_total}`
+              : "—"}
           </span>
         </span>
         <span className="text-muted-foreground">
-          漏洞{" "}
+          {tfNow("tasks.table.findings", "漏洞")}{" "}
           {findingTotal > 0 && findings ? (
             <span className="font-medium tabular-nums">
-              <span className="text-rose-600 dark:text-rose-400">{findings.critical}</span>/
-              <span className="text-red-600 dark:text-red-400">{findings.high}</span>/
-              <span className="text-amber-600 dark:text-amber-400">{findings.medium}</span>/
-              <span className="text-slate-600 dark:text-slate-400">{findings.low}</span>
+              <span className="text-destructive">{findings.critical}</span>/
+              <span className="text-destructive">{findings.high}</span>/
+              <span className="text-warning">{findings.medium}</span>/
+              <span className="text-muted-foreground">{findings.low}</span>
             </span>
           ) : (
             <span className="text-foreground">0</span>
@@ -1625,7 +1858,7 @@ function TaskMobileCard({
         </span>
         {dur > 0 && (
           <span className="text-muted-foreground">
-            时长 <span className={task.status === "running" ? "text-foreground" : ""}>{fmtDuration(dur)}</span>
+            {tfNow("tasks.i709", "时长")} <span className={task.status === "running" ? "text-foreground" : ""}>{fmtDuration(dur)}</span>
           </span>
         )}
         {task.tokens && (
@@ -1638,7 +1871,13 @@ function TaskMobileCard({
         )}
       </div>
       <div className="flex items-center justify-end gap-0.5 border-t pt-1">
-        <Button size="icon" variant="ghost" asChild aria-label="查看任务详情" title="查看任务详情">
+        <Button
+          size="icon"
+          variant="ghost"
+          asChild
+          aria-label={tfNow("tasks.i411", "查看任务详情")}
+          title={tfNow("tasks.i411", "查看任务详情")}
+        >
           <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
             <EyeIcon />
           </Link>
@@ -1656,13 +1895,7 @@ function TaskMobileCard({
 // TaskRestartAction 是超时任务的「重新启动」入口（issue #110）。仅 timeout 状态
 // 渲染（调用方已按状态挂载）。AlertDialog 二次确认：重启会把任务复位为 running
 // 继续探索，图谱/发现保留，但超时预算从头再算——值得让用户停一秒。
-function TaskRestartAction({
-  task,
-  onRestart,
-}: {
-  task: Task;
-  onRestart: (id: string) => Promise<void>;
-}) {
+function TaskRestartAction({ task, onRestart }: { task: Task; onRestart: (id: string) => Promise<void> }) {
   const [open, setOpen] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   return (
@@ -1672,22 +1905,21 @@ function TaskRestartAction({
           size="icon"
           variant="ghost"
           disabled={pending}
-          aria-label={`重新启动超时任务 #${task.id}`}
-          title="重新启动：超时预算重置后继续探索，图谱与发现保留"
+          aria-label={tfNow("tasks.i412", "重新启动超时任务 #{id}", { id: task.id })}
+          title={tfNow("tasks.restartTip", "重新启动：超时预算重置后继续探索，图谱与发现保留")}
         >
           <RotateCcwIcon />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>重新启动超时任务 #{task.id}？</AlertDialogTitle>
+          <AlertDialogTitle>{tfNow("tasks.i602", "重新启动超时任务 #")}{task.id}？</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">
-            任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。探索图谱、
-            事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。
+            {tfNow("tasks.i603", "任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。探索图谱、事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
           <AlertDialogAction
             disabled={pending}
             onClick={async (event) => {
@@ -1702,7 +1934,7 @@ function TaskRestartAction({
             }}
           >
             {pending && <Spinner data-icon="inline-start" />}
-            确认重启
+            {tfNow("tasks.i604", "确认重启")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -1710,7 +1942,8 @@ function TaskRestartAction({
   );
 }
 
-function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task, name: string) => Promise<void> }) {  const [editing, setEditing] = React.useState(false);
+function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task, name: string) => Promise<void> }) {
+  const [editing, setEditing] = React.useState(false);
   const [name, setName] = React.useState(task.name ?? "");
   const [saving, setSaving] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -1755,7 +1988,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
           maxLength={200}
           autoFocus
           disabled={saving}
-          aria-label={`任务 #${task.id} 名称`}
+          aria-label={tfNow("tasks.i413", "任务 #{id} 名称", { id: task.id })}
           className="h-7 min-w-28 max-w-48 px-2 font-medium"
           onFocus={(event) => event.currentTarget.select()}
           onChange={(event) => setName(event.target.value)}
@@ -1788,7 +2021,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
         ) : task.description?.trim() ? (
           <span className="line-clamp-1 text-muted-foreground">{task.description}</span>
         ) : (
-          <span className="text-muted-foreground">未命名</span>
+          <span className="text-muted-foreground">{tfNow("tasks.i414", "未命名")}</span>
         )}
       </Link>
       <Button
@@ -1796,8 +2029,8 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
         variant="ghost"
         size="icon-xs"
         className="shrink-0 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
-        aria-label={`重命名任务 #${task.id}`}
-        title="重命名"
+        aria-label={tfNow("tasks.i415", "重命名任务 #{id}", { id: task.id })}
+        title={tfNow("tasks.i416", "重命名")}
         onClick={() => {
           setName(task.name ?? "");
           setEditing(true);
@@ -1825,8 +2058,12 @@ function TaskPinAction({ task, onTogglePinned }: { task: Task; onTogglePinned: (
       variant="ghost"
       size="icon"
       disabled={pinning}
-      aria-label={pinned ? `取消置顶任务 #${task.id}` : `置顶任务 #${task.id}`}
-      title={pinned ? "取消置顶" : "置顶"}
+      aria-label={
+        pinned
+          ? tfNow("tasks.i417", "取消置顶任务 #{id}", { id: task.id })
+          : tfNow("tasks.i418", "置顶任务 #{id}", { id: task.id })
+      }
+      title={pinned ? tfNow("chat.i020", "取消置顶") : tfNow("chat.i021", "置顶")}
       onClick={async () => {
         setPinning(true);
         try {
@@ -1859,13 +2096,13 @@ function TaskControlButton({
 }) {
   const [pending, setPending] = React.useState(false);
   const action = taskControlAction(task.status);
-  const label = action === "resume" ? "继续任务" : "暂停任务";
+  const label = action === "resume" ? tfNow("tasks.i419", "继续任务") : tfNow("tasks.i420", "暂停任务");
   return (
     <Button
       size="icon"
       variant="ghost"
       aria-label={label}
-      title={action ? label : "该状态不可暂停或继续"}
+      title={action ? label : tfNow("tasks.i421", "该状态不可暂停或继续")}
       disabled={!action || pending}
       onClick={async () => {
         if (!action) return;
@@ -1883,10 +2120,12 @@ function TaskControlButton({
 }
 
 function archiveBlockReason(task: Task): string {
-  if (task.queued) return "排队中的任务必须先暂停";
-  if (!ARCHIVABLE_STATUSES.has(task.status)) return "运行中或尚未结束的任务必须先暂停";
+  if (task.queued) return tfNow("tasks.archiveQueuedReason", "排队中的任务必须先暂停");
+  if (!ARCHIVABLE_STATUSES.has(task.status)) return tfNow("tasks.i422", "运行中或尚未结束的任务必须先暂停");
   if (task.archive_blocked_by_task_id) {
-    return `任务被未归档任务 #${task.archive_blocked_by_task_id} 直接继承，请先归档依赖任务`;
+    return tfNow("tasks.i423", "任务被未归档任务 #{archiveBlockedByTaskId} 直接继承，请先归档依赖任务", {
+      archiveBlockedByTaskId: task.archive_blocked_by_task_id,
+    });
   }
   return "";
 }
@@ -1907,13 +2146,17 @@ function ArchiveConfirmDialog({
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{count === 1 ? "归档任务" : `归档 ${count} 个任务`}</AlertDialogTitle>
+          <AlertDialogTitle>
+            {count === 1
+              ? tfNow("tasks.archive", "归档任务")
+              : tfNow("tasks.i424", "归档 {count} 个任务", { count: count })}
+          </AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">
-            归档会停止任务调度，将图谱、LLM 历史、文件以及独占资产和流量压缩到本地冷存储。归档完成后可从“已归档”中还原。
+            {tfNow("tasks.i710", "归档会停止任务调度，将图谱、LLM 历史、文件以及独占资产和流量压缩到本地冷存储。归档完成后可从“已归档”中还原。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
           <AlertDialogAction
             disabled={pending}
             onClick={async (event) => {
@@ -1928,7 +2171,7 @@ function ArchiveConfirmDialog({
             }}
           >
             {pending && <Spinner data-icon="inline-start" />}
-            确认归档
+            {tfNow("tasks.archiveConfirm", "确认归档")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -1939,7 +2182,12 @@ function ArchiveConfirmDialog({
 function TaskArchiveAction({ task, onArchive }: { task: Task; onArchive: (task: Task) => Promise<void> }) {
   const reason = archiveBlockReason(task);
   const trigger = (
-    <Button size="icon" variant="ghost" disabled={Boolean(reason)} aria-label={`归档任务 #${task.id}`}>
+    <Button
+      size="icon"
+      variant="ghost"
+      disabled={Boolean(reason)}
+      aria-label={tfNow("tasks.i425", "归档任务 #{id}", { id: task.id })}
+    >
       <ArchiveIcon />
     </Button>
   );
@@ -1969,16 +2217,16 @@ const ARCHIVE_FAILED_STATES = new Set<TaskArchiveState>(["archive_failed", "rest
 
 function archiveStateLabel(state: TaskArchiveState): string {
   const labels: Record<TaskArchiveState, string> = {
-    archive_queued: "等待归档",
-    archiving: "归档中",
-    archive_failed: "归档失败",
-    ready: "可还原",
-    restore_queued: "等待还原",
-    restoring: "还原中",
-    restore_failed: "还原失败",
-    delete_queued: "等待删除",
-    deleting: "删除中",
-    delete_failed: "删除失败",
+    archive_queued: tfNow("tasks.i426", "等待归档"),
+    archiving: tfNow("tasks.i427", "归档中"),
+    archive_failed: tfNow("tasks.i428", "归档失败"),
+    ready: tfNow("tasks.i429", "可还原"),
+    restore_queued: tfNow("tasks.i430", "等待还原"),
+    restoring: tfNow("tasks.i431", "还原中"),
+    restore_failed: tfNow("tasks.i432", "还原失败"),
+    delete_queued: tfNow("tasks.i433", "等待删除"),
+    deleting: tfNow("chat.i045", "删除中"),
+    delete_failed: tfNow("tasks.i434", "删除失败"),
   };
   return labels[state];
 }
@@ -2002,7 +2250,10 @@ function formatArchiveBytes(bytes: number): string {
 function archiveCompressionLabel(archive: TaskArchive): string {
   if (archive.original_size <= 0 || archive.compressed_size <= 0) return "—";
   const saved = Math.max(0, 100 - (archive.compressed_size / archive.original_size) * 100);
-  return `${formatArchiveBytes(archive.compressed_size)} · 节省 ${saved.toFixed(0)}%`;
+  return tfNow("tasks.i435", "{compressedSize} · 节省 {tofixed}%", {
+    compressedSize: formatArchiveBytes(archive.compressed_size),
+    tofixed: saved.toFixed(0),
+  });
 }
 
 function archiveDataTotal(archive: TaskArchive): number {
@@ -2034,13 +2285,13 @@ function ArchiveDeleteDialog({
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>永久删除 {archives.length} 个任务归档？</AlertDialogTitle>
+          <AlertDialogTitle>{tfNow("tasks.i459", "永久删除")} {archives.length} {tfNow("tasks.i711", "个任务归档？")}</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">
-            将永久删除约 {formatArchiveBytes(bytes)} 的归档包及 {rows.toLocaleString()} 条关联数据快照。此操作不可恢复。
+            {tfNow("tasks.i712", "将永久删除约")} {formatArchiveBytes(bytes)} {tfNow("tasks.i713", "的归档包及")} {rows.toLocaleString()} {tfNow("tasks.i714", "条关联数据快照。此操作不可恢复。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={pending}
@@ -2056,7 +2307,7 @@ function ArchiveDeleteDialog({
             }}
           >
             {pending && <Spinner data-icon="inline-start" />}
-            永久删除
+            {tfNow("tasks.i459", "永久删除")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -2095,14 +2346,14 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         let restored = false;
         states.forEach((state, index) => {
           if (state.status !== "rejected" || !(state.reason instanceof Error)) return;
-          if (!state.reason.message.includes("归档不存在")) return;
+          if (!state.reason.message.includes(tfNow("tasks.i436", "归档不存在"))) return;
           pendingRestoreIDs.current.delete(pending[index]);
           restored = true;
         });
         if (restored) onChanged();
       }
     } catch (error) {
-      toast.error(`读取归档列表失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i437", "读取归档列表失败：{message}", { message: (error as Error).message }));
     } finally {
       setLoading(false);
     }
@@ -2158,11 +2409,12 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         const archiveID = Number(item.archive_id ?? item.id);
         if (item.ok && Number.isSafeInteger(archiveID) && archiveID > 0) pendingRestoreIDs.current.add(archiveID);
       }
-      if (succeeded > 0) toast.success(`已将 ${succeeded} 个任务加入还原队列`);
-      if (failed > 0) toast.error(`${failed} 个任务无法还原`);
+      if (succeeded > 0)
+        toast.success(tfNow("tasks.i438", "已将 {succeeded} 个任务加入还原队列", { succeeded: succeeded }));
+      if (failed > 0) toast.error(tfNow("tasks.i439", "{failed} 个任务无法还原", { failed: failed }));
       afterAction();
     } catch (error) {
-      toast.error(`还原失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i440", "还原失败：{message}", { message: (error as Error).message }));
     }
   }
 
@@ -2183,11 +2435,12 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
           : await api.deleteTaskArchives(items.map((archive) => archive.id));
       const succeeded = result.items.filter((item) => item.ok).length;
       const failed = result.items.length - succeeded;
-      if (succeeded > 0) toast.success(`已将 ${succeeded} 个归档加入永久删除队列`);
-      if (failed > 0) toast.error(`${failed} 个归档无法删除`);
+      if (succeeded > 0)
+        toast.success(tfNow("tasks.i441", "已将 {succeeded} 个归档加入永久删除队列", { succeeded: succeeded }));
+      if (failed > 0) toast.error(tfNow("tasks.i442", "{failed} 个归档无法删除", { failed: failed }));
       afterAction();
     } catch (error) {
-      toast.error(`永久删除失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i443", "永久删除失败：{message}", { message: (error as Error).message }));
       throw error;
     }
   }
@@ -2197,10 +2450,10 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
       if (archive.state === "archive_failed") await api.archiveTask(String(archive.task_id));
       if (archive.state === "restore_failed") await api.restoreTaskArchive(archive.id);
       if (archive.state === "delete_failed") await api.deleteTaskArchive(archive.id);
-      toast.success("已重新加入处理队列");
+      toast.success(tfNow("tasks.i444", "已重新加入处理队列"));
       afterAction();
     } catch (error) {
-      toast.error(`重试失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i445", "重试失败：{message}", { message: (error as Error).message }));
     }
   }
 
@@ -2216,7 +2469,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                 setQuery(event.target.value);
                 setPage(1);
               }}
-              placeholder="搜索任务名称 / 描述 / ID"
+              placeholder={tfNow("tasks.i446", "搜索任务名称 / 描述 / ID")}
               className="pl-8"
             />
           </div>
@@ -2228,32 +2481,32 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
             }}
           >
             <SelectTrigger className="w-36">
-              <SelectValue placeholder="处理状态" />
+              <SelectValue placeholder={tfNow("fd.fieldStatus", "处理状态")} />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="archive_queued">等待归档</SelectItem>
-                <SelectItem value="archiving">归档中</SelectItem>
-                <SelectItem value="ready">可还原</SelectItem>
-                <SelectItem value="restore_queued">等待还原</SelectItem>
-                <SelectItem value="restoring">还原中</SelectItem>
-                <SelectItem value="delete_queued">等待删除</SelectItem>
-                <SelectItem value="deleting">删除中</SelectItem>
-                <SelectItem value="archive_failed">归档失败</SelectItem>
-                <SelectItem value="restore_failed">还原失败</SelectItem>
-                <SelectItem value="delete_failed">删除失败</SelectItem>
+                <SelectItem value="all">{tfNow("tasks.filter.allStatuses", "全部状态")}</SelectItem>
+                <SelectItem value="archive_queued">{tfNow("tasks.i426", "等待归档")}</SelectItem>
+                <SelectItem value="archiving">{tfNow("tasks.i427", "归档中")}</SelectItem>
+                <SelectItem value="ready">{tfNow("tasks.i429", "可还原")}</SelectItem>
+                <SelectItem value="restore_queued">{tfNow("tasks.i430", "等待还原")}</SelectItem>
+                <SelectItem value="restoring">{tfNow("tasks.i431", "还原中")}</SelectItem>
+                <SelectItem value="delete_queued">{tfNow("tasks.i433", "等待删除")}</SelectItem>
+                <SelectItem value="deleting">{tfNow("chat.i045", "删除中")}</SelectItem>
+                <SelectItem value="archive_failed">{tfNow("tasks.i428", "归档失败")}</SelectItem>
+                <SelectItem value="restore_failed">{tfNow("tasks.i432", "还原失败")}</SelectItem>
+                <SelectItem value="delete_failed">{tfNow("tasks.i434", "删除失败")}</SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
-          <span className="text-muted-foreground text-xs tabular-nums">{total} 个归档</span>
+          <span className="text-muted-foreground text-xs tabular-nums">{total} {tfNow("tasks.i715", "个归档")}</span>
           {selectedArchives.length > 0 && (
             <>
-              <span className="text-xs tabular-nums">已选 {selectedArchives.length} 个</span>
+              <span className="text-xs tabular-nums">{tfNow("findings.i108", "已选")} {selectedArchives.length} {tfNow("tasks.i716", "个")}</span>
               {restorable.length > 0 && (
                 <Button size="sm" variant="outline" onClick={() => void restoreMany(restorable)}>
                   <Undo2Icon data-icon="inline-start" />
-                  还原 {restorable.length}
+                  {tfNow("tasks.i717", "还原")} {restorable.length}
                 </Button>
               )}
               {deletable.length > 0 && (
@@ -2263,7 +2516,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                   trigger={
                     <Button size="sm" variant="destructive">
                       <Trash2Icon data-icon="inline-start" />
-                      永久删除 {deletable.length}
+                      {tfNow("tasks.i459", "永久删除")} {deletable.length}
                     </Button>
                   }
                 />
@@ -2278,8 +2531,8 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         ) : archives.length === 0 ? (
           <Empty className="mx-4 border border-dashed lg:mx-6">
             <EmptyHeader>
-              <EmptyTitle>暂无任务归档</EmptyTitle>
-              <EmptyDescription>暂停或终态任务可从当前任务列表归档。</EmptyDescription>
+              <EmptyTitle>{tfNow("tasks.i447", "暂无任务归档")}</EmptyTitle>
+              <EmptyDescription>{tfNow("tasks.i448", "暂停或终态任务可从当前任务列表归档。")}</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -2292,17 +2545,17 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                     onCheckedChange={(checked) =>
                       setSelected(checked === true ? new Set(selectable.map((archive) => archive.id)) : new Set())
                     }
-                    aria-label="选择当前页归档"
+                    aria-label={tfNow("tasks.i449", "选择当前页归档")}
                   />
                 </TableHead>
-                <TableHead>任务</TableHead>
-                <TableHead>原状态</TableHead>
-                <TableHead>分类</TableHead>
-                <TableHead>归档时间</TableHead>
-                <TableHead>压缩大小</TableHead>
-                <TableHead>数据量</TableHead>
-                <TableHead className="min-w-44">处理状态</TableHead>
-                <TableHead className="text-right">操作</TableHead>
+                <TableHead>{tfNow("tasks.title", "任务")}</TableHead>
+                <TableHead>{tfNow("tasks.i450", "原状态")}</TableHead>
+                <TableHead>{tfNow("assets.i019", "分类")}</TableHead>
+                <TableHead>{tfNow("tasks.i451", "归档时间")}</TableHead>
+                <TableHead>{tfNow("tasks.i452", "压缩大小")}</TableHead>
+                <TableHead>{tfNow("tasks.i453", "数据量")}</TableHead>
+                <TableHead className="min-w-44">{tfNow("fd.fieldStatus", "处理状态")}</TableHead>
+                <TableHead className="text-right">{tfNow("common.actions", "操作")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -2324,13 +2577,15 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                             return next;
                           })
                         }
-                        aria-label={`选择任务归档 #${archive.task_id}`}
+                        aria-label={tfNow("tasks.i454", "选择任务归档 #{taskId}", { taskId: archive.task_id })}
                       />
                     </TableCell>
                     <TableCell className="max-w-sm">
                       <div className="flex min-w-0 flex-col gap-0.5">
                         <span className="truncate font-medium">
-                          {archive.task_name || archive.task_description || `任务 #${archive.task_id}`}
+                          {archive.task_name ||
+                            archive.task_description ||
+                            tfNow("findings.i056", "任务 #{taskId}", { taskId: archive.task_id })}
                         </span>
                         <span className="truncate text-muted-foreground text-xs">
                           #{archive.task_id} · {archive.task_description}
@@ -2340,13 +2595,17 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                     <TableCell>
                       <StatusBadge domain="task" value={archive.original_status} dot />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{archive.category_name || "未分类"}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {archive.category_name || tfNow("tasks.uncategorized", "未分类")}
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground text-xs">
                       {archiveDate(archive.archived_at || archive.requested_at)}
                     </TableCell>
                     <TableCell
                       className="whitespace-nowrap text-xs"
-                      title={`压缩前 ${formatArchiveBytes(archive.original_size)}`}
+                      title={tfNow("tasks.i455", "压缩前 {originalSize}", {
+                        originalSize: formatArchiveBytes(archive.original_size),
+                      })}
                     >
                       {archiveCompressionLabel(archive)}
                     </TableCell>
@@ -2359,10 +2618,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                           <p className="text-destructive text-xs [overflow-wrap:anywhere]">{archive.error}</p>
                         )}
                         {[...new Set(archive.warnings ?? [])].map((warning) => (
-                          <p
-                            key={warning}
-                            className="text-amber-700 text-xs [overflow-wrap:anywhere] dark:text-amber-400"
-                          >
+                          <p key={warning} className="text-warning text-xs [overflow-wrap:anywhere]">
                             {warning}
                           </p>
                         ))}
@@ -2378,8 +2634,8 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                             size="icon"
                             variant="ghost"
                             onClick={() => void retry(archive)}
-                            aria-label="重试归档操作"
-                            title="重试"
+                            aria-label={tfNow("tasks.i456", "重试归档操作")}
+                            title={tfNow("setup.retry", "重试")}
                           >
                             <Undo2Icon />
                           </Button>
@@ -2389,8 +2645,8 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                             size="icon"
                             variant="ghost"
                             onClick={() => void restoreMany([archive])}
-                            aria-label="还原任务"
-                            title="还原任务"
+                            aria-label={tfNow("tasks.i457", "还原任务")}
+                            title={tfNow("tasks.i457", "还原任务")}
                           >
                             <Undo2Icon />
                           </Button>
@@ -2400,7 +2656,12 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                             archives={[archive]}
                             onConfirm={() => deleteMany([archive])}
                             trigger={
-                              <Button size="icon" variant="ghost" aria-label="永久删除归档" title="永久删除">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                aria-label={tfNow("tasks.i458", "永久删除归档")}
+                                title={tfNow("tasks.i459", "永久删除")}
+                              >
                                 <Trash2Icon />
                               </Button>
                             }
@@ -2483,7 +2744,7 @@ function DeleteOptionFields({
 
   return (
     <FieldSet disabled={disabled}>
-      <FieldLegend variant="label">同时清理关联数据</FieldLegend>
+      <FieldLegend variant="label">{tfNow("tasks.i460", "同时清理关联数据")}</FieldLegend>
       <FieldGroup className="gap-3">
         <Field orientation="horizontal">
           <Checkbox
@@ -2492,8 +2753,10 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateAllOptions(checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-all-${idPrefix}`}>全部删除</FieldLabel>
-            <FieldDescription>选中下方全部关联数据，包括资产、流量、文件、漏洞和 LLM 请求/响应记录。</FieldDescription>
+            <FieldLabel htmlFor={`delete-all-${idPrefix}`}>{tfNow("tasks.i461", "全部删除")}</FieldLabel>
+            <FieldDescription>
+              {tfNow("tasks.i462", "选中下方全部关联数据，包括资产、流量、文件、漏洞和 LLM 请求/响应记录。")}
+            </FieldDescription>
           </FieldContent>
         </Field>
         <Field orientation="horizontal">
@@ -2503,8 +2766,10 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateOption("delete_assets", checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-assets-${idPrefix}`}>关联资产</FieldLabel>
-            <FieldDescription>删除仅属于该任务的资产；共享资产只解除当前任务关联。</FieldDescription>
+            <FieldLabel htmlFor={`delete-assets-${idPrefix}`}>{tfNow("tasks.i463", "关联资产")}</FieldLabel>
+            <FieldDescription>
+              {tfNow("tasks.i464", "删除仅属于该任务的资产；共享资产只解除当前任务关联。")}
+            </FieldDescription>
           </FieldContent>
         </Field>
         <Field orientation="horizontal">
@@ -2514,8 +2779,10 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateOption("delete_traffic", checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-traffic-${idPrefix}`}>关联流量</FieldLabel>
-            <FieldDescription>按关联资产的精确主机名删除；仍被其他任务引用的共享主机流量会保留。</FieldDescription>
+            <FieldLabel htmlFor={`delete-traffic-${idPrefix}`}>{tfNow("tasks.i465", "关联流量")}</FieldLabel>
+            <FieldDescription>
+              {tfNow("tasks.i466", "按关联资产的精确主机名删除；仍被其他任务引用的共享主机流量会保留。")}
+            </FieldDescription>
           </FieldContent>
         </Field>
         <Field orientation="horizontal">
@@ -2525,8 +2792,10 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateOption("delete_files", checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-files-${idPrefix}`}>任务文件</FieldLabel>
-            <FieldDescription>删除该任务工作目录中的上传文件、命令输出和其他产物。</FieldDescription>
+            <FieldLabel htmlFor={`delete-files-${idPrefix}`}>{tfNow("tasks.i355", "任务文件")}</FieldLabel>
+            <FieldDescription>
+              {tfNow("tasks.i467", "删除该任务工作目录中的上传文件、命令输出和其他产物。")}
+            </FieldDescription>
           </FieldContent>
         </Field>
         <Field orientation="horizontal">
@@ -2536,8 +2805,8 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateOption("delete_findings", checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-findings-${idPrefix}`}>关联漏洞</FieldLabel>
-            <FieldDescription>永久删除该任务产生的独立漏洞记录与漏洞报告。</FieldDescription>
+            <FieldLabel htmlFor={`delete-findings-${idPrefix}`}>{tfNow("tasks.i468", "关联漏洞")}</FieldLabel>
+            <FieldDescription>{tfNow("tasks.i469", "永久删除该任务产生的独立漏洞记录与漏洞报告。")}</FieldDescription>
           </FieldContent>
         </Field>
         <Field orientation="horizontal">
@@ -2547,8 +2816,12 @@ function DeleteOptionFields({
             onCheckedChange={(checked) => updateOption("delete_llm_records", checked === true)}
           />
           <FieldContent>
-            <FieldLabel htmlFor={`delete-llm-records-${idPrefix}`}>LLM 请求/响应记录</FieldLabel>
-            <FieldDescription>永久删除该任务录制的 LLM 请求、响应、Token 与错误详情。</FieldDescription>
+            <FieldLabel htmlFor={`delete-llm-records-${idPrefix}`}>
+              {tfNow("tasks.i470", "LLM 请求/响应记录")}
+            </FieldLabel>
+            <FieldDescription>
+              {tfNow("tasks.i471", "永久删除该任务录制的 LLM 请求、响应、Token 与错误详情。")}
+            </FieldDescription>
           </FieldContent>
         </Field>
       </FieldGroup>
@@ -2586,13 +2859,13 @@ function DeleteTaskDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
-        <Button size="icon" variant="outline" aria-label="删除任务">
+        <Button size="icon" variant="outline" aria-label={tfNow("tasks.i472", "删除任务")}>
           <Trash2Icon className="text-destructive" />
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>确认删除任务 #{task.id}？</AlertDialogTitle>
+          <AlertDialogTitle>{tfNow("tasks.i718", "确认删除任务 #")}{task.id}？</AlertDialogTitle>
           <AlertDialogDescription className="break-words">
             {task.description ? (
               <>
@@ -2603,14 +2876,14 @@ function DeleteTaskDialog({
                 」
               </>
             ) : (
-              "该任务"
+              tfNow("tasks.i473", "该任务")
             )}
-            的执行记录与探索链路将被永久删除。
+            {tfNow("tasks.i719", "的执行记录与探索链路将被永久删除。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <DeleteOptionFields idPrefix={task.id} options={options} onOptionsChange={setOptions} disabled={deleting} />
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={deleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={deleting}
@@ -2620,7 +2893,7 @@ function DeleteTaskDialog({
             }}
           >
             {deleting && <Spinner data-icon="inline-start" />}
-            {deleting ? "删除中" : "删除"}
+            {deleting ? tfNow("chat.i045", "删除中") : tfNow("common.delete", "删除")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -2658,23 +2931,25 @@ function MoveTasksCategoryDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button size="sm" variant="outline">
-          <FolderInputIcon data-icon="inline-start" /> 修改分类
+          <FolderInputIcon data-icon="inline-start" /> {tfNow("tasks.i720", "修改分类")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>修改所选 {count} 个任务的分类</DialogTitle>
-          <DialogDescription>目标分类对所选任务统一生效；选「未分类」会把它们移出当前分类。</DialogDescription>
+          <DialogTitle>{tfNow("tasks.i721", "修改所选")} {count} {tfNow("tasks.i722", "个任务的分类")}</DialogTitle>
+          <DialogDescription>
+            {tfNow("tasks.i474", "目标分类对所选任务统一生效；选「未分类」会把它们移出当前分类。")}
+          </DialogDescription>
         </DialogHeader>
         <Field>
-          <FieldLabel htmlFor="bulk-category">目标分类</FieldLabel>
+          <FieldLabel htmlFor="bulk-category">{tfNow("tasks.i475", "目标分类")}</FieldLabel>
           <Select value={target} onValueChange={setTarget} disabled={moving}>
             <SelectTrigger id="bulk-category" className="w-full">
-              <SelectValue placeholder="选择分类" />
+              <SelectValue placeholder={tfNow("tasks.i476", "选择分类")} />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value={UNCATEGORIZED_VALUE}>未分类</SelectItem>
+                <SelectItem value={UNCATEGORIZED_VALUE}>{tfNow("tasks.uncategorized", "未分类")}</SelectItem>
                 {categories.map((category) => (
                   <SelectItem key={category.id} value={String(category.id)}>
                     {category.name}
@@ -2683,12 +2958,14 @@ function MoveTasksCategoryDialog({
               </SelectGroup>
             </SelectContent>
           </Select>
-          {categories.length === 0 && <FieldDescription>还没有任何分类，先用「分类管理」创建一个。</FieldDescription>}
+          {categories.length === 0 && (
+            <FieldDescription>{tfNow("tasks.i477", "还没有任何分类，先用「分类管理」创建一个。")}</FieldDescription>
+          )}
         </Field>
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="outline" disabled={moving}>
-              取消
+              {tfNow("common.cancel", "取消")}
             </Button>
           </DialogClose>
           <Button
@@ -2698,7 +2975,7 @@ function MoveTasksCategoryDialog({
             }}
           >
             {moving && <Spinner data-icon="inline-start" />}
-            移动
+            {tfNow("tasks.i723", "移动")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2742,14 +3019,14 @@ function BulkDeleteTasksDialog({
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
         <Button size="sm" variant="outline">
-          <Trash2Icon className="text-destructive" /> 删除所选 {ids.length}
+          <Trash2Icon className="text-destructive" /> {tfNow("tasks.i675", "删除所选")} {ids.length}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="max-h-[85vh] overflow-y-auto">
         <AlertDialogHeader>
-          <AlertDialogTitle>确认删除所选 {ids.length} 个任务？</AlertDialogTitle>
+          <AlertDialogTitle>{tfNow("tasks.i724", "确认删除所选")} {ids.length} {tfNow("tasks.i725", "个任务？")}</AlertDialogTitle>
           <AlertDialogDescription>
-            这些任务的执行记录与探索链路将被永久删除，下方清理选项对所选任务统一生效。
+            {tfNow("tasks.i726", "这些任务的执行记录与探索链路将被永久删除，下方清理选项对所选任务统一生效。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex flex-wrap gap-1 text-muted-foreground text-xs">
@@ -2758,11 +3035,11 @@ function BulkDeleteTasksDialog({
               #{id}
             </code>
           ))}
-          {ids.length > 30 && <span className="self-center">…等 {ids.length} 个</span>}
+          {ids.length > 30 && <span className="self-center">{tfNow("tasks.i705", "…等")} {ids.length} {tfNow("tasks.i716", "个")}</span>}
         </div>
         <DeleteOptionFields idPrefix="bulk" options={options} onOptionsChange={setOptions} disabled={deleting} />
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={deleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={deleting}
@@ -2772,7 +3049,9 @@ function BulkDeleteTasksDialog({
             }}
           >
             {deleting && <Spinner data-icon="inline-start" />}
-            {deleting ? `删除中 ${done}/${ids.length}` : `删除 ${ids.length} 个任务`}
+            {deleting
+              ? tfNow("tasks.i478", "删除中 {done}/{length}", { done: done, length: ids.length })
+              : tfNow("tasks.i479", "删除 {length} 个任务", { length: ids.length })}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -2822,12 +3101,16 @@ function SourceTaskPicker({
         </ComboboxValue>
         <ComboboxChipsInput
           id="source-tasks"
-          placeholder={atLimit ? `最多关联 ${MAX_SOURCE_TASKS} 个任务` : "搜索任务 ID、描述或目标"}
+          placeholder={
+            atLimit
+              ? tfNow("tasks.i480", "最多关联 {maxSourceTasks} 个任务", { maxSourceTasks: MAX_SOURCE_TASKS })
+              : tfNow("tasks.i481", "搜索任务 ID、描述或目标")
+          }
           disabled={atLimit}
         />
       </ComboboxChips>
       <ComboboxContent portalContainer={portalContainer}>
-        <ComboboxEmpty>没有匹配的任务</ComboboxEmpty>
+        <ComboboxEmpty>{tfNow("tasks.i482", "没有匹配的任务")}</ComboboxEmpty>
         <ComboboxList>
           {(taskID) => {
             const task = tasksByID.get(taskID);
@@ -2836,7 +3119,7 @@ function SourceTaskPicker({
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-sm">
-                      #{taskID} · {task?.description ?? "未知任务"}
+                      #{taskID} · {task?.description ?? tfNow("tasks.i483", "未知任务")}
                     </p>
                     {task?.goal && <p className="truncate text-muted-foreground text-xs">{task.goal}</p>}
                   </div>
@@ -2907,9 +3190,9 @@ function CategoryPicker({
       onValueChange(created.id);
       setInputValue("");
       onCategoryCreated();
-      toast.success(`已创建分类「${created.name}」`);
+      toast.success(tfNow("tasks.i484", "已创建分类「{name}」", { name: created.name }));
     } catch (e) {
-      toast.error(`创建分类失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i485", "创建分类失败：{message}", { message: (e as Error).message }));
     } finally {
       setCreating(false);
     }
@@ -2933,12 +3216,12 @@ function CategoryPicker({
       <ComboboxChips>
         <ComboboxValue>
           {selectedIDs.map((id) => (
-            <ComboboxChip key={id}>{byID.get(id)?.name ?? "未知分类"}</ComboboxChip>
+            <ComboboxChip key={id}>{byID.get(id)?.name ?? tfNow("tasks.i486", "未知分类")}</ComboboxChip>
           ))}
         </ComboboxValue>
         <ComboboxChipsInput
           id="task-category"
-          placeholder={selectedIDs.length ? "" : "搜索分类，或输入新名称后回车创建"}
+          placeholder={selectedIDs.length ? "" : tfNow("tasks.i487", "搜索分类，或输入新名称后回车创建")}
           onKeyDown={(e) => {
             // 完全无匹配时回车 = 创建；有匹配项时保留 base-ui 的「回车选中高亮项」。
             if (e.key === "Enter" && matchCount === 0 && trimmed) {
@@ -2965,10 +3248,12 @@ function CategoryPicker({
               className="flex w-full items-center gap-2 px-2 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
             >
               {creating ? <Spinner className="size-4" /> : <PlusIcon className="size-4" />}
-              创建分类「{trimmed}」
+              {tfNow("tasks.i727", "创建分类「")}{trimmed}」
             </button>
           ) : (
-            <div className="px-2 py-2 text-muted-foreground text-sm">输入名称以搜索或创建分类</div>
+            <div className="px-2 py-2 text-muted-foreground text-sm">
+              {tfNow("tasks.i488", "输入名称以搜索或创建分类")}
+            </div>
           ))}
       </ComboboxContent>
     </Combobox>
@@ -2976,21 +3261,27 @@ function CategoryPicker({
 }
 
 const COMPANY_SCOPE_LABELS: Record<string, string> = {
-  domain: "域名",
+  domain: tfNow("assets.i008", "域名"),
   ip: "IP",
   cidr: "CIDR",
   icp: "ICP",
-  keyword: "关键词",
+  keyword: tfNow("tasks.i095", "关键词"),
 };
 
 function companyScopeSummary(company: Company): string {
   const rows = company.scope ?? [];
-  if (rows.length === 0) return "未配置资产范围";
+  if (rows.length === 0) return tfNow("tasks.i489", "未配置资产范围");
   const preview = rows.slice(0, 3).map((row) => {
     const value = row.raw || row.value || row.domain || row.net || "";
     return `${COMPANY_SCOPE_LABELS[row.kind] ?? row.kind}：${value}`;
   });
-  return `${preview.join(" · ")}${rows.length > preview.length ? ` · 另 ${rows.length - preview.length} 条` : ""}`;
+  return tfNow("tasks.i490", "{join}{length}", {
+    join: preview.join(" · "),
+    length:
+      rows.length > preview.length
+        ? tfNow("tasks.i491", " · 另 {length} 条", { length: rows.length - preview.length })
+        : "",
+  });
 }
 
 function CompanyPicker({
@@ -3025,13 +3316,15 @@ function CompanyPicker({
       <ComboboxChips>
         <ComboboxValue>
           {selectedIDs.map((companyID) => (
-            <ComboboxChip key={companyID}>{companiesByID.get(companyID)?.name ?? `企业 #${companyID}`}</ComboboxChip>
+            <ComboboxChip key={companyID}>
+              {companiesByID.get(companyID)?.name ?? tfNow("tasks.i492", "企业 #{companyid}", { companyid: companyID })}
+            </ComboboxChip>
           ))}
         </ComboboxValue>
-        <ComboboxChipsInput id="task-companies" placeholder="搜索企业名称或资产范围" />
+        <ComboboxChipsInput id="task-companies" placeholder={tfNow("tasks.i493", "搜索企业名称或资产范围")} />
       </ComboboxChips>
       <ComboboxContent portalContainer={portalContainer}>
-        <ComboboxEmpty>没有匹配的企业</ComboboxEmpty>
+        <ComboboxEmpty>{tfNow("tasks.i494", "没有匹配的企业")}</ComboboxEmpty>
         <ComboboxList>
           {(companyID) => {
             const company = companiesByID.get(companyID);
@@ -3039,9 +3332,11 @@ function CompanyPicker({
               <ComboboxItem key={companyID} value={companyID}>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-medium">{company?.name ?? `企业 #${companyID}`}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {company?.name ?? tfNow("tasks.i492", "企业 #{companyid}", { companyid: companyID })}
+                    </span>
                     <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                      {company?.asset_count ?? 0} 个资产
+                      {company?.asset_count ?? 0} {tfNow("tasks.i728", "个资产")}
                     </span>
                   </div>
                   {company && (
@@ -3090,7 +3385,9 @@ function CategoryDropTarget({
       onClick={onSelect}
     >
       <span className="block truncate font-medium text-sm">{name}</span>
-      <span className="block truncate text-muted-foreground text-xs">{isOver ? "松开以移动" : `${count} 个任务`}</span>
+      <span className="block truncate text-muted-foreground text-xs">
+        {isOver ? tfNow("tasks.i495", "松开以移动") : tfNow("tasks.i496", "{count} 个任务", { count: count })}
+      </span>
     </button>
   );
 }
@@ -3115,8 +3412,8 @@ function DraggableCategoryTask({ task, disabled, moving }: { task: Task; disable
             disabled={disabled}
             {...listeners}
             {...attributes}
-            aria-label={`拖动任务 #${task.id}`}
-            title="拖动任务"
+            aria-label={tfNow("tasks.i497", "拖动任务 #{id}", { id: task.id })}
+            title={tfNow("tasks.i498", "拖动任务")}
           >
             <GripVerticalIcon />
           </Button>
@@ -3125,7 +3422,7 @@ function DraggableCategoryTask({ task, disabled, moving }: { task: Task; disable
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full min-w-0">
           <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`} className="truncate hover:underline">
-            {task.name?.trim() || task.description || `任务 #${task.id}`}
+            {task.name?.trim() || task.description || tfNow("tasks.i499", "任务 #{id}", { id: task.id })}
           </Link>
         </ItemTitle>
         <ItemDescription className="line-clamp-1">
@@ -3147,7 +3444,7 @@ function CategoryTaskDragPreview({ task }: { task: Task }) {
       </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full min-w-0 truncate">
-          {task.name?.trim() || task.description || `任务 #${task.id}`}
+          {task.name?.trim() || task.description || tfNow("tasks.i499", "任务 #{id}", { id: task.id })}
         </ItemTitle>
         <ItemDescription className="line-clamp-1">#{task.id}</ItemDescription>
       </ItemContent>
@@ -3237,15 +3534,20 @@ function CategoryManagementSheet({
         const created = await api.createTaskCategory(name);
         setSelectedView(created.id);
         setDraftName(created.name);
-        toast.success("分类已创建");
+        toast.success(tfNow("tasks.i500", "分类已创建"));
       } else {
         const updated = await api.renameTaskCategory(selectedView, name);
         setDraftName(updated.name);
-        toast.success("分类已更新");
+        toast.success(tfNow("tasks.i501", "分类已更新"));
       }
       onChanged();
     } catch (error) {
-      toast.error(`${selectedView === "new" ? "创建" : "更新"}分类失败：${(error as Error).message}`);
+      toast.error(
+        tfNow("tasks.i502", "{new}分类失败：{message}", {
+          "new": selectedView === "new" ? tfNow("tasks.i503", "创建") : tfNow("tasks.i504", "更新"),
+          message: (error as Error).message,
+        }),
+      );
     } finally {
       setSaving(false);
     }
@@ -3260,11 +3562,11 @@ function CategoryManagementSheet({
       const next = categories.find((category) => category.id !== deletedID);
       if (next) selectCategory(next);
       else selectUncategorized();
-      toast.success("分类已删除，关联任务已移入未分类");
+      toast.success(tfNow("tasks.i505", "分类已删除，关联任务已移入未分类"));
       setDeleteOpen(false);
       onChanged();
     } catch (error) {
-      toast.error(`删除分类失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i506", "删除分类失败：{message}", { message: (error as Error).message }));
     } finally {
       setDeleting(false);
     }
@@ -3275,7 +3577,7 @@ function CategoryManagementSheet({
     const category =
       destination === "uncategorized" ? null : (categories.find((item) => item.id === Number(destination)) ?? null);
     if (destination !== "uncategorized" && !category) {
-      toast.error("目标分类不存在，请刷新后重试");
+      toast.error(tfNow("tasks.i507", "目标分类不存在，请刷新后重试"));
       return;
     }
     if (task.category_id === category?.id || (task.category_id == null && category == null)) return;
@@ -3284,9 +3586,14 @@ function CategoryManagementSheet({
     try {
       await api.updateTaskCategory(task.id, category?.id);
       onTaskMoved(task.id, category);
-      toast.success(`任务 #${task.id} 已移至「${category?.name ?? "未分类"}」`);
+      toast.success(
+        tfNow("tasks.i508", "任务 #{id} 已移至「{name}」", {
+          id: task.id,
+          name: category?.name ?? tfNow("tasks.uncategorized", "未分类"),
+        }),
+      );
     } catch (error) {
-      toast.error(`移动任务失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i509", "移动任务失败：{message}", { message: (error as Error).message }));
     } finally {
       setMovingTaskID(null);
     }
@@ -3309,7 +3616,11 @@ function CategoryManagementSheet({
     void moveTask(task, destination.slice("category:".length));
   }
 
-  const saveLabel = saving ? "保存中" : selectedView === "new" ? "创建分类" : "保存修改";
+  const saveLabel = saving
+    ? tfNow("tasks.i318", "保存中")
+    : selectedView === "new"
+      ? tfNow("tasks.i510", "创建分类")
+      : tfNow("tasks.i511", "保存修改");
 
   return (
     <>
@@ -3317,13 +3628,15 @@ function CategoryManagementSheet({
         <SheetTrigger asChild>
           <Button size="sm" variant="outline">
             <TagsIcon data-icon="inline-start" />
-            分类管理
+            {tfNow("tasks.i729", "分类管理")}
           </Button>
         </SheetTrigger>
         <SheetContent className="grid h-full w-full! max-w-none! grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:w-[48rem]! sm:max-w-[48rem]!">
           <SheetHeader className="border-b px-6 py-5">
-            <SheetTitle>任务分类管理</SheetTitle>
-            <SheetDescription>分类用于任务筛选与归档；修改不会影响任务执行，删除后任务会移入未分类。</SheetDescription>
+            <SheetTitle>{tfNow("tasks.i512", "任务分类管理")}</SheetTitle>
+            <SheetDescription>
+              {tfNow("tasks.i513", "分类用于任务筛选与归档；修改不会影响任务执行，删除后任务会移入未分类。")}
+            </SheetDescription>
           </SheetHeader>
           <DndContext
             sensors={sensors}
@@ -3335,13 +3648,13 @@ function CategoryManagementSheet({
               <div className="flex min-h-0 flex-col border-b p-3 lg:border-r lg:border-b-0">
                 <Button type="button" variant="outline" className="w-full" onClick={startNew}>
                   <PlusIcon data-icon="inline-start" />
-                  新建分类
+                  {tfNow("tasks.i730", "新建分类")}
                 </Button>
                 <ScrollArea className="mt-2 max-h-44 lg:max-h-none lg:flex-1">
                   <div className="flex flex-col gap-1 pr-2">
                     <CategoryDropTarget
                       value="uncategorized"
-                      name="未分类"
+                      name={tfNow("tasks.uncategorized", "未分类")}
                       count={uncategorizedCount}
                       selected={selectedView === "uncategorized"}
                       disabled={movingTaskID != null}
@@ -3365,12 +3678,12 @@ function CategoryManagementSheet({
                 <FieldGroup className="p-6">
                   {selectedView !== "uncategorized" && (
                     <Field>
-                      <FieldLabel htmlFor="task-category-name">分类名称</FieldLabel>
+                      <FieldLabel htmlFor="task-category-name">{tfNow("tasks.i514", "分类名称")}</FieldLabel>
                       <Input
                         id="task-category-name"
                         value={draftName}
                         onChange={(event) => setDraftName(event.target.value)}
-                        placeholder="例如：外网评估"
+                        placeholder={tfNow("tasks.i515", "例如：外网评估")}
                         maxLength={80}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") void saveCategory();
@@ -3378,8 +3691,10 @@ function CategoryManagementSheet({
                       />
                       <FieldDescription>
                         {selectedCategory
-                          ? `当前有 ${selectedCategory.task_count} 个任务使用该分类。重命名后会同步更新任务列表。`
-                          : "创建后可在新建任务和任务列表筛选中使用。"}
+                          ? tfNow("tasks.i516", "当前有 {taskCount} 个任务使用该分类。重命名后会同步更新任务列表。", {
+                              taskCount: selectedCategory.task_count,
+                            })
+                          : tfNow("tasks.i517", "创建后可在新建任务和任务列表筛选中使用。")}
                       </FieldDescription>
                     </Field>
                   )}
@@ -3387,19 +3702,27 @@ function CategoryManagementSheet({
                     <Field>
                       <div className="flex flex-wrap items-end justify-between gap-2">
                         <div className="flex min-w-0 flex-col gap-1">
-                          <FieldLabel>{selectedCategory ? "分类任务" : "未分类任务"}</FieldLabel>
+                          <FieldLabel>
+                            {selectedCategory ? tfNow("tasks.i518", "分类任务") : tfNow("tasks.i519", "未分类任务")}
+                          </FieldLabel>
                           <FieldDescription>
                             {selectedCategory
-                              ? `该分类包含 ${visibleTasks.length} 个任务。`
-                              : `当前有 ${visibleTasks.length} 个任务尚未分类。`}
+                              ? tfNow("tasks.i520", "该分类包含 {length} 个任务。", { length: visibleTasks.length })
+                              : tfNow("tasks.i521", "当前有 {length} 个任务尚未分类。", {
+                                  length: visibleTasks.length,
+                                })}
                           </FieldDescription>
                         </div>
                       </div>
                       {visibleTasks.length === 0 ? (
                         <Empty className="min-h-36 border">
                           <EmptyHeader>
-                            <EmptyTitle>{selectedCategory ? "该分类暂无任务" : "暂无未分类任务"}</EmptyTitle>
-                            <EmptyDescription>此处将在任务归入后显示内容。</EmptyDescription>
+                            <EmptyTitle>
+                              {selectedCategory
+                                ? tfNow("tasks.i522", "该分类暂无任务")
+                                : tfNow("tasks.i523", "暂无未分类任务")}
+                            </EmptyTitle>
+                            <EmptyDescription>{tfNow("tasks.i524", "此处将在任务归入后显示内容。")}</EmptyDescription>
                           </EmptyHeader>
                         </Empty>
                       ) : (
@@ -3431,11 +3754,11 @@ function CategoryManagementSheet({
                 onClick={() => setDeleteOpen(true)}
               >
                 <Trash2Icon data-icon="inline-start" />
-                删除分类
+                {tfNow("tasks.i731", "删除分类")}
               </Button>
             )}
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-              关闭
+              {tfNow("common.close", "关闭")}
             </Button>
             {selectedView !== "uncategorized" && (
               <Button
@@ -3453,13 +3776,15 @@ function CategoryManagementSheet({
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除分类「{selectedCategory?.name || "未命名分类"}」？</AlertDialogTitle>
+            <AlertDialogTitle>
+              {tfNow("tasks.i732", "删除分类「")}{selectedCategory?.name || tfNow("tasks.i525", "未命名分类")}」？
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              分类删除后，其中 {selectedCategory?.task_count ?? 0} 个任务会自动移入“未分类”，任务数据不会被删除。
+              {tfNow("tasks.i733", "分类删除后，其中")} {selectedCategory?.task_count ?? 0} {tfNow("tasks.i734", "个任务会自动移入“未分类”，任务数据不会被删除。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={deleting}
@@ -3469,7 +3794,7 @@ function CategoryManagementSheet({
               }}
             >
               {deleting && <Spinner data-icon="inline-start" />}
-              {deleting ? "删除中" : "删除"}
+              {deleting ? tfNow("chat.i045", "删除中") : tfNow("common.delete", "删除")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -3555,7 +3880,7 @@ function CreateTaskSheet({
       setDescription((prev) => appendUploads(prev, r.attachments));
       setUploadCount((n) => n + r.attachments.length);
     } catch (e) {
-      toast.error(`上传失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i009", "上传失败：{message}", { message: (e as Error).message }));
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = ""; // allow re-picking the same file
@@ -3564,16 +3889,18 @@ function CreateTaskSheet({
 
   async function createTask() {
     if (!description.trim() || !goal.trim()) {
-      toast.error("请填写描述与目标");
+      toast.error(tfNow("tasks.i526", "请填写描述与目标"));
       return;
     }
     if (profiles.length === 0) {
       // 冷启动防呆（体检 O1）：零 LLM 通道的任务必死——在创建前拦下并给出路。
-      toast.error("尚未配置任何 LLM 通道——请先到「系统 → LLM」添加并设为激活，否则任务无法推进", { duration: 8000 });
+      toast.error(tfNow("tasks.i527", "尚未配置任何 LLM 通道——请先到「系统 → LLM」添加并设为激活，否则任务无法推进"), {
+        duration: 8000,
+      });
       return;
     }
     if (sourceTaskIDs.length > MAX_SOURCE_TASKS) {
-      toast.error(`最多关联 ${MAX_SOURCE_TASKS} 个来源任务`);
+      toast.error(tfNow("tasks.i528", "最多关联 {maxSourceTasks} 个来源任务", { maxSourceTasks: MAX_SOURCE_TASKS }));
       return;
     }
     setCreating(true);
@@ -3604,7 +3931,7 @@ function CreateTaskSheet({
           ? { ...authCfg, login_url: authCfg.login_url.trim(), username: authCfg.username?.trim() }
           : undefined,
       });
-      toast.success("任务已创建");
+      toast.success(tfNow("tasks.i529", "任务已创建"));
       setName("");
       setCategoryID(undefined);
       setDescription("");
@@ -3624,7 +3951,7 @@ function CreateTaskSheet({
       setOpen(false);
       onCreated();
     } catch (e) {
-      toast.error(`创建失败：${(e as Error).message}`);
+      toast.error(tfNow("sync.i005", "创建失败：{message}", { message: (e as Error).message }));
     } finally {
       setCreating(false);
     }
@@ -3634,7 +3961,7 @@ function CreateTaskSheet({
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <Button size="sm">
-          <PlusIcon /> 新建任务
+          <PlusIcon /> {tfNow("tasks.create", "新建任务")}
         </Button>
       </SheetTrigger>
       {/* 45vw 宽的右侧抽屉:整屏高度可滚动,长表单不再受弹窗高度限制。窄屏退化为全宽。
@@ -3645,8 +3972,8 @@ function CreateTaskSheet({
         className="w-full! max-w-none! gap-0 p-0 sm:w-[45vw]! sm:max-w-[45vw]!"
       >
         <SheetHeader className="border-b p-6">
-          <SheetTitle>新建任务</SheetTitle>
-          <SheetDescription>填写测试对象与目标，高级参数可按需展开。</SheetDescription>
+          <SheetTitle>{tfNow("tasks.create", "新建任务")}</SheetTitle>
+          <SheetDescription>{tfNow("tasks.i530", "填写测试对象与目标，高级参数可按需展开。")}</SheetDescription>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto p-6">
@@ -3668,16 +3995,16 @@ function CreateTaskSheet({
               portalContainer={sheetContentRef}
             />
             <div className="grid gap-2">
-              <Label htmlFor="name">名称（可选）</Label>
+              <Label htmlFor="name">{tfNow("tasks.i531", "名称（可选）")}</Label>
               <Input
                 id="name"
-                placeholder="给任务起个便于识别的名字，例如：Acme 官网渗透"
+                placeholder={tfNow("tasks.i532", "给任务起个便于识别的名字，例如：Acme 官网渗透")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
             <Field>
-              <FieldLabel htmlFor="task-category">任务分类</FieldLabel>
+              <FieldLabel htmlFor="task-category">{tfNow("tasks.filter.category", "任务分类")}</FieldLabel>
               <CategoryPicker
                 categories={categories}
                 value={categoryID}
@@ -3685,14 +4012,16 @@ function CreateTaskSheet({
                 onCategoryCreated={onCategoriesChanged}
                 portalContainer={sheetContentRef}
               />
-              <FieldDescription>可选，单个分类；用于任务列表筛选和归档，不影响 Agent 执行。</FieldDescription>
+              <FieldDescription>
+                {tfNow("tasks.i533", "可选，单个分类；用于任务列表筛选和归档，不影响 Agent 执行。")}
+              </FieldDescription>
             </Field>
             <div className="grid gap-2">
-              <Label htmlFor="description">描述</Label>
+              <Label htmlFor="description">{tfNow("tasks.table.description", "描述")}</Label>
               <Textarea
                 id="description"
                 className="min-h-32"
-                placeholder="测试对象与背景，例如：测试 example.com 这个站点"
+                placeholder={tfNow("tasks.i534", "测试对象与背景，例如：测试 example.com 这个站点")}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -3713,27 +4042,29 @@ function CreateTaskSheet({
                   disabled={uploading}
                 >
                   {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
-                  上传文件
+                  {tfNow("chat.i002", "上传文件")}
                 </Button>
                 <span className="text-muted-foreground text-xs">
                   {uploadCount > 0
-                    ? `已上传 ${uploadCount} 个文件，绝对路径已追加到描述末尾（可编辑）`
-                    : "可多选；上传后把文件的绝对路径追加到描述，供 worker 用 Read/Bash 打开"}
+                    ? tfNow("tasks.i535", "已上传 {uploadcount} 个文件，绝对路径已追加到描述末尾（可编辑）", {
+                        uploadcount: uploadCount,
+                      })
+                    : tfNow("tasks.i536", "可多选；上传后把文件的绝对路径追加到描述，供 worker 用 Read/Bash 打开")}
                 </span>
               </div>
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="goal">目标</Label>
+              <Label htmlFor="goal">{tfNow("tasks.table.goal", "目标")}</Label>
               <Textarea
                 id="goal"
                 className="min-h-32"
-                placeholder="要达成什么，例如：拿下后台管理权限、获取服务器权限"
+                placeholder={tfNow("tasks.i537", "要达成什么，例如：拿下后台管理权限、获取服务器权限")}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
               />
             </div>
             <Field>
-              <FieldLabel htmlFor="source-tasks">关联任务</FieldLabel>
+              <FieldLabel htmlFor="source-tasks">{tfNow("tasks.i538", "关联任务")}</FieldLabel>
               <SourceTaskPicker
                 tasks={tasks}
                 value={sourceTaskIDs}
@@ -3741,12 +4072,12 @@ function CreateTaskSheet({
                 portalContainer={sheetContentRef}
               />
               <FieldDescription>
-                最多关联 {MAX_SOURCE_TASKS}{" "}
-                个任务。实时只读继承所选任务的持久化黑板、资产范围及相关流量；新任务写入独立黑板。
+                {tfNow("tasks.i735", "最多关联")} {MAX_SOURCE_TASKS}{" "}
+                {tfNow("tasks.i736", "个任务。实时只读继承所选任务的持久化黑板、资产范围及相关流量；新任务写入独立黑板。")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="task-companies">关联企业资产范围</FieldLabel>
+              <FieldLabel htmlFor="task-companies">{tfNow("tasks.i539", "关联企业资产范围")}</FieldLabel>
               <CompanyPicker
                 companies={companies}
                 value={companyIDs}
@@ -3754,24 +4085,23 @@ function CreateTaskSheet({
                 portalContainer={sheetContentRef}
               />
               <FieldDescription>
-                创建任务时会将所选企业当前已有资产加入“测试资产”，并将域名、IP、CIDR、ICP 和企业关键词提供给 Agent
-                作为范围上下文；不会自动生成意图或强制改变执行目标。
+                {tfNow("tasks.i737", "创建任务时会将所选企业当前已有资产加入“测试资产”，并将域名、IP、CIDR、ICP 和企业关键词提供给 Agent作为范围上下文；不会自动生成意图或强制改变执行目标。")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="task-auth-url">目标登录凭据（可选）</FieldLabel>
+              <FieldLabel htmlFor="task-auth-url">{tfNow("tasks.i540", "目标登录凭据（可选）")}</FieldLabel>
               <div className="grid gap-2">
                 <label className="flex items-center gap-2 text-sm">
                   <Checkbox
                     checked={authCfg.enabled}
                     onCheckedChange={(v) => setAuthCfg((c) => ({ ...c, enabled: !!v }))}
                   />
-                  启用登录（worker 先登录、在会话内保持认证后再测试）
+                  {tfNow("tasks.i738", "启用登录（worker 先登录、在会话内保持认证后再测试）")}
                 </label>
                 {authCfg.enabled && (
                   <div className="grid gap-2 rounded-md border p-3">
                     <Input
-                      placeholder="登录地址，如 https://target.example.com/api/login"
+                      placeholder={tfNow("tasks.i541", "登录地址，如 https://target.example.com/api/login")}
                       value={authCfg.login_url}
                       onChange={(e) => setAuthCfg((c) => ({ ...c, login_url: e.target.value }))}
                     />
@@ -3785,24 +4115,22 @@ function CreateTaskSheet({
                       </NativeSelect>
                       <NativeSelect
                         value={authCfg.content_type}
-                        onChange={(e) =>
-                          setAuthCfg((c) => ({ ...c, content_type: e.target.value as "json" | "form" }))
-                        }
+                        onChange={(e) => setAuthCfg((c) => ({ ...c, content_type: e.target.value as "json" | "form" }))}
                       >
                         <NativeSelectOption value="json">JSON</NativeSelectOption>
-                        <NativeSelectOption value="form">表单</NativeSelectOption>
+                        <NativeSelectOption value="form">{tfNow("tasks.i542", "表单")}</NativeSelectOption>
                       </NativeSelect>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Input
                         className="min-w-40 flex-1"
-                        placeholder="用户名字段名（默认 username）"
+                        placeholder={tfNow("tasks.i543", "用户名字段名（默认 username）")}
                         value={authCfg.username_field ?? ""}
                         onChange={(e) => setAuthCfg((c) => ({ ...c, username_field: e.target.value }))}
                       />
                       <Input
                         className="min-w-40 flex-1"
-                        placeholder="密码字段名（默认 password）"
+                        placeholder={tfNow("tasks.i544", "密码字段名（默认 password）")}
                         value={authCfg.password_field ?? ""}
                         onChange={(e) => setAuthCfg((c) => ({ ...c, password_field: e.target.value }))}
                       />
@@ -3810,25 +4138,25 @@ function CreateTaskSheet({
                     <div className="flex flex-wrap gap-2">
                       <Input
                         className="min-w-40 flex-1"
-                        placeholder="用户名"
+                        placeholder={tfNow("auth.login.username", "用户名")}
                         value={authCfg.username ?? ""}
                         onChange={(e) => setAuthCfg((c) => ({ ...c, username: e.target.value }))}
                       />
                       <Input
                         className="min-w-40 flex-1"
                         type="password"
-                        placeholder="密码"
+                        placeholder={tfNow("auth.login.password", "密码")}
                         value={authCfg.password ?? ""}
                         onChange={(e) => setAuthCfg((c) => ({ ...c, password: e.target.value }))}
                       />
                     </div>
                     <Input
-                      placeholder="TOTP 密钥 Base32（可选，两步验证时填）"
+                      placeholder={tfNow("tasks.i545", "TOTP 密钥 Base32（可选，两步验证时填）")}
                       value={authCfg.totp_secret ?? ""}
                       onChange={(e) => setAuthCfg((c) => ({ ...c, totp_secret: e.target.value }))}
                     />
                     <Input
-                      placeholder="成功判定：响应包含（可选，如 token / dashboard）"
+                      placeholder={tfNow("tasks.i546", "成功判定：响应包含（可选，如 token / dashboard）")}
                       value={authCfg.success_contains ?? ""}
                       onChange={(e) => setAuthCfg((c) => ({ ...c, success_contains: e.target.value }))}
                     />
@@ -3836,18 +4164,20 @@ function CreateTaskSheet({
                 )}
               </div>
               <FieldDescription>
-                凭据只保存在本机数据库，接口永不回传密码/TOTP；创建后在任务概览可「测试登录」验证。留空则不启用。
+                {tfNow("tasks.i739", "凭据只保存在本机数据库，接口永不回传密码/TOTP；创建后在任务概览可「测试登录」验证。留空则不启用。")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="task-intercept-rules">任务级资产拦截 / 允许规则（可选）</FieldLabel>
+              <FieldLabel htmlFor="task-intercept-rules">
+                {tfNow("tasks.i547", "任务级资产拦截 / 允许规则（可选）")}
+              </FieldLabel>
               <AssetInterceptRulesEditor value={interceptRules} onChange={setInterceptRules} />
               <FieldDescription>
-                仅对本任务生效，不写入全局规则。判定顺序：先按「拦截」规则（含全局）匹配，命中即禁止测试；未命中且本任务配置了「允许」规则时，须命中某条允许规则才放行，否则同样不允许测试；未配置任何允许规则则不启用白名单。
+                {tfNow("tasks.i740", "仅对本任务生效，不写入全局规则。判定顺序：先按「拦截」规则（含全局）匹配，命中即禁止测试；未命中且本任务配置了「允许」规则时，须命中某条允许规则才放行，否则同样不允许测试；未配置任何允许规则则不启用白名单。")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel htmlFor="llm-profiles">LLM 配置链</FieldLabel>
+              <FieldLabel htmlFor="llm-profiles">{tfNow("tasks.i548", "LLM 配置链")}</FieldLabel>
               <TaskLLMProfileChain
                 profiles={profiles}
                 value={llmProfileIDs}
@@ -3855,46 +4185,49 @@ function CreateTaskSheet({
                 inputId="llm-profiles"
                 portalContainer={sheetContentRef}
               />
-              <FieldDescription>按列表顺序故障转移；第一项为当前配置，仅在明确额度不足时切换下一项。</FieldDescription>
+              <FieldDescription>
+                {tfNow("tasks.i549", "按列表顺序故障转移；第一项为当前配置，仅在明确额度不足时切换下一项。")}
+              </FieldDescription>
             </Field>
 
             {/* 高级参数默认折叠:超时/心跳/首个意图,展开才占空间,常用路径保持清爽。 */}
             <Collapsible>
               <CollapsibleTrigger className="group flex w-full items-center gap-2 border-t pt-4 font-medium text-sm">
                 <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                高级设置
-                <span className="ml-auto font-normal text-muted-foreground text-xs">超时 · 心跳 · 首个意图</span>
+                {tfNow("tasks.i741", "高级设置")}
+                <span className="ml-auto font-normal text-muted-foreground text-xs">
+                  {tfNow("tasks.i550", "超时 · 心跳 · 首个意图")}
+                </span>
               </CollapsibleTrigger>
               <CollapsibleContent className="grid gap-5 pt-5">
                 <div className="grid gap-2">
-                  <Label htmlFor="timeout-min">任务超时（分钟，可选）</Label>
+                  <Label htmlFor="timeout-min">{tfNow("tasks.i551", "任务超时（分钟，可选）")}</Label>
                   <Input
                     id="timeout-min"
                     type="number"
                     min={0}
                     className="w-40"
-                    placeholder="留空 = 不限时"
+                    placeholder={tfNow("tasks.i552", "留空 = 不限时")}
                     value={timeoutMin}
                     onChange={(e) => setTimeoutMin(e.target.value)}
                   />
                   <p className="text-muted-foreground text-xs">
-                    到点后触发优雅收尾（各 agent 写回 + planner 终局判定），任务进入 timeout 终态。
+                    {tfNow("tasks.i742", "到点后触发优雅收尾（各 agent 写回 + planner 终局判定），任务进入 timeout 终态。")}
                   </p>
                 </div>
                 <div className="grid gap-2">
-                  <Label htmlFor="heartbeat-min">planner 心跳（分钟）</Label>
+                  <Label htmlFor="heartbeat-min">{tfNow("tasks.i553", "planner 心跳（分钟）")}</Label>
                   <Input
                     id="heartbeat-min"
                     type="number"
                     min={10}
                     className="w-40"
-                    placeholder="默认 10"
+                    placeholder={tfNow("tasks.i554", "默认 10")}
                     value={heartbeatMin}
                     onChange={(e) => setHeartbeatMin(e.target.value)}
                   />
                   <p className="text-muted-foreground text-xs">
-                    距上轮规划结束/任务开始满该时长且期间无触发，自动触发一轮规划（兜底卡死 + 唤醒去监督在跑的
-                    worker）。下限 10 分钟。
+                    {tfNow("tasks.i743", "距上轮规划结束/任务开始满该时长且期间无触发，自动触发一轮规划（兜底卡死 + 唤醒去监督在跑的worker）。下限 10 分钟。")}
                   </p>
                 </div>
                 <div className="grid gap-2">
@@ -3904,11 +4237,10 @@ function CreateTaskSheet({
                       checked={seedFirstIntent}
                       onCheckedChange={(v) => setSeedFirstIntent(!!v)}
                     />
-                    直接下发首个意图（描述+目标）
+                    {tfNow("tasks.i744", "直接下发首个意图（描述+目标）")}
                   </label>
                   <p className="text-muted-foreground text-xs">
-                    开启后创建即把「描述+目标」作为一条意图下发，worker 免等首轮规划直接开跑，跑完再由 planner
-                    接手判定/补充。CTF 等常一个 work 直接解决的场景推荐开启；关闭则走标准的先规划再执行。
+                    {tfNow("tasks.i745", "开启后创建即把「描述+目标」作为一条意图下发，worker 免等首轮规划直接开跑，跑完再由 planner接手判定/补充。CTF 等常一个 work 直接解决的场景推荐开启；关闭则走标准的先规划再执行。")}
                   </p>
                 </div>
                 <div className="grid gap-2">
@@ -3918,11 +4250,10 @@ function CreateTaskSheet({
                       checked={coverageEnabled}
                       onCheckedChange={(v) => setCoverageEnabled(!!v)}
                     />
-                    资产覆盖度功能
+                    {tfNow("tasks.i746", "资产覆盖度功能")}
                   </label>
                   <p className="text-muted-foreground text-xs">
-                    默认开启：计算并展示测试覆盖度、态势图显示测试进度、自动累积测试范围。关闭后不再计算/展示覆盖度，
-                    态势图仅展示资产不显示进度，agent 也不再获得范围类工具。关闭不影响「关联企业资产范围」。
+                    {tfNow("tasks.i747", "默认开启：计算并展示测试覆盖度、态势图显示测试进度、自动累积测试范围。关闭后不再计算/展示覆盖度，态势图仅展示资产不显示进度，agent 也不再获得范围类工具。关闭不影响「关联企业资产范围」。")}
                   </p>
                 </div>
                 <div className="grid gap-2">
@@ -3988,11 +4319,11 @@ function CreateTaskSheet({
 
         <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
           <SheetClose asChild>
-            <Button variant="outline">取消</Button>
+            <Button variant="outline">{tfNow("common.cancel", "取消")}</Button>
           </SheetClose>
           <Button onClick={createTask} disabled={creating || uploading}>
             {creating && <Spinner data-icon="inline-start" />}
-            {creating ? "创建中" : "创建"}
+            {creating ? tfNow("tasks.i555", "创建中") : tfNow("tasks.i503", "创建")}
           </Button>
         </SheetFooter>
       </SheetContent>

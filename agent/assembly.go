@@ -70,7 +70,8 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	// 模型不必自己判类型，也不会在同一条命令上反复撞墙。
 	out = WithWAFInterception(out)
 	for i, t := range out {
-		out[i] = traceTool(guardPanic(t))
+		// 内层 panic 兜底，外层给外部回显加不可信边界（P2-5）。
+		out[i] = traceTool(&untrustedTool{CoreTool: guardPanic(t)})
 	}
 	return out, def, cleanup
 }
@@ -137,6 +138,13 @@ func DropLocalExecTools(tools []actool.CoreTool) []actool.CoreTool {
 }
 
 type guardedTool struct{ actool.CoreTool }
+
+func (g *guardedTool) AcceptsRawInput() bool {
+	if r, ok := g.CoreTool.(interface{ AcceptsRawInput() bool }); ok {
+		return r.AcceptsRawInput()
+	}
+	return false
+}
 
 func (g *guardedTool) Call(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (res actool.Result, err error) {
 	defer func() {

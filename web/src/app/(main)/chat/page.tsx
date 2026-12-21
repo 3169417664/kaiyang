@@ -22,10 +22,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
 import { MentionTextarea } from "@/components/mention-textarea";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import { TodoPopover } from "@/components/todo-popover";
-import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
 import { Transcript } from "@/components/transcript";
 import {
   AlertDialog,
@@ -56,6 +56,9 @@ import { useSideQuestions } from "@/hooks/use-side-questions";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { displayBuiltinZh } from "@/lib/i18n/builtin-labels";
+import { tfNow } from "@/lib/i18n/now";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
@@ -135,9 +138,9 @@ function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Age
 // console — shown while a turn is streaming.
 function LiveBadge() {
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 font-medium text-[10px] text-blue-600 dark:text-blue-400">
-      <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-      实时
+    <span className="inline-flex items-center gap-1 rounded bg-info/15 px-1.5 py-0.5 font-medium text-[10px] text-info">
+      <span className="size-1 animate-pulse rounded-full bg-info" />
+      {tfNow("sessions.live", "实时")}
     </span>
   );
 }
@@ -196,14 +199,14 @@ function Composer({
               title={a.path}
             >
               <PaperclipIcon className="size-3 shrink-0 text-primary" />
-              <span className="max-w-[160px] truncate">{a.name}</span>
+              <span className="max-w-[160px] truncate">{displayBuiltinZh(a.name)}</span>
               <span className="text-muted-foreground">{fmtBytes(a.size)}</span>
               {onRemoveAttachment && (
                 <button
                   type="button"
                   className="ml-0.5 text-muted-foreground hover:text-foreground"
                   onClick={() => onRemoveAttachment(a.path)}
-                  title="移除"
+                  title={tfNow("chat.i001", "移除")}
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -234,7 +237,7 @@ function Composer({
               variant="ghost"
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled || uploading}
-              title="上传文件"
+              title={tfNow("chat.i002", "上传文件")}
             >
               {uploading ? <Loader2Icon className="size-4 animate-spin" /> : <PaperclipIcon className="size-4" />}
             </Button>
@@ -250,14 +253,25 @@ function Composer({
           onKeyDown={onKeyDown}
         />
         {running && allowBtw && isBtwCommand(value) && (
-          <Button size="icon" onClick={onSend} aria-label="发送旁路问题" title="发送旁路问题">
+          <Button
+            size="icon"
+            onClick={onSend}
+            aria-label={tfNow("chat.i003", "发送旁路问题")}
+            title={tfNow("chat.i003", "发送旁路问题")}
+          >
             <ArrowUpIcon />
           </Button>
         )}
         {running ? (
           // while a run is in flight the send button becomes a stop button —
           // aborts just this session (the trigger queue keeps going).
-          <Button size="icon" variant="destructive" onClick={onStop} disabled={stopDisabled} title="停止本次运行">
+          <Button
+            size="icon"
+            variant="destructive"
+            onClick={onStop}
+            disabled={stopDisabled}
+            title={tfNow("chat.i004", "停止本次运行")}
+          >
             <Square className="size-3.5 fill-current" />
           </Button>
         ) : (
@@ -265,8 +279,8 @@ function Composer({
             size="icon"
             onClick={onSend}
             disabled={disabled || (!value.trim() && atts.length === 0)}
-            title="发送消息"
-            aria-label="发送消息"
+            title={tfNow("chat.i005", "发送消息")}
+            aria-label={tfNow("chat.i005", "发送消息")}
           >
             <ArrowUpIcon />
           </Button>
@@ -294,7 +308,9 @@ function LLMProfileRow({
   const [open, setOpen] = React.useState(false);
   const activeDefault = profiles.find((p) => p.is_default);
   const current = selected != null ? profiles.find((p) => Number(p.id) === selected) : null;
-  const label = current ? current.name : `默认${activeDefault ? `（${activeDefault.name}）` : ""}`;
+  const label = current
+    ? current.name
+    : tfNow("chat.i006", "默认{name}", { name: activeDefault ? `（${activeDefault.name}）` : "" });
 
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-1 px-1 pt-0.5 pb-1">
@@ -309,12 +325,14 @@ function LLMProfileRow({
             disabled={disabled}
             className="flex shrink-0 items-center gap-0.5 text-primary text-xs hover:underline disabled:pointer-events-none disabled:opacity-40"
           >
-            更换
+            {tfNow("chat.i049", "更换")}
             <ChevronDownIcon className="size-3" />
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 p-1">
-          <p className="px-2 py-1 font-medium text-[11px] text-muted-foreground">选择 LLM 配置</p>
+          <p className="px-2 py-1 font-medium text-[11px] text-muted-foreground">
+            {tfNow("chat.i007", "选择 LLM 配置")}
+          </p>
           {/* default option */}
           <button
             type="button"
@@ -327,7 +345,7 @@ function LLMProfileRow({
               selected == null && "bg-accent",
             )}
           >
-            <span className="text-sm">默认{activeDefault ? `（${activeDefault.name}）` : ""}</span>
+            <span className="text-sm">{tfNow("dashboard.defaultBadge", "默认")}{activeDefault ? `（${activeDefault.name}）` : ""}</span>
             {activeDefault && (
               <span className="text-[11px] text-muted-foreground">
                 {activeDefault.format} · {activeDefault.model}
@@ -373,6 +391,7 @@ function DraftChat({
   profiles: LLMProfile[];
   onStarted: (c: Conversation, pending?: { input?: string; attachments?: ChatAttachment[] }) => void;
 }) {
+  const { t, tf } = useT();
   const [agentKey, setAgentKey] = React.useState("");
   const [llmProfileId, setLlmProfileId] = React.useState<number | null>(null);
   const [input, setInput] = React.useState("");
@@ -395,7 +414,7 @@ function DraftChat({
       await api.sendConversationMessage(c.id, msg);
       onStarted(c);
     } catch (e) {
-      toast.error(`发送失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i008", "发送失败：{message}", { message: (e as Error).message }));
       setSending(false);
     }
   }
@@ -413,7 +432,7 @@ function DraftChat({
       const r = await api.chatUpload("session", `conv-${c.id}`, files);
       onStarted(c, { input, attachments: r.attachments });
     } catch (e) {
-      toast.error(`上传失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i009", "上传失败：{message}", { message: (e as Error).message }));
       setUploading(false);
     }
   }
@@ -421,7 +440,7 @@ function DraftChat({
   const agentPicker = (
     <Select value={agentKey} onValueChange={setAgentKey}>
       <SelectTrigger className="w-full sm:w-40">
-        <SelectValue placeholder="选择 Agent…" />
+        <SelectValue placeholder={t("chat.pickAgent")} />
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
@@ -429,10 +448,10 @@ function DraftChat({
             <SelectItem key={a.key} value={a.key}>
               <span className="flex items-center gap-2">
                 <Bot className="size-3.5" />
-                {a.name}
+                {displayBuiltinZh(a.name)}
                 {!a.builtin && (
                   <Badge variant="outline" className="px-1 py-0 text-[9px]">
-                    自定义
+                    {tfNow("ag.custom", "自定义")}
                   </Badge>
                 )}
               </span>
@@ -450,7 +469,9 @@ function DraftChat({
         <div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
           <Bot className="size-6 text-primary" />
         </div>
-        <div className="font-medium text-sm">开始和「{agent?.name ?? "Agent"}」对话</div>
+        <div className="font-medium text-sm">
+          {tf("chat.startWith", "开始和「{name}」对话", { name: agent?.name ?? "Agent" })}
+        </div>
         {agent?.description && <p className="max-w-md text-muted-foreground text-xs">{agent.description}</p>}
       </div>
 
@@ -459,7 +480,7 @@ function DraftChat({
         onChange={setInput}
         onSend={send}
         disabled={sending || uploading || !agentKey}
-        placeholder="输入消息，@ 引用记录，Enter 发送"
+        placeholder={t("chat.placeholder")}
         leftSlot={agentPicker}
         onPickFiles={pickFiles}
         uploading={uploading}
@@ -494,6 +515,7 @@ function ChatView({
   onTitleMaybeChanged: () => void;
   onConvUpdated: () => void;
 }) {
+  const { t, tf } = useT();
   const approvalFocus = useApprovalFocus({ conversationId: conv.id });
   const [messages, setMessages] = React.useState<Activity[]>([]);
   const [running, setRunning] = React.useState(false);
@@ -518,7 +540,7 @@ function ChatView({
       await api.updateConversationProfile(conv.id, id);
       onConvUpdated();
     } catch (e) {
-      toast.error(`切换 LLM 失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i010", "切换 LLM 失败：{message}", { message: (e as Error).message }));
     }
   }
 
@@ -607,14 +629,23 @@ function ChatView({
     };
   }, [running, conv.id, onTitleMaybeChanged]);
 
-  const loadFocusPage = React.useCallback((before: number) => api.conversationHistory(conv.id, before, HISTORY_PAGE), [conv.id]);
+  const loadFocusPage = React.useCallback(
+    (before: number) => api.conversationHistory(conv.id, before, HISTORY_PAGE),
+    [conv.id],
+  );
   const mergeFocusPage = React.useCallback((page: { items: Activity[]; hasMore: boolean }) => {
     setMessages((prev) => mergeActivities(page.items, prev));
     earliestRef.current = page.items[0]?.seq ?? earliestRef.current;
     hasMoreRef.current = page.hasMore;
     setHasMore(page.hasMore);
   }, []);
-  const focusHistory = useApprovalHistory(approvalFocus.state?.source, historyLoaded, messages, loadFocusPage, mergeFocusPage);
+  const focusHistory = useApprovalHistory(
+    approvalFocus.state?.source,
+    historyLoaded,
+    messages,
+    loadFocusPage,
+    mergeFocusPage,
+  );
 
   // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -716,7 +747,7 @@ function ChatView({
       const r = await api.chatUpload("session", `conv-${conv.id}`, files);
       setAttachments((prev) => [...prev, ...r.attachments]);
     } catch (e) {
-      toast.error(`上传失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i009", "上传失败：{message}", { message: (e as Error).message }));
     } finally {
       setUploading(false);
     }
@@ -736,7 +767,7 @@ function ChatView({
       // fetch avoids racing a separate post-send request against the poller.
       setRunning(true);
     } catch (e) {
-      toast.error(`发送失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i008", "发送失败：{message}", { message: (e as Error).message }));
       setInput(msg); // restore so the user doesn't lose their text
       setAttachments(atts); // and their attachments
     } finally {
@@ -753,7 +784,7 @@ function ChatView({
     try {
       await api.stopConversation(conv.id);
     } catch (e) {
-      toast.error(`停止失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i011", "停止失败：{message}", { message: (e as Error).message }));
     } finally {
       setStopping(false);
     }
@@ -768,7 +799,7 @@ function ChatView({
         <span className="hidden shrink-0 font-mono text-muted-foreground text-xs sm:inline">{conv.agent_key}</span>
         {agent && !agent.builtin && (
           <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
-            自定义
+            {tfNow("ag.custom", "自定义")}
           </Badge>
         )}
         {agent?.description && (
@@ -778,8 +809,8 @@ function ChatView({
         <SideQuestionButton side={side} />
         <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-muted-foreground text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
-            <span title="agent 循环轮次（模型调用次数）" className="tabular-nums">
-              {tokenTotal.turns} 轮
+            <span title={tfNow("chat.i012", "agent 循环轮次（模型调用次数）")} className="tabular-nums">
+              {tokenTotal.turns} {tfNow("chat.i050", "轮")}
             </span>
           )}
           {tokenTotal.any && (
@@ -797,14 +828,22 @@ function ChatView({
         <div className="min-w-0 max-w-full px-4 py-3" ref={contentRef}>
           {messages.length === 0 && !running ? (
             <div className="py-10 text-center text-muted-foreground text-sm">
-              开始和「{agent?.name ?? conv.agent_key}」对话
+              {tf("chat.startWith", "开始和「{name}」对话", { name: agent?.name ?? conv.agent_key })}
             </div>
           ) : (
             <>
               {hasMore && (
-                <div className="pb-2 text-center text-[11px] text-muted-foreground/70">向上滚动加载更早的消息…</div>
+                <div className="pb-2 text-center text-[11px] text-muted-foreground/70">
+                  {tfNow("chat.i013", "向上滚动加载更早的消息…")}
+                </div>
               )}
-              <Transcript activity={messages} live={running} chat fetchDetail={fetchDetail} focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined} />
+              <Transcript
+                activity={messages}
+                live={running}
+                chat
+                fetchDetail={fetchDetail}
+                focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+              />
             </>
           )}
         </div>
@@ -816,7 +855,7 @@ function ChatView({
         onSend={send}
         disabled={running || sending}
         allowBtw
-        placeholder={running ? "Agent 正在回复，可输入 /btw 提问…" : "输入消息，@ 引用记录，Enter 发送"}
+        placeholder={running ? t("chat.runningPlaceholder") : t("chat.placeholder")}
         running={running}
         onStop={stop}
         stopDisabled={stopping}
@@ -897,7 +936,7 @@ const ConversationItem = React.memo(function ConversationItem({
         <Checkbox
           checked={selectedForDelete}
           onCheckedChange={(checked) => onSelectedForDeleteChange(conv.id, checked === true)}
-          aria-label={`选择对话「${conv.title || "新对话"}」`}
+          aria-label={tfNow("chat.i014", "选择对话「{title}」", { title: conv.title || tfNow("chat.i015", "新对话") })}
           className="ml-1 shrink-0"
         />
       )}
@@ -924,16 +963,16 @@ const ConversationItem = React.memo(function ConversationItem({
           type="button"
           onClick={() => onSelect(conv.id)}
           onDoubleClick={() => onStartRename(conv)}
-          title="双击重命名"
+          title={tfNow("chat.i016", "双击重命名")}
           className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {pinned && <PinIcon className="size-3 shrink-0 text-primary" aria-label="已置顶" />}
-            <div className="truncate text-sm">{conv.title || "新对话"}</div>
+            {pinned && <PinIcon className="size-3 shrink-0 text-primary" aria-label={tfNow("chat.i017", "已置顶")} />}
+            <div className="truncate text-sm">{conv.title || tfNow("chat.i015", "新对话")}</div>
             {conv.running ? (
-              <Badge variant="secondary" className="shrink-0 gap-1" title="Agent 正在运行">
+              <Badge variant="secondary" className="shrink-0 gap-1" title={tfNow("chat.i018", "Agent 正在运行")}>
                 <Spinner className="size-3" aria-hidden="true" />
-                运行中
+                {tfNow("status.task.running", "运行中")}
               </Badge>
             ) : null}
           </div>
@@ -963,7 +1002,9 @@ const ConversationItem = React.memo(function ConversationItem({
             variant="ghost"
             size="icon-sm"
             className="shrink-0 text-muted-foreground"
-            aria-label={`管理对话「${conv.title || "新对话"}」`}
+            aria-label={tfNow("chat.i019", "管理对话「{title}」", {
+              title: conv.title || tfNow("chat.i015", "新对话"),
+            })}
           >
             <MoreHorizontalIcon />
           </Button>
@@ -972,18 +1013,18 @@ const ConversationItem = React.memo(function ConversationItem({
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => onStartRename(conv)}>
               <PencilIcon />
-              重命名
+              {tfNow("tasks.i416", "重命名")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onTogglePinned(conv)}>
               {pinned ? <PinOffIcon /> : <PinIcon />}
-              {pinned ? "取消置顶" : "置顶"}
+              {pinned ? tfNow("chat.i020", "取消置顶") : tfNow("chat.i021", "置顶")}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
               <Trash2Icon />
-              删除
+              {tfNow("common.delete", "删除")}
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
@@ -991,12 +1032,12 @@ const ConversationItem = React.memo(function ConversationItem({
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除对话「{conv.title || "新对话"}」？</AlertDialogTitle>
-            <AlertDialogDescription>此操作不可撤销。</AlertDialogDescription>
+            <AlertDialogTitle>{tfNow("chat.i051", "删除对话「")}{conv.title || tfNow("chat.i015", "新对话")}」？</AlertDialogTitle>
+            <AlertDialogDescription>{tfNow("chat.i022", "此操作不可撤销。")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => onDelete(conv.id)}>删除</AlertDialogAction>
+            <AlertDialogCancel>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onDelete(conv.id)}>{tfNow("common.delete", "删除")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1022,7 +1063,11 @@ function AgentGroupHeader({
       type="button"
       onClick={() => onToggle(group.key)}
       aria-expanded={!collapsed}
-      title={collapsed ? `展开「${group.name}」` : `收起「${group.name}」`}
+      title={
+        collapsed
+          ? tfNow("chat.i023", "展开「{name}」", { name: group.name })
+          : tfNow("chat.i024", "收起「{name}」", { name: group.name })
+      }
       className={cn(
         "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
         collapsed && hasActive ? "text-foreground" : "text-muted-foreground",
@@ -1032,10 +1077,13 @@ function AgentGroupHeader({
       <Bot className="size-3 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{group.name}</span>
       {collapsed && hasActive && (
-        <span className="size-1.5 shrink-0 rounded-full bg-primary" title="当前对话在此分组内" />
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" title={tfNow("chat.i025", "当前对话在此分组内")} />
       )}
       {group.runningCount > 0 && (
-        <Spinner className="size-3 shrink-0" aria-label={`${group.runningCount} 个对话运行中`} />
+        <Spinner
+          className="size-3 shrink-0"
+          aria-label={tfNow("chat.i026", "{runningcount} 个对话运行中", { runningcount: group.runningCount })}
+        />
       )}
       <span className="shrink-0 tabular-nums opacity-60">{group.conversations.length}</span>
     </button>
@@ -1043,6 +1091,7 @@ function AgentGroupHeader({
 }
 
 export default function ChatPage() {
+  const { t, tf } = useT();
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [convs, setConvs] = React.useState<Conversation[]>([]);
@@ -1050,15 +1099,18 @@ export default function ChatPage() {
   const [selectedId, setSelectedId] = React.useState<number | null>(null);
   const [sourceRequested, setSourceRequested] = React.useState(false);
   const [convsLoaded, setConvsLoaded] = React.useState(false);
-  const selectConversation = React.useCallback((id: number | null) => {
-    if (id !== selectedId) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("approval");
-      setSourceRequested(false);
-      window.history.replaceState(null, "", url);
-    }
-    setSelectedId(id);
-  }, [selectedId]);
+  const selectConversation = React.useCallback(
+    (id: number | null) => {
+      if (id !== selectedId) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("approval");
+        setSourceRequested(false);
+        window.history.replaceState(null, "", url);
+      }
+      setSelectedId(id);
+    },
+    [selectedId],
+  );
 
   const [renamingId, setRenamingId] = React.useState<number | null>(null);
   const [renameText, setRenameText] = React.useState("");
@@ -1085,7 +1137,10 @@ export default function ChatPage() {
     const seq = ++conversationListSeq.current;
     try {
       const items = await api.conversations();
-      if (seq === conversationListSeq.current) { setConvs(items); setConvsLoaded(true); }
+      if (seq === conversationListSeq.current) {
+        setConvs(items);
+        setConvsLoaded(true);
+      }
     } catch {
       // Preserve the selected transcript and list on a transient poll failure.
     }
@@ -1218,7 +1273,9 @@ export default function ChatPage() {
       .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   }, [convs, chatAgents, agentByKey, agentFilter]);
   const conversationCountLabel =
-    agentFilter === null ? `共 ${convs.length} 个` : `${filteredConversations.length} / ${convs.length} 个`;
+    agentFilter === null
+      ? tfNow("chat.i027", "共 {length} 个", { length: convs.length })
+      : tfNow("chat.i028", "{length} / {length2} 个", { length: filteredConversations.length, length2: convs.length });
 
   function changeAgentFilter(key: string | null) {
     setAgentFilter(key);
@@ -1269,7 +1326,7 @@ export default function ChatPage() {
         });
         void reloadConvs();
       } catch (e) {
-        toast.error(`删除失败：${(e as Error).message}`);
+        toast.error(tfNow("chat.i029", "删除失败：{message}", { message: (e as Error).message }));
       }
     },
     [reloadConvs],
@@ -1286,7 +1343,7 @@ export default function ChatPage() {
         const result = await api.deleteConversations(ids.slice(offset, offset + 100));
         for (const item of result.items) {
           if (item.ok) deleted.add(item.id);
-          else failed.push({ id: item.id, error: item.error ?? "对话不存在" });
+          else failed.push({ id: item.id, error: item.error ?? tfNow("chat.i030", "对话不存在") });
         }
       }
       if (deleted.has(selectedId ?? -1)) selectConversation(null);
@@ -1295,13 +1352,19 @@ export default function ChatPage() {
         for (const id of deleted) next.delete(id);
         return next;
       });
-      if (deleted.size > 0) toast.success(`已删除 ${deleted.size} 个对话`);
+      if (deleted.size > 0) toast.success(tfNow("chat.i031", "已删除 {size} 个对话", { size: deleted.size }));
       if (failed.length > 0) {
         const details = failed
           .slice(0, 3)
           .map((item) => `#${item.id}（${item.error}）`)
           .join("；");
-        toast.error(`${failed.length} 个对话删除失败：${details}${failed.length > 3 ? " 等" : ""}`);
+        toast.error(
+          tfNow("chat.i032", "{length} 个对话删除失败：{details}{length2}", {
+            length: failed.length,
+            details: details,
+            length2: failed.length > 3 ? tfNow("chat.i033", " 等") : "",
+          }),
+        );
       }
       setBulkDeleteOpen(false);
       // Fully successful → return to the clean list; keep selection mode on if
@@ -1309,7 +1372,7 @@ export default function ChatPage() {
       if (failed.length === 0) setSelectionMode(false);
       void reloadConvs();
     } catch (error) {
-      toast.error(`批量删除失败：${(error as Error).message}`);
+      toast.error(tfNow("chat.i034", "批量删除失败：{message}", { message: (error as Error).message }));
       void reloadConvs();
     } finally {
       setBulkDeleting(false);
@@ -1323,7 +1386,12 @@ export default function ChatPage() {
         await api.pinConversation(conversation.id, !pinned);
         void reloadConvs();
       } catch (e) {
-        toast.error(`${pinned ? "取消置顶" : "置顶"}失败：${(e as Error).message}`);
+        toast.error(
+          tfNow("chat.i035", "{pinned}失败：{message}", {
+            pinned: pinned ? tfNow("chat.i020", "取消置顶") : tfNow("chat.i021", "置顶"),
+            message: (e as Error).message,
+          }),
+        );
       }
     },
     [reloadConvs],
@@ -1342,7 +1410,7 @@ export default function ChatPage() {
         await api.renameConversation(id, title);
         void reloadConvs();
       } catch (e) {
-        toast.error(`重命名失败：${(e as Error).message}`);
+        toast.error(tfNow("chat.i036", "重命名失败：{message}", { message: (e as Error).message }));
       }
     },
     [reloadConvs],
@@ -1350,32 +1418,29 @@ export default function ChatPage() {
   const cancelRename = React.useCallback(() => setRenamingId(null), []);
 
   return (
-    <div
-      data-content-padding="false"
-      className="flex h-[calc(100svh-3rem)] min-w-0 flex-col overflow-hidden p-3 sm:p-4 md:h-[calc(100svh-4rem)] md:p-6"
-    >
+    <div data-content-padding="false" className="c-chat-page flex min-w-0 flex-col overflow-hidden p-3 sm:p-4 md:p-6">
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
         {/* left: conversation list */}
         <div className="flex flex-col overflow-hidden rounded-lg border bg-card">
           <div className="flex flex-col gap-2 border-b p-2">
             <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
-              <PlusIcon /> 新建对话
+              <PlusIcon /> {t("chat.new")}
             </Button>
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
               onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}
               disabled={bulkDeleting}
             >
-              <SelectTrigger size="sm" className="w-full min-w-0" aria-label="按 Agent 筛选对话">
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={tfNow("chat.i037", "按 Agent 筛选对话")}>
                 <Bot />
-                <SelectValue placeholder="全部 Agent" />
+                <SelectValue placeholder={t("chat.allAgents")} />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="all">全部 Agent</SelectItem>
+                  <SelectItem value="all">{t("chat.allAgents")}</SelectItem>
                   {agentFilterOptions.map((agent) => (
                     <SelectItem key={agent.key} value={`agent:${agent.key}`}>
-                      {agent.name}（{agent.count}）
+                      {displayBuiltinZh(agent.name)}（{agent.count}）
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -1387,11 +1452,15 @@ export default function ChatPage() {
                   <Checkbox
                     checked={conversationHeaderChecked}
                     onCheckedChange={(checked) => toggleAllConversations(checked === true)}
-                    aria-label="选择当前筛选的全部对话"
+                    aria-label={tfNow("chat.i038", "选择当前筛选的全部对话")}
                     disabled={filteredConversations.length === 0 || bulkDeleting}
                   />
                   <span className="min-w-0 flex-1 text-muted-foreground text-xs tabular-nums">
-                    {selectedConversationCount > 0 ? `已选 ${selectedConversationCount} 个` : conversationCountLabel}
+                    {selectedConversationCount > 0
+                      ? tfNow("chat.i039", "已选 {count} 个", {
+                          count: selectedConversationCount,
+                        })
+                      : conversationCountLabel}
                   </span>
                   {selectedConversationCount > 0 && (
                     <Button
@@ -1401,11 +1470,11 @@ export default function ChatPage() {
                       onClick={() => setBulkDeleteOpen(true)}
                     >
                       <Trash2Icon data-icon="inline-start" />
-                      删除
+                      {tfNow("common.delete", "删除")}
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={exitSelectionMode}>
-                    完成
+                    {tfNow("c2n.i006", "完成")}
                   </Button>
                 </div>
               ) : (
@@ -1421,7 +1490,7 @@ export default function ChatPage() {
                     disabled={filteredConversations.length === 0}
                   >
                     <ListChecksIcon data-icon="inline-start" />
-                    多选
+                    {tfNow("chat.i052", "多选")}
                   </Button>
                 </div>
               ))}
@@ -1434,7 +1503,7 @@ export default function ChatPage() {
             <div className="flex min-w-0 flex-col gap-0.5 p-2">
               {filteredConversations.length === 0 && (
                 <p className="px-2 py-6 text-center text-muted-foreground text-xs">
-                  {agentFilter === null ? "暂无对话" : "该 Agent 暂无对话"}
+                  {agentFilter === null ? tfNow("chat.i040", "暂无对话") : tfNow("chat.i041", "该 Agent 暂无对话")}
                 </p>
               )}
               {pinnedConversations.map((c) => (
@@ -1500,7 +1569,7 @@ export default function ChatPage() {
                   className="mt-1 w-full"
                   onClick={() => setVisibleConversationCount((count) => count + CONVERSATION_LIST_PAGE)}
                 >
-                  加载更多
+                  {tfNow("chat.i053", "加载更多")}
                 </Button>
               )}
             </div>
@@ -1521,7 +1590,7 @@ export default function ChatPage() {
             />
           ) : sourceRequested ? (
             <div role="status" className="p-6 text-muted-foreground text-sm">
-              {convsLoaded ? "对话已被删除" : "正在加载对应对话…"}
+              {convsLoaded ? tfNow("chat.i042", "对话已被删除") : tfNow("chat.i043", "正在加载对应对话…")}
             </div>
           ) : (
             <DraftChat
@@ -1549,11 +1618,13 @@ export default function ChatPage() {
       <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除选中的 {selectedConversationCount} 个对话？</AlertDialogTitle>
-            <AlertDialogDescription>对话消息和执行记录将一并删除，此操作不可撤销。</AlertDialogDescription>
+            <AlertDialogTitle>{tfNow("chat.i054", "删除选中的")} {selectedConversationCount} {tfNow("chat.i055", "个对话？")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {tfNow("chat.i044", "对话消息和执行记录将一并删除，此操作不可撤销。")}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={bulkDeleting}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={bulkDeleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={bulkDeleting || selectedConversationCount === 0}
@@ -1563,7 +1634,7 @@ export default function ChatPage() {
               }}
             >
               {bulkDeleting && <Loader2Icon data-icon="inline-start" className="animate-spin" />}
-              {bulkDeleting ? "删除中" : "确认删除"}
+              {bulkDeleting ? tfNow("chat.i045", "删除中") : tfNow("chat.i046", "确认删除")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

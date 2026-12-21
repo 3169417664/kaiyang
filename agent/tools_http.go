@@ -36,13 +36,39 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/3169417664/kaiyang/db"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/3169417664/kaiyang/honeyguard"
+	"github.com/3169417664/kaiyang/opsec"
 )
+
+// targetScopeError 在请求发出前做一次「是否落在 task_scope 内」的硬检查。
+// S0 起越界请求不发出：直接返回错误，而不是事后 scope_warning。
+// 任务没有 scope 行时视为未配置（不等于越界）放行；查询失败按越界拒绝。
+func (t *ToolSet) targetScopeError(rawURL string) string {
+	if t.as == nil || t.taskID == 0 {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	allowed, hasScope, err := t.as.ScopeAllowsHost(t.taskID, u.Hostname())
+	if err != nil {
+		t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "scope 读取失败，请求未发出")
+		return fmt.Sprintf("[scope_blocked] 无法校验目标 %s 是否在授权范围内（%v）：请求未发出。范围读取失败按范围外处理，请稍后重试，不要绕过。", u.Hostname(), err)
+	}
+	if !hasScope || allowed {
+		return ""
+	}
+	t.noteScopeViolation(db.ScopeViolationHTTP, u.Hostname(), 0, "不在本任务已批准范围，请求未发出")
+	return fmt.Sprintf("[scope_blocked] 目标 %s 不在本任务 scope 内：请求未发出。若确属目标，请先由运营者把该主机加入本任务范围，再重试。", u.Hostname())
+}
 
 // SetEgressProxy 注入出站代理（与 Bash 子进程的 HTTP_PROXY 同源）。
 // caCert 是记录代理的 CA 证书路径——加载后经 MITM 重签的 HTTPS 才能正常校验。
@@ -303,6 +329,7 @@ type httpOutcome struct {
 	ContentType string
 	Bytes       int64
 	Millis      int64
+	Attempts    int
 	Headers     map[string]string
 	BodySnippet string
 	BodyTrunc   bool
@@ -345,7 +372,11 @@ func (t *ToolSet) buildHTTPClient(jar http.CookieJar, follow, insecure bool, tim
 		}
 	}
 	tr.TLSClientConfig = tlsCfg
-	c := &http.Client{Transport: tr, Timeout: timeout}
+	// OPSEC 兜底：缺省头补齐平台浏览器身份（User-Agent/Accept-Language/Sec-CH-UA 等）——
+	// 显式传了 UA/头的调用方不受影响（transport 只填空缺）；validate_finding/payment
+	// 探针不再以 Go-http-client 指纹出站（内部版 v0.10.12 BrowserHeaders 移植）。
+	var rt http.RoundTripper = opsec.WrapBrowserHeaders(tr, opsec.DefaultUserAgent)
+	c := &http.Client{Transport: rt, Timeout: timeout}
 	if jar != nil {
 		c.Jar = jar
 	}
@@ -400,6 +431,24 @@ func looksTextual(ct string, head []byte) bool {
 }
 
 // doHTTP 执行一次请求并把响应体落到工作目录（超长时返回文件指针）。
+// retryableHTTPStatus 判定值得退避重试的瞬时限流/过载状态码（内部版 v0.12.0）。
+func retryableHTTPStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// retryAfter 解析 Retry-After 的秒数形式（HTTP-date 形式忽略，退回指数退避）。
+func retryAfter(v string) time.Duration {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
 func (t *ToolSet) doHTTP(ctx context.Context, a httpArgs, jar http.CookieJar) httpOutcome {
 	out := httpOutcome{}
 	u, err := url.Parse(strings.TrimSpace(a.URL))
@@ -497,7 +546,37 @@ func (t *ToolSet) doHTTP(ctx context.Context, a httpArgs, jar http.CookieJar) ht
 		req.SetBasicAuth(user, pass)
 	}
 	start := time.Now()
+	// 429/503/504 是有意义的瞬时限流/过载信号（内部版 v0.12.0 下放）：同一请求
+	// 退避后重试，比模型反复手动 curl 同一 URL 更省轮次，也不会把 WAF 的限速
+	// 当成「目标不可用」。只重试可重放的请求（strings.Reader 自动设置 GetBody）。
 	resp, err := client.Do(req)
+	out.Attempts = 1
+	replayable := req.GetBody != nil || req.Body == nil
+	for attempt := 1; err == nil && replayable && retryableHTTPStatus(resp.StatusCode) && attempt <= 2; attempt++ {
+		delay := time.Duration(attempt) * 800 * time.Millisecond
+		if ra := retryAfter(resp.Header.Get("Retry-After")); ra > 0 && ra <= 8*time.Second {
+			delay = ra
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+			resp = nil
+		case <-time.After(delay):
+		}
+		if err != nil || resp == nil {
+			break
+		}
+		next := req.Clone(ctx)
+		if req.GetBody != nil {
+			if b, gerr := req.GetBody(); gerr == nil {
+				next.Body = b
+			}
+		}
+		resp, err = client.Do(next)
+		out.Attempts++
+	}
 	out.Millis = time.Since(start).Milliseconds()
 	if err != nil {
 		out.Err = err
@@ -517,8 +596,14 @@ func (t *ToolSet) doHTTP(ctx context.Context, a httpArgs, jar http.CookieJar) ht
 		out.SetCookies = append(out.SetCookies, c.Name)
 	}
 	// 响应体：边读边落盘，避免大文件占内存；读完再决定是否内联片段。
-	dir := filepath.Join(t.runDir, "http")
-	_ = os.MkdirAll(dir, 0o755)
+	// 落盘位置在隔离目录（<runDir>/http/untrusted/，issue #118）：目标递回的
+	// 响应体是不可信工件——隔离目录里的文件默认不可执行（guard 层拦截从
+	// untrusted 执行/赋权/安装），读取/静态分析不受影响。
+	dir, derr := honeyguard.EnsureQuarantine(filepath.Join(t.runDir, "http"))
+	if derr != nil {
+		dir = filepath.Join(t.runDir, "http")
+		_ = os.MkdirAll(dir, 0o755)
+	}
 	f, ferr := os.CreateTemp(dir, "resp-*.bin")
 	var filePath string
 	var h = sha256.New()
@@ -528,6 +613,13 @@ func (t *ToolSet) doHTTP(ctx context.Context, a httpArgs, jar http.CookieJar) ht
 		filePath = f.Name()
 		n, _ = io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 64<<20))
 		_ = f.Close()
+		_ = honeyguard.WriteMeta(filePath, honeyguard.QuarantineMeta{
+			Source:      u.String(),
+			ContentType: resp.Header.Get("Content-Type"),
+			Bytes:       n,
+			SHA256:      hex.EncodeToString(h.Sum(nil)),
+			Note:        "http_request 目标响应体（隔离工件，默认不可执行）",
+		})
 	} else {
 		memBody, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		n = int64(len(memBody))
@@ -584,7 +676,8 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			"流量照常进流量查看器。\n"+
 			"会话：传 session=名字可复用任务级 cookie jar——先用 session_login 或 auth_request(session=…) 登录，"+
 			"后续 http_request(session=同名) 自动带登录态（多身份越权对照就用不同 session）。\n"+
-			"大响应：正文超过 max_body_chars 时只回片段，完整内容落盘并在 body_file 给出路径（可用 Bash grep/读取）。\n"+
+			"大响应：正文超过 max_body_chars 时只回片段，完整内容落盘并在 body_file 给出路径（可用 Bash grep/读取）。"+
+			"落盘文件在隔离目录(untrusted/)：目标递回内容默认不可执行，读取/静态分析不受影响。\n"+
 			"适合：接口探测、参数 fuzz、回显验证、改价/越权回读；批量探活仍用 http_probe。",
 		obj(map[string]any{
 			"url":              str("绝对 URL（http/https）"),
@@ -607,6 +700,10 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			}
 			if strings.TrimSpace(a.URL) == "" {
 				return actool.Errorf("url 必填"), nil
+			}
+			// S0：范围判定在发请求之前；越界直接拒绝，请求不会打到目标。
+			if msg := t.targetScopeError(a.URL); msg != "" {
+				return actool.Errorf(msg), nil
 			}
 			if t.dryRun && !isSafeHTTPMethod(a.Method) {
 				return actool.Errorf(fmt.Sprintf("dry-run 模式禁止状态变更请求（%s）；只允许 GET/HEAD/OPTIONS。需要登录会话时用 session_login（不受此限）。", strings.ToUpper(strings.TrimSpace(a.Method)))), nil
@@ -638,6 +735,8 @@ func (t *ToolSet) httpRequest() actool.CoreTool {
 			}
 			if out.BodyFile != "" {
 				res["body_file"] = out.BodyFile
+				res["body_quarantined"] = true
+				res["body_quarantine_note"] = "目标响应体已落隔离目录(untrusted/)：默认不可执行/安装，读取与静态分析不受影响；确需执行时复制出隔离区并经审批。"
 			}
 			if len(out.SetCookies) > 0 {
 				res["set_cookie_names"] = out.SetCookies
@@ -699,6 +798,10 @@ func (t *ToolSet) sessionLogin() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			if strings.TrimSpace(a.Session) == "" || (a.CredentialID <= 0 && strings.TrimSpace(a.URL) == "") {
 				return actool.Errorf("session 必填；使用显式登录时 url 必填（credential_id 会提供登录地址）"), nil
+			}
+			// S0：登录请求同样先判范围，越界不发送（也不去取凭据）。
+			if msg := t.targetScopeError(a.URL); msg != "" {
+				return actool.Errorf(msg), nil
 			}
 			jarPath := t.sessionJarPath(a.Session)
 			if jarPath == "" {

@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { tfNow } from "@/lib/i18n/now";
 import type { Activity, PlanReviewState } from "@/lib/types";
 
 // PlanReviewSheet is the task-level “规划纠偏” drawer: it shows the current plan
@@ -50,7 +51,7 @@ export function PlanReviewSheet({
         setRunning(r.running);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "规划纠偏会话加载失败");
+      toast.error(e instanceof Error ? e.message : tfNow("tasks.i337", "规划纠偏会话加载失败"));
     } finally {
       setLoading(false);
     }
@@ -89,7 +90,7 @@ export function PlanReviewSheet({
       setCursor(r.cursor);
       setRunning(true);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "发送失败");
+      toast.error(e instanceof Error ? e.message : tfNow("tasks.i338", "发送失败"));
     } finally {
       setSending(false);
     }
@@ -102,23 +103,25 @@ export function PlanReviewSheet({
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
         <SheetHeader className="border-b px-4 py-3">
           <SheetTitle className="flex items-center gap-2">
-            <BrainIcon className="size-4" /> 规划纠偏
+            <BrainIcon className="size-4" /> {tfNow("tasks.planReview", "规划纠偏")}
           </SheetTitle>
           <SheetDescription>
-            只调整现有计划：优先级 / 暂停恢复 / 纠偏终止 / 新方向提案。不会直接创建意图，规划者仍是唯一派发者。
+            {tfNow("tasks.i605", "只调整现有计划：优先级 / 暂停恢复 / 纠偏终止 / 新方向提案。不会直接创建意图，规划者仍是唯一派发者。")}
           </SheetDescription>
         </SheetHeader>
 
         {snap && (
           <div className="border-b px-4 py-3">
-            {snap.goal && <p className="mb-2 line-clamp-2 text-muted-foreground text-xs">目标：{snap.goal}</p>}
+            {snap.goal && <p className="mb-2 line-clamp-2 text-muted-foreground text-xs">{tfNow("tasks.i606", "目标：")}{snap.goal}</p>}
             <div className="flex flex-wrap gap-1.5">
               {snap.goals.map((g) => (
                 <Badge key={g.id} variant={g.state === "met" ? "default" : "secondary"} className="max-w-full truncate">
-                  {g.text || `目标 #${g.id}`} · {g.state}
+                  {g.text || tfNow("tasks.i339", "目标 #{id}", { id: g.id })} · {g.state}
                 </Badge>
               ))}
-              {snap.goals.length === 0 && <span className="text-muted-foreground text-xs">暂无目标</span>}
+              {snap.goals.length === 0 && (
+                <span className="text-muted-foreground text-xs">{tfNow("tasks.i340", "暂无目标")}</span>
+              )}
             </div>
             <div className="mt-2 flex flex-col gap-1">
               {snap.intents.slice(0, 8).map((it) => (
@@ -142,7 +145,11 @@ export function PlanReviewSheet({
                   </span>
                 </div>
               ))}
-              {snap.intents.length === 0 && <span className="text-muted-foreground text-xs">当前没有待领/运行中的意图</span>}
+              {snap.intents.length === 0 && (
+                <span className="text-muted-foreground text-xs">
+                  {tfNow("tasks.i341", "当前没有待领/运行中的意图")}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -151,7 +158,7 @@ export function PlanReviewSheet({
           <div className="flex flex-col gap-2 px-4 py-3">
             {loading && (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                <Spinner /> 正在加载规划态势…
+                <Spinner /> {tfNow("tasks.i607", "正在加载规划态势…")}
               </div>
             )}
             {items.map((it) => (
@@ -168,14 +175,14 @@ export function PlanReviewSheet({
                 <div className="mb-0.5 flex items-center gap-2 text-muted-foreground text-[11px]">
                   <span>{it.worker || it.kind}</span>
                   {it.tool && <span className="font-mono">{it.tool}</span>}
-                  {it.kind === "plan_change" && <Badge variant="outline">计划变更</Badge>}
+                  {it.kind === "plan_change" && <Badge variant="outline">{tfNow("tasks.i342", "计划变更")}</Badge>}
                 </div>
                 <div className="whitespace-pre-wrap break-words">{it.summary}</div>
               </div>
             ))}
             {running && (
               <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                <Loader2Icon className="size-3 animate-spin" /> 规划助手正在研判…
+                <Loader2Icon className="size-3 animate-spin" /> {tfNow("tasks.i608", "规划助手正在研判…")}
               </div>
             )}
           </div>
@@ -191,15 +198,20 @@ export function PlanReviewSheet({
                 void send();
               }
             }}
-            placeholder="例如：先停掉低价值方向，把权限提升优先级提到 9；另外补一条未授权访问 /api/admin 的方向"
+            placeholder={tfNow(
+              "tasks.i343",
+              "例如：先停掉低价值方向，把权限提升优先级提到 9；另外补一条未授权访问 /api/admin 的方向",
+            )}
             rows={3}
             className="resize-none"
           />
           <div className="mt-2 flex items-center justify-between">
-            <span className="text-muted-foreground text-xs">规划助手可读写本任务计划，但不会执行目标操作。</span>
+            <span className="text-muted-foreground text-xs">
+              {tfNow("tasks.i344", "规划助手可读写本任务计划，但不会执行目标操作。")}
+            </span>
             <Button size="sm" onClick={() => void send()} disabled={!text.trim() || sending || !convId}>
               {sending ? <Spinner data-icon="inline-start" /> : <SendIcon className="size-4" />}
-              发送
+              {tfNow("tasks.i609", "发送")}
             </Button>
           </div>
         </div>

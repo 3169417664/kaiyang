@@ -5,7 +5,17 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  BotIcon,
+  BrainIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -32,14 +42,15 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
+import { taskStatusLabel, taskStatusView } from "@/lib/status";
 import type { LLMProfile, Task } from "@/lib/types";
 
-import { PlanReviewSheet } from "./plan-review-sheet";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
 import { CoverageGraphTab } from "./_tabs/coverage-graph-tab";
@@ -53,22 +64,42 @@ import { ReviewPanel } from "./_tabs/review-panel";
 import { SessionsTab } from "./_tabs/sessions-tab";
 import { TrajectoryTab } from "./_tabs/trajectory-tab";
 import { TopologyTab } from "./_tabs/topology-tab";
+import { PlanReviewSheet } from "./plan-review-sheet";
 
 const TABS = [
-  { value: "sessions", label: "会话" },
-  { value: "trajectory", label: "轨迹" },
-  { value: "review", label: "审核" },
-  { value: "topology", label: "拓扑" },
-  { value: "overview", label: "总览" },
-  { value: "graph", label: "探索链路" },
-  { value: "broadcast", label: "播报板" },
-  { value: "findings", label: "发现" },
-  { value: "retests", label: "复测" },
-  { value: "assets", label: "测试资产" },
-  { value: "coverage", label: "资产覆盖图" },
-  { value: "intercept", label: "拦截审批" },
-  { value: "report", label: "报告" },
+  { value: "sessions", label: tfNow("c2n.sessions", "会话") },
+  { value: "trajectory", label: tfNow("tasks.tab.trajectory", "轨迹") },
+  { value: "review", label: tfNow("tasks.tab.review", "审核") },
+  { value: "topology", label: tfNow("tasks.tab.topology", "拓扑") },
+  { value: "overview", label: tfNow("nav.dashboard", "总览") },
+  { value: "graph", label: tfNow("tasks.i306", "探索链路") },
+  { value: "broadcast", label: tfNow("tasks.i307", "播报板") },
+  { value: "findings", label: tfNow("dashboard.findingsFeed", "发现") },
+  { value: "retests", label: tfNow("findings.retest", "复测") },
+  { value: "assets", label: tfNow("tasks.i023", "测试资产") },
+  { value: "coverage", label: tfNow("tasks.i308", "资产覆盖图") },
+  { value: "intercept", label: tfNow("nav.approvals", "拦截审批") },
+  { value: "report", label: tfNow("tasks.i309", "报告") },
 ];
+
+// 10 个平铺 Tab 对首次使用者是认知负担；收敛成 3 个一级组，二级仍保留原 Tab。
+const TAB_GROUPS: { key: string; label: string; tabs: string[] }[] = [
+  {
+    key: "ops",
+    label: tfNow("tasks.i310", "作战台"),
+    tabs: ["sessions", "trajectory", "broadcast", "review", "intercept"],
+  },
+  {
+    key: "situation",
+    label: tfNow("nav.domain.situation", "态势"),
+    tabs: ["overview", "graph", "coverage", "assets", "topology"],
+  },
+  { key: "output", label: tfNow("tasks.i039", "产出"), tabs: ["findings", "retests", "report"] },
+];
+
+function groupForTab(tab: string): string {
+  return TAB_GROUPS.find((g) => g.tabs.includes(tab))?.key ?? "ops";
+}
 
 function taskProfileIDs(task: Task): string[] {
   if (task.llm_profile_ids && task.llm_profile_ids.length > 0) {
@@ -99,18 +130,25 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   if (task.active_llm_profile_id) activeID = String(task.active_llm_profile_id);
   const activeProfile = profiles.find((profile) => profile.id === activeID);
   const currentLabel = exhausted
-    ? "配置链已耗尽"
-    : (activeProfile?.name ?? (activeID ? `配置 #${activeID}` : "跟随默认配置"));
+    ? tfNow("tasks.i311", "配置链已耗尽")
+    : (activeProfile?.name ??
+      (activeID
+        ? tfNow("tasks.i312", "配置 #{activeid}", { activeid: activeID })
+        : tfNow("tasks.i313", "跟随默认配置")));
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
-  const currentTitle = [currentLabel, activeProfile?.model, backupCount > 0 ? `${backupCount} 个备用` : ""]
+  const currentTitle = [
+    currentLabel,
+    activeProfile?.model,
+    backupCount > 0 ? tfNow("tasks.i314", "{backupcount} 个备用", { backupcount: backupCount }) : "",
+  ]
     .filter(Boolean)
     .join(" · ");
-  let editorDescription = "调整顺序或当前配置后，将从下一次 LLM 调用开始生效。";
-  if (terminal) editorDescription = "任务已结束，改动只影响后续的主 Agent 对话。";
-  let saveLabel = "保存";
-  if (exhausted) saveLabel = "保存并重置";
-  if (saving) saveLabel = "保存中";
+  let editorDescription = tfNow("tasks.i315", "调整顺序或当前配置后，将从下一次 LLM 调用开始生效。");
+  if (terminal) editorDescription = tfNow("tasks.i316", "任务已结束，改动只影响后续的主 Agent 对话。");
+  let saveLabel = tfNow("common.save", "保存");
+  if (exhausted) saveLabel = tfNow("tasks.i317", "保存并重置");
+  if (saving) saveLabel = tfNow("tasks.i318", "保存中");
 
   const syncDraft = React.useCallback(() => {
     const next = taskProfileIDs(task);
@@ -141,14 +179,16 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
       } else {
         toast.success(
           result.reopened_intents > 0
-            ? `LLM 配置已更新，并恢复 ${result.reopened_intents} 条额度阻塞意图`
-            : "LLM 配置已更新",
+            ? tfNow("tasks.i319", "LLM 配置已更新，并恢复 {reopenedIntents} 条额度阻塞意图", {
+                reopenedIntents: result.reopened_intents,
+              })
+            : tfNow("tasks.i320", "LLM 配置已更新"),
         );
       }
       setOpen(false);
       onUpdated();
     } catch (error) {
-      toast.error(`更新失败：${(error as Error).message}`);
+      toast.error(tfNow("findings.i028", "更新失败：{message}", { message: (error as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -160,7 +200,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         <Button
           size="sm"
           variant={exhausted ? "destructive" : "outline"}
-          aria-label="查看或切换任务 LLM 配置"
+          aria-label={tfNow("tasks.i321", "查看或切换任务 LLM 配置")}
           title={currentTitle}
         >
           <BrainIcon data-icon="inline-start" />
@@ -170,16 +210,17 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
       </PopoverTrigger>
       <PopoverContent ref={popoverContentRef} align="start" className="w-[min(28rem,calc(100vw-2rem))] gap-4 p-4">
         <PopoverHeader>
-          <PopoverTitle>任务 LLM 配置链</PopoverTitle>
+          <PopoverTitle>{tfNow("tasks.i322", "任务 LLM 配置链")}</PopoverTitle>
           <PopoverDescription>{editorDescription}</PopoverDescription>
         </PopoverHeader>
 
         {exhausted && (
           <Alert variant="destructive">
             <CircleAlertIcon />
-            <AlertTitle>配置链额度已耗尽</AlertTitle>
+            <AlertTitle>{tfNow("tasks.i323", "配置链额度已耗尽")}</AlertTitle>
             <AlertDescription>
-              {task.llm_failover_reason ?? "所有已选配置均被判定为额度不足。保存配置链可重置故障状态。"}
+              {task.llm_failover_reason ??
+                tfNow("tasks.i324", "所有已选配置均被判定为额度不足。保存配置链可重置故障状态。")}
             </AlertDescription>
           </Alert>
         )}
@@ -197,7 +238,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
 
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>
-            关闭
+            {tfNow("common.close", "关闭")}
           </Button>
           <Button type="button" size="sm" onClick={save} disabled={saving}>
             {saving && <Spinner data-icon="inline-start" />}
@@ -211,12 +252,22 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
 
 function TaskDetailInner() {
   const router = useRouter();
+  const { t, tf } = useT();
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   const [task, setTask] = React.useState<Task | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState(searchParams.get("tab") || "sessions");
+  const activeGroup = groupForTab(tab);
+  const changeTab = (next: string) => {
+    setTab(next);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", next);
+      window.history.replaceState({}, "", url);
+    }
+  };
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   // 待审意图数：审核开启时 worker 领不到活，没有这个徽标就像「任务卡住了」。
   const [reviewPendingCount, setReviewPendingCount] = React.useState(0);
@@ -248,7 +299,7 @@ function TaskDetailInner() {
   const [taskMissing, setTaskMissing] = React.useState(false);
 
   React.useEffect(() => {
-    if (taskMissing) return;
+    if (taskMissing || !id) return;
     let alive = true;
     const load = () => {
       api
@@ -295,9 +346,12 @@ function TaskDetailInner() {
   const taskLoadInFlight = React.useRef<string | null>(null);
   const load = React.useCallback(() => {
     if (taskLoadInFlight.current === id) return;
-    // 任务已确认不存在 → 不再拉。taskMissing 进依赖后，这个 useCallback 会重建，
+    // 任务已确认不存在（或无 id）→ 不再拉。taskMissing 进依赖后，这个 useCallback 会重建，
     // 上面的 effect 也会随之重建（用的是新的 load），轮询就此停下。
-    if (taskMissing) return;
+    if (taskMissing || !id) {
+      setLoaded(true);
+      return;
+    }
     taskLoadInFlight.current = id;
     Promise.all([api.task(id), api.stats(id).catch(() => null)])
       .then(([task, s]) => {
@@ -351,9 +405,15 @@ function TaskDetailInner() {
       const r = await api.setTaskAutopilot(task.id, next, next);
       setAutopilot(next);
       if (r.resumed) setPaused(false);
-      toast.success(next ? (r.resumed ? "已开启自主推进并恢复任务" : "已开启自主推进") : "已关闭自主推进");
+      toast.success(
+        next
+          ? r.resumed
+            ? tfNow("tasks.i325", "已开启自主推进并恢复任务")
+            : tfNow("tasks.i326", "已开启自主推进")
+          : tfNow("tasks.i327", "已关闭自主推进"),
+      );
     } catch (e) {
-      toast.error(`操作失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i328", "操作失败：{message}", { message: (e as Error).message }));
     } finally {
       setTogglingAutopilot(false);
     }
@@ -384,9 +444,9 @@ function TaskDetailInner() {
     try {
       await api.controlTask(id, next ? "pause" : "resume");
       setPaused(next);
-      toast.success(next ? "已暂停探索" : "已恢复探索");
+      toast.success(next ? tfNow("tasks.i329", "已暂停探索") : tfNow("tasks.i330", "已恢复探索"));
     } catch (e) {
-      toast.error(`操作失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i328", "操作失败：{message}", { message: (e as Error).message }));
     }
   }
 
@@ -395,10 +455,10 @@ function TaskDetailInner() {
     setArchiving(true);
     try {
       await api.archiveTask(task.id);
-      toast.success("任务已加入归档队列");
+      toast.success(tfNow("tasks.i331", "任务已加入归档队列"));
       router.push("/function/tasks");
     } catch (error) {
-      toast.error(`归档失败：${(error as Error).message}`);
+      toast.error(tfNow("tasks.i332", "归档失败：{message}", { message: (error as Error).message }));
       setArchiving(false);
     }
   }
@@ -406,11 +466,15 @@ function TaskDetailInner() {
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">{loaded ? `任务 ${id} 已被删除、归档或不存在` : "加载中…"}</p>
+        <p className="text-muted-foreground">
+          {loaded
+            ? tfNow("tasks.i336", "任务 {id} 已被删除、归档或不存在", { id: id })
+            : tfNow("common.loading", "加载中…")}
+        </p>
         {loaded && (
           <Button asChild variant="outline">
             <Link href="/function/tasks">
-              <ArrowLeftIcon /> 返回任务列表
+              <ArrowLeftIcon /> {tfNow("tasks.i601", "返回任务列表")}
             </Link>
           </Button>
         )}
@@ -422,29 +486,33 @@ function TaskDetailInner() {
   const terminal = ["done", "failed", "timeout"].includes(task.status);
   const archiveLifecycleEligible = terminal || paused || task.status === "paused";
   const canArchive = archiveLifecycleEligible && !task.archive_blocked_by_task_id;
-  let archiveDisabledReason = task.queued ? "排队中的任务必须先暂停" : "运行中的任务必须先暂停";
+  let archiveDisabledReason = task.queued
+    ? tf("tasks.archiveQueuedReason", "排队中的任务必须先暂停")
+    : tf("tasks.archiveRunningReason", "运行中的任务必须先暂停");
   if (archiveLifecycleEligible && task.archive_blocked_by_task_id) {
-    archiveDisabledReason = `任务被未归档任务 #${task.archive_blocked_by_task_id} 直接继承，请先归档依赖任务`;
+    archiveDisabledReason = tf("tasks.archiveInheritedReason", "任务被未归档任务 #{id} 直接继承，请先归档依赖任务", {
+      id: task.archive_blocked_by_task_id,
+    });
   }
   const engineMode = paused ? "paused" : (task.engine_mode ?? "idle");
   let controlVariant: "default" | "secondary" | "outline" = "outline";
   let controlIcon = <PauseIcon data-icon="inline-start" />;
-  let controlLabel = "暂停";
+  let controlLabel = t("tasks.control.pause");
   if (terminal) {
     controlVariant = "secondary";
     controlIcon = <CheckIcon data-icon="inline-start" />;
-    controlLabel = completed ? "已完成" : "已结束";
+    controlLabel = completed ? t("status.task.done") : tf("tasks.ended", "已结束");
   } else if (paused) {
     controlVariant = "default";
     controlIcon = <PlayIcon data-icon="inline-start" />;
-    controlLabel = "恢复";
+    controlLabel = t("tasks.control.resume");
   }
   const archiveTrigger = (
     <Button
       size="icon-sm"
       variant="ghost"
       disabled={!canArchive || archiving}
-      aria-label={canArchive ? "归档任务" : archiveDisabledReason}
+      aria-label={canArchive ? t("tasks.archive") : archiveDisabledReason}
     >
       {archiving ? <Spinner /> : <ArchiveIcon />}
     </Button>
@@ -453,72 +521,85 @@ function TaskDetailInner() {
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
-      <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-2">
-          <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/tasks">
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
-          <h1 className="min-w-0 flex-1 truncate font-semibold text-sm" title={task.name || task.description}>
-            {task.name || task.description}
-          </h1>
-          <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground text-xs sm:inline">
-            {task.id}
-          </code>
+      <header className="sticky top-(--statusbar-h) z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
+        <div className="c-detail-toolbar flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
+            <Button asChild variant="ghost" size="icon" className="size-7">
+              <Link href="/function/tasks">
+                <ArrowLeftIcon />
+              </Link>
+            </Button>
+            <h1 className="min-w-0 flex-1 truncate font-semibold text-sm" title={task.name || task.description}>
+              {task.name || task.description}
+            </h1>
+            <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground text-xs sm:inline">
+              {task.id}
+            </code>
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <StatusBadge domain="task" value={taskStatusView(task)} dot />
+              {!terminal && !paused && engineMode === "stalled" && <StatusBadge domain="engine" value="stalled" dot />}
+            </span>
+          </div>
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <span className="hidden sm:inline-flex">
             <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           </span>
           <span className="hidden sm:inline-flex">
-            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-          </span>
-          <span className="hidden sm:inline-flex">{canArchive ? (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>归档任务 #{task.id}？</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    任务图谱、关联记录、独占资产与流量、工作文件和 LLM
-                    历史将压缩到冷存储。归档完成后可在任务列表的“已归档”页还原。
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>取消</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void archiveTask()}>确认归档</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">{archiveTrigger}</span>
-              </TooltipTrigger>
-              <TooltipContent>{archiveDisabledReason}</TooltipContent>
-            </Tooltip>
-          )}
+            {canArchive ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{tf("tasks.archiveTitle", "归档任务 #{id}？", { id: task.id })}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {tf(
+                        "tasks.archiveBody",
+                        "任务图谱、关联记录、独占资产与流量、工作文件和 LLM 历史将压缩到冷存储。归档完成后可在任务列表的“已归档”页还原。",
+                      )}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void archiveTask()}>
+                      {tf("tasks.archiveConfirm", "确认归档")}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">{archiveTrigger}</span>
+                </TooltipTrigger>
+                <TooltipContent>{archiveDisabledReason}</TooltipContent>
+              </Tooltip>
+            )}
           </span>
           <Button
             size="sm"
             variant={autopilot ? "default" : "outline"}
             onClick={toggleAutopilot}
             disabled={terminal || togglingAutopilot}
-            title="自主推进：停滞自动重规划、目标未达成不收尾、deadline 自动延长（审批门照常生效）"
+            title={tf(
+              "tasks.autopilotTip",
+              "自主推进：停滞自动重规划、目标未达成不收尾、deadline 自动延长（审批门照常生效）",
+            )}
           >
             <BotIcon className="size-4" />
-            {autopilot ? "自主推进中" : "自主推进"}
+            {autopilot ? tf("tasks.autopilotOn", "自主推进中") : tf("tasks.autopilot", "自主推进")}
           </Button>
           <Button
             size="sm"
             variant="outline"
             onClick={() => setPlanReviewOpen(true)}
             disabled={terminal}
-            title="规划纠偏：调整优先级、暂停/恢复待领意图、纠偏或终止运行中意图，并把新方向作为提案交给规划者"
+            title={tf(
+              "tasks.planReviewTip",
+              "规划纠偏：调整优先级、暂停/恢复待领意图、纠偏或终止运行中意图，并把新方向作为提案交给规划者",
+            )}
           >
             <BrainIcon className="size-4" />
-            规划纠偏
+            {tf("tasks.planReview", "规划纠偏")}
           </Button>
           <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
             {controlIcon}
@@ -532,45 +613,57 @@ function TaskDetailInner() {
                   size="sm"
                   variant="outline"
                   disabled={restarting}
-                  aria-label={`重新启动超时任务 #${task.id}`}
-                  title="重新启动：超时预算重置后继续探索，图谱与发现保留"
+                  aria-label={tf("tasks.restartTimeoutAria", "重新启动超时任务 #{id}", { id: task.id })}
+                  title={tf("tasks.restartTip", "重新启动：超时预算重置后继续探索，图谱与发现保留")}
                 >
                   <RotateCcwIcon data-icon="inline-start" />
-                  重新启动
+                  {t("tasks.restart")}
                 </Button>
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>重新启动超时任务 #{task.id}？</AlertDialogTitle>
+                  <AlertDialogTitle>{tfNow("tasks.i602", "重新启动超时任务 #")}{task.id}？</AlertDialogTitle>
                   <AlertDialogDescription className="[overflow-wrap:anywhere]">
-                    任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。
-                    探索图谱、事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。
+                    {tfNow("tasks.i603", "任务将从超时状态复位为运行中并重新开始探索：超时预算重新计时，残留的进行中意图会被重置为待领。探索图谱、事实、漏洞与资产全部保留，重启原因与旧的超时预算会记入任务描述。")}
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel disabled={restarting}>取消</AlertDialogCancel>
+                  <AlertDialogCancel disabled={restarting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
                   <AlertDialogAction disabled={restarting} onClick={() => void restartTask()}>
                     {restarting && <Spinner data-icon="inline-start" />}
-                    确认重启
+                    {tfNow("tasks.i604", "确认重启")}
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
           )}
         </div>
-        {/* 手机端第二行：状态/模型/归档（桌面在首行） */}
+        {/* 手机端第二行：引擎/模型/归档（任务状态已在标题行） */}
         <div className="flex flex-wrap items-center gap-2 sm:hidden">
-          <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+          {!terminal && !paused && engineMode === "stalled" && <StatusBadge domain="engine" value="stalled" dot />}
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           <span className="inline-flex">{archiveTrigger}</span>
         </div>
         <p className="line-clamp-2 text-muted-foreground text-xs sm:truncate">{task.goal}</p>
-        {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,#000_88%,transparent)]">
-          <TabsList variant="default" className="min-w-max">
-            {TABS.map((t) => (
+        {/* 一级分组：作战台 / 态势 / 产出；二级保留原 10 个 Tab */}
+        <div className="flex flex-wrap items-center gap-1">
+          {TAB_GROUPS.map((g) => (
+            <Button
+              key={g.key}
+              size="sm"
+              variant={activeGroup === g.key ? "secondary" : "ghost"}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => changeTab(g.tabs[0])}
+            >
+              {tf(`tasks.group.${g.key}`, g.label)}
+            </Button>
+          ))}
+        </div>
+        <div className="min-w-0">
+          <TabsList variant="default" className="flex-wrap">
+            {TABS.filter((t) => TAB_GROUPS.find((g) => g.key === activeGroup)?.tabs.includes(t.value)).map((t) => (
               <TabsTrigger key={t.value} value={t.value}>
-                {t.label}
+                {tf(`tasks.tab.${t.value}`, t.label)}
                 {t.value === "review" && reviewPendingCount > 0 && (
                   <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-sky-500 px-1 font-semibold text-[10px] text-white leading-none">
                     {reviewPendingCount > 99 ? "99+" : reviewPendingCount}

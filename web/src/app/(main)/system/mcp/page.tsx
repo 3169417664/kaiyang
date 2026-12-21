@@ -1,24 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { toast } from "sonner";
-import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
+import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,9 +15,20 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { MCPPreset, MCPServer, MCPTool, Agent } from "@/lib/types";
+import { useT } from "@/lib/i18n/i18n-provider";
+import { tfNow } from "@/lib/i18n/now";
+import type { Agent, MCPServer, MCPTool } from "@/lib/types";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -53,8 +50,198 @@ const emptyForm: FormState = {
   insecure: false,
 };
 
-// 常用 MCP 预设由后端 GET /api/mcp/presets 提供（单一事实源）：只收录公开
-// 可用的官方/主流实现；预设只是表单模板，不落库、不自动启用、不覆盖已有配置。
+// 常用 MCP 预设目录（v0.4.56）：一键填充表单，不用手记包名与启动参数。
+// 只收录公开可用的官方/主流实现；依赖缺失时对话框里会提示（如 uvx 需先装 uv）。
+type MCPPreset = {
+  name: string;
+  title: string;
+  description: string;
+  transport: Transport;
+  command?: string;
+  args?: string;
+  url?: string;
+  requires?: string; // 运行前提提示
+  env?: string; // 预填的环境变量/请求头模板（每行 KEY=VALUE，用户补值即可用）
+  tools?: string[]; // 官方 server 的工具清单（连接后以实际发现为准）
+};
+
+const mcpPresets: MCPPreset[] = [
+  {
+    name: "playwright",
+    title: tfNow("mcp.preset.playwright.title", "Playwright 浏览器"),
+    description: tfNow("mcp.preset.playwright.desc", "浏览器自动化：真实渲染页面、截图、读取 DOM、填表单。"),
+    transport: "stdio",
+    command: "npx",
+    args: "@playwright/mcp@latest --headless --no-sandbox",
+    requires: tfNow("mcp.preset.playwright.requires", "镜像已内置；裸机需 node ≥ 20"),
+  },
+  {
+    name: "chrome-devtools",
+    title: "Chrome DevTools",
+    description: tfNow(
+      "mcp.preset.chrome-devtools.desc",
+      "Chrome 原生调试协议：性能追踪、网络请求、控制台与 DOM 检查。",
+    ),
+    transport: "stdio",
+    command: "npx",
+    args: "chrome-devtools-mcp@latest --headless",
+    requires: tfNow("mcp.preset.chrome-devtools.requires", "需本机 Chrome/Chromium"),
+  },
+  {
+    name: "burp",
+    title: "Burp Suite MCP",
+    description: tfNow("mcp.preset.burp.desc", "接 Burp 的代理历史与扫描能力（官方 MCP 扩展）。"),
+    transport: "sse",
+    url: "http://127.0.0.1:9876/sse",
+    requires: tfNow("mcp.preset.burp.requires", "需 Burp 安装 MCP 扩展并开启 9876 端口"),
+  },
+  {
+    name: "fetch",
+    title: tfNow("mcp.preset.fetch.title", "Fetch 网页抓取"),
+    description: tfNow("mcp.preset.fetch.desc", "抓取网页并把正文转成 Markdown 供分析（外部资料、文档）。"),
+    transport: "stdio",
+    command: "uvx",
+    args: "mcp-server-fetch",
+    requires: tfNow("mcp.preset.fetch.requires", "需 uv（pip install uv）"),
+  },
+  {
+    name: "sequential-thinking",
+    title: "Sequential Thinking",
+    description: tfNow("mcp.preset.sequential-thinking.desc", "分步推理草稿板：把复杂问题拆成可回退的思考链。"),
+    transport: "stdio",
+    command: "npx",
+    args: "@modelcontextprotocol/server-sequential-thinking",
+    requires: tfNow("mcp.preset.sequential-thinking.requires", "需 node ≥ 18"),
+  },
+  {
+    name: "memory",
+    title: tfNow("mcp.preset.memory.title", "Memory 知识库"),
+    description: tfNow("mcp.i001", "跨会话持久化的实体/关系记忆（本地 JSON）。"),
+    transport: "stdio",
+    command: "npx",
+    args: "@modelcontextprotocol/server-memory",
+    requires: tfNow("mcp.preset.sequential-thinking.requires", "需 node ≥ 18"),
+  },
+  {
+    name: "filesystem",
+    title: tfNow("mcp.preset.filesystem.title", "Filesystem 文件访问"),
+    description: tfNow("mcp.preset.filesystem.desc", "读写指定目录下的文件（默认限定任务数据目录）。"),
+    transport: "stdio",
+    command: "npx",
+    args: "@modelcontextprotocol/server-filesystem /opt/pojun/data",
+    requires: tfNow("mcp.preset.filesystem.requires", "需 node ≥ 18；路径按需修改"),
+  },
+  {
+    name: "hexstrike",
+    title: tfNow("mcp.preset.hexstrike.title", "HexStrike 工具桥"),
+    description: tfNow(
+      "mcp.preset.hexstrike.desc",
+      "桥接 150+ 安全工具（nmap/sqlmap/metasploit/nuclei/ghidra…），AI 统一调度。",
+    ),
+    transport: "stdio",
+    command: "python3",
+    args: "mcp-servers/hexstrike-ai/hexstrike_mcp.py --server http://127.0.0.1:5000",
+    requires: tfNow(
+      "mcp.preset.hexstrike.requires",
+      "先把 hexstrike-ai 克隆到 mcp-servers/ 并启动 hexstrike_server.py（:5000）",
+    ),
+  },
+  {
+    name: "fofa",
+    title: tfNow("mcp.preset.fofa.title", "FOFA 资产测绘"),
+    description: tfNow("mcp.i002", "按域名/证书/端口/指纹搜资产（内置 one-fox 通道与多账号轮换）。"),
+    transport: "stdio",
+    command: "uv",
+    args: "--directory mcp-servers/fofa run python fofa.py",
+    requires: tfNow(
+      "mcp.i003",
+      "需 uv（--with-tools 已装）；编辑时可填端点 URL（中转站）与 Keys（每行一个，轮换），或环境变量 FOFA_EMAIL/FOFA_KEY",
+    ),
+  },
+  // 以下三个为资产测绘/空间引擎的官方 MCP（issue #103）：
+  // - Quake / Censys 是官方托管（Streamable HTTP），env 即认证请求头；
+  // - ZoomEye 是官方 PyPI 包（zoomeye-ai/mcp_zoomeye），uvx 直接拉起。
+  // 均只填 Key 即可用；预设只是表单模板，保存前不落库，不会覆盖用户已有配置。
+  {
+    name: "quake",
+    title: tfNow("mcp.preset.quake.title", "Quake 资产测绘"),
+    description: tfNow(
+      "mcp.preset.quake.desc",
+      "360 Quake 官方 MCP：按 DSL 搜 IP/端口/域名/服务资产，聚合统计、企业与单位资产查询、扫描任务历史。",
+    ),
+    transport: "http",
+    url: "https://quake.360.net/mcp/",
+    requires: tfNow("mcp.i004", "请求头填 X-QuakeToken=<个人中心 API Token>；按平台积分计费"),
+    env: "X-QuakeToken=",
+    tools: [
+      "quake_service_data",
+      "quake_service_aggregation",
+      "compound_expand",
+      "compound_expand_status",
+      "compound_expand_result",
+      "scan_task_history",
+      "runtime_scan_result",
+      "scan_target",
+      "quake_company_asset_search",
+      "quake_company_asset_aggregation",
+      "quake_company_unit_search",
+      "quake_company_unit_aggregation",
+      "quake_company_business_info_search",
+    ],
+  },
+  {
+    name: "censys",
+    title: tfNow("mcp.preset.censys.title", "Censys 资产测绘"),
+    description: tfNow(
+      "mcp.preset.censys.desc",
+      "Censys 官方托管 MCP：自然语言转 CenQL 搜互联网资产、主机暴露面分析、CVE 影响排查与查询语法辅助。",
+    ),
+    transport: "http",
+    url: "https://mcp.platform.censys.io/platform/mcp/",
+    requires: tfNow(
+      "mcp.i005",
+      "请求头填 Authorization=Bearer <个人访问令牌> 与 X-Organization-ID=<组织ID>；该 server 列工具也要认证，填好后点「刷新」",
+    ),
+    env: "Authorization=Bearer \nX-Organization-ID=",
+    tools: [
+      "investigate_host",
+      "discover_attack_surface",
+      "retrieve_cve_details",
+      "investigate_cve",
+      "validate_censys_query",
+      "generate_query",
+      "generate_and_search_query",
+      "search_field_help",
+      "get_query_examples",
+      "list_available_data_definition_groups",
+      "list_available_data_definitions",
+      "get_data_definition",
+    ],
+  },
+  {
+    name: "zoomeye",
+    title: tfNow("mcp.preset.zoomeye.title", "ZoomEye 资产测绘"),
+    description: tfNow(
+      "mcp.preset.zoomeye.desc",
+      "知道创宇 ZoomEye 官方 MCP：按 dork 搜主机/Web 资产（IPv4/IPv6/网站），附漏洞库按编号或关键词查询。",
+    ),
+    transport: "stdio",
+    command: "uvx",
+    args: "mcp-server-zoomeye",
+    requires: tfNow("mcp.i006", "需 uv（--with-tools 已装，首次 uvx 自动拉包）；环境变量填 ZOOMEYE_API_KEY"),
+    env: "ZOOMEYE_API_KEY=",
+    tools: ["zoomeye_search", "zoomeye_vuldb_by_id", "zoomeye_vuldb_by_keyword"],
+  },
+  {
+    name: "context7",
+    title: tfNow("mcp.preset.context7.title", "Context7 文档检索"),
+    description: tfNow("mcp.preset.context7.desc", "按库名检索最新官方文档与用法（写 PoC 时查 API）。"),
+    transport: "stdio",
+    command: "npx",
+    args: "@upstash/context7-mcp",
+    requires: tfNow("mcp.preset.context7.requires", "需 node ≥ 18；高频使用可在环境变量填 API_KEY"),
+  },
+];
 
 // 旧库/未检查的服可能只有 mcp_tools_cache 没有 tool_count，两者取大值。
 function mcpToolCount(server: MCPServer): number {
@@ -65,63 +252,32 @@ function mcpToolCount(server: MCPServer): number {
 // 异常时 title 带脱敏错误，卡片正文还会显示一行错误摘要。
 function McpHealthBadge({ server }: { server: MCPServer }) {
   if (!server.enabled) {
-    return <Badge variant="outline">已停用</Badge>;
+    return <Badge variant="outline">{tfNow("traffic.disabled", "已停用")}</Badge>;
   }
   if (server.last_ok == null) {
-    return <Badge variant="outline">未检查</Badge>;
+    return <Badge variant="outline">{tfNow("mcp.i007", "未检查")}</Badge>;
   }
   if (server.last_ok) {
     return (
       <Badge variant="secondary" className="gap-1" title={server.last_check_at}>
         <span className="size-1.5 rounded-full bg-emerald-500" />
-        健康
+        {tfNow("chain.i048", "健康")}
         {server.last_latency_ms ? ` · ${server.last_latency_ms}ms` : ""}
       </Badge>
     );
   }
   return (
-    <Badge variant="destructive" title={server.last_error || "健康检查失败"}>
-      异常
+    <Badge variant="destructive" title={server.last_error || tfNow("mcp.i008", "健康检查失败")}>
+      {tfNow("c2n.i001", "异常")}
     </Badge>
   );
 }
 
-// McpToolsFingerprintBadge 展示工具描述指纹状态（上游 v0.4.123）：
-//   - 命中提示注入话术 → 红色「描述可疑 · N」；
-//   - 描述相对上次发现发生变化 → 蓝色「描述已变更」。
-// 只告警，不自动禁用：升级、本地改描述与 rug-pull 在指纹上无法区分，需人工核对。
-function McpToolsFingerprintBadge({ server }: { server: MCPServer }) {
-  if ((server.tools_suspicious ?? 0) > 0) {
-    return (
-      <Badge
-        variant="destructive"
-        title={`${server.tools_suspicious} 个工具描述命中提示注入话术；请在工具详情里人工核对`}
-      >
-        描述可疑 · {server.tools_suspicious}
-      </Badge>
-    );
-  }
-  if (server.tools_changed) {
-    return (
-      <Badge
-        variant="outline"
-        title={`工具描述相对上次发现发生变化（${server.tools_hash_at ?? "时间未知"}）；升级或疑似 rug-pull，请核对`}
-      >
-        描述已变更
-      </Badge>
-    );
-  }
-  return null;
-}
-
 export default function MCPPage() {
+  const { t, tf } = useT();
   const [servers, setServers] = React.useState<MCPServer[]>([]);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [visibility, setVisibility] = React.useState<Record<number, string[]>>({});
-  // 预设是后端模板，不落库；点选只填表单。
-  const [presets, setPresets] = React.useState<MCPPreset[]>([]);
-  // 由预设打开的表单：保存后默认停用，需用户显式开启（避免误连接/误计费）。
-  const [fromPreset, setFromPreset] = React.useState(false);
 
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<MCPServer | null>(null); // null = add mode
@@ -130,14 +286,19 @@ export default function MCPPage() {
   const [deleting, setDeleting] = React.useState(false);
   const [tab, setTab] = React.useState<"config" | "tools">("config");
   const [form, setForm] = React.useState<FormState>(emptyForm);
+  // 预设带来的 Key 变量名模板与官方工具清单（只在「从预设添加」时有值）。
+  const [presetEnv, setPresetEnv] = React.useState("");
+  const [presetTools, setPresetTools] = React.useState<string[]>([]);
   const [saving, setSaving] = React.useState(false);
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
 
   const load = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => {});
-    api.mcpPresets().then(setPresets).catch(() => {});
+    api
+      .agents()
+      .then(setAgents)
+      .catch(() => {});
     api
       .mcpServers()
       .then((ss) => {
@@ -178,10 +339,66 @@ export default function MCPPage() {
       .join("\n");
   }
 
+  /** 读 env 文本里某个 KEY 的值（FOFA 专属面板用）。 */
+  function envValue(envText: string, key: string): string {
+    for (const line of envText.split("\n")) {
+      const i = line.indexOf("=");
+      if (i > 0 && line.slice(0, i).trim() === key) return line.slice(i + 1);
+    }
+    return "";
+  }
+
+  /** 写/删 env 文本里的某个 KEY（value 空串 = 删除该行），其余行原样保留。 */
+  function setEnvValue(envText: string, key: string, value: string): string {
+    const lines = envText.split("\n").filter((l) => {
+      const i = l.indexOf("=");
+      return !(i > 0 && l.slice(0, i).trim() === key);
+    });
+    if (value.trim() !== "") lines.push(`${key}=${value}`);
+    return lines.join("\n");
+  }
+
+  const [fofaTesting, setFofaTesting] = React.useState(false);
+  const [fofaTestMsg, setFofaTestMsg] = React.useState<{ ok: boolean; text: string } | null>(null);
+
+  // FOFA 连接测试：主号（带邮箱）→ key-only 备用，按 /api/mcp/fofa/test 的顺序探测。
+  async function testFofa() {
+    setFofaTesting(true);
+    setFofaTestMsg(null);
+    try {
+      const keys = envValue(form.env, "FOFA_KEYS")
+        .split(/[\s,;]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const r = await api.testFofa({
+        base_url: envValue(form.env, "FOFA_BASE_URL").trim() || undefined,
+        email: envValue(form.env, "FOFA_EMAIL").trim() || undefined,
+        key: envValue(form.env, "FOFA_KEY").trim() || undefined,
+        keys: keys.length ? keys.join("\n") : undefined,
+      });
+      setFofaTestMsg(
+        r.ok
+          ? {
+              ok: true,
+              text: tfNow("mcp.i009", "连接成功{count}{endpoint}", {
+                count: r.count != null ? tfNow("mcp.i010", " · 返回 {count} 条样例", { count: r.count }) : "",
+                endpoint: r.endpoint ? ` · ${r.endpoint}` : "",
+              }),
+            }
+          : { ok: false, text: r.error || tfNow("mcp.i011", "连接失败") },
+      );
+    } catch (e) {
+      setFofaTestMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setFofaTesting(false);
+    }
+  }
+
   function openAdd() {
     setEditing(null);
-    setFromPreset(false);
     setForm(emptyForm);
+    setPresetEnv("");
+    setPresetTools([]);
     setTools([]);
     setTab("config");
     setOpen(true);
@@ -189,16 +406,18 @@ export default function MCPPage() {
 
   function openPreset(p: MCPPreset) {
     setEditing(null);
-    setFromPreset(true);
     setForm({
       name: p.name,
       transport: p.transport,
       command: p.command ?? "",
       args: p.args ?? "",
       url: p.url ?? "",
-      env: p.env ?? "", // 只预填 KEY= 模板，用户自己补值
+      env: p.env ?? "",
       insecure: false,
     });
+    // 记住该预设声明的 Key 变量名与官方工具清单，供表单下方提示展示。
+    setPresetEnv(p.env ?? "");
+    setPresetTools(p.tools ?? []);
     setTools([]);
     setTab("config");
     setOpen(true);
@@ -206,7 +425,6 @@ export default function MCPPage() {
 
   function openEdit(s: MCPServer) {
     setEditing(s);
-    setFromPreset(false);
     setForm({
       name: s.name,
       transport: s.transport,
@@ -216,6 +434,8 @@ export default function MCPPage() {
       env: envToText(s.env),
       insecure: s.insecure ?? false,
     });
+    setPresetEnv("");
+    setPresetTools([]);
     setTab("config");
     setOpen(true);
     loadTools(s.id);
@@ -234,15 +454,15 @@ export default function MCPPage() {
 
   async function saveForm() {
     if (!form.name.trim()) {
-      toast.error("请填写名称");
+      toast.error(tfNow("mcp.i012", "请填写名称"));
       return;
     }
     if (form.transport === "stdio" && !form.command.trim()) {
-      toast.error("请填写命令");
+      toast.error(tfNow("mcp.i013", "请填写命令"));
       return;
     }
     if (form.transport !== "stdio" && !form.url.trim()) {
-      toast.error("请填写远程 URL");
+      toast.error(tfNow("mcp.i014", "请填写远程 URL"));
       return;
     }
     setSaving(true);
@@ -267,15 +487,14 @@ export default function MCPPage() {
       await api.saveMcpServer({
         ...(editing ? { id: editing.id } : {}),
         name: form.name.trim(),
-        // 预设建立的新服默认停用；手动添加保持原行为（启用）。
-        enabled: editing ? editing.enabled : !fromPreset,
+        enabled: editing ? editing.enabled : true,
         ...base,
       });
-      toast.success(editing ? "已保存" : "已添加 MCP 服务器");
+      toast.success(editing ? tfNow("common.saved", "已保存") : tfNow("mcp.i015", "已添加 MCP 服务器"));
       if (!editing) setOpen(false);
       load();
     } catch (e) {
-      toast.error(`保存失败：${(e as Error).message}`);
+      toast.error(tfNow("findings.i050", "保存失败：{message}", { message: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -287,10 +506,10 @@ export default function MCPPage() {
     try {
       const t = await api.refreshMcpServer(editing.id);
       setTools(t);
-      toast.success(`发现 ${t.length} 个工具`);
+      toast.success(tfNow("mcp.i016", "发现 {length} 个工具", { length: t.length }));
       load();
     } catch (e) {
-      toast.error(`刷新失败：${(e as Error).message}`);
+      toast.error(tfNow("mcp.i017", "刷新失败：{message}", { message: (e as Error).message }));
     } finally {
       setRefreshing(false);
     }
@@ -300,12 +519,12 @@ export default function MCPPage() {
     setDeleting(true);
     try {
       await api.deleteMcpServer(s.id);
-      toast.success(`已删除：${s.name}`);
+      toast.success(tfNow("llm.i291", "已删除：{name}", { name: s.name }));
       setOpen(false);
       load();
       setPendingDelete(null);
     } catch (e) {
-      toast.error(`删除失败：${(e as Error).message}`);
+      toast.error(tfNow("chat.i029", "删除失败：{message}", { message: (e as Error).message }));
     } finally {
       setDeleting(false);
     }
@@ -316,7 +535,7 @@ export default function MCPPage() {
       await api.saveMcpServer({ ...s, enabled: !s.enabled });
       load();
     } catch (e) {
-      toast.error(`操作失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i328", "操作失败：{message}", { message: (e as Error).message }));
     }
   }
 
@@ -324,10 +543,15 @@ export default function MCPPage() {
     const on = (visibility[serverId] ?? []).includes(agentId);
     try {
       await api.toggleVisibility(agentId, "mcp", serverId, !on);
-      toast.success(`${on ? "取消" : "授予"}「${agentName}」可见`);
+      toast.success(
+        tfNow("mcp.i018", "{on}「{agentname}」可见", {
+          on: on ? tfNow("common.cancel", "取消") : tfNow("mcp.i019", "授予"),
+          agentname: agentName,
+        }),
+      );
       load();
     } catch (e) {
-      toast.error(`操作失败：${(e as Error).message}`);
+      toast.error(tfNow("tasks.i328", "操作失败：{message}", { message: (e as Error).message }));
     }
   }
 
@@ -335,33 +559,33 @@ export default function MCPPage() {
     return (
       <div className="grid gap-4 py-4">
         <div className="grid gap-2">
-          <Label>传输方式</Label>
+          <Label>{tfNow("mcp.i020", "传输方式")}</Label>
           <div className="flex gap-2">
             <Button
               type="button"
               variant={form.transport === "stdio" ? "default" : "outline"}
               onClick={() => setF({ transport: "stdio" })}
             >
-              stdio（本地）
+              {tfNow("mcp.i036", "stdio（本地）")}
             </Button>
             <Button
               type="button"
               variant={form.transport === "http" ? "default" : "outline"}
               onClick={() => setF({ transport: "http" })}
             >
-              http（远程）
+              {tfNow("mcp.i037", "http（远程）")}
             </Button>
             <Button
               type="button"
               variant={form.transport === "sse" ? "default" : "outline"}
               onClick={() => setF({ transport: "sse" })}
             >
-              sse（旧版）
+              {tfNow("mcp.i038", "sse（旧版）")}
             </Button>
           </div>
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="m-name">名称</Label>
+          <Label htmlFor="m-name">{tfNow("tasks.table.name", "名称")}</Label>
           <Input
             id="m-name"
             placeholder="filesystem"
@@ -372,7 +596,7 @@ export default function MCPPage() {
         {form.transport === "stdio" ? (
           <>
             <div className="grid gap-2">
-              <Label htmlFor="m-cmd">命令</Label>
+              <Label htmlFor="m-cmd">{tfNow("mcp.i021", "命令")}</Label>
               <Input
                 id="m-cmd"
                 className="font-mono"
@@ -382,7 +606,7 @@ export default function MCPPage() {
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="m-args">参数（空格分隔）</Label>
+              <Label htmlFor="m-args">{tfNow("mcp.i022", "参数（空格分隔）")}</Label>
               <Input
                 id="m-args"
                 className="font-mono"
@@ -394,7 +618,7 @@ export default function MCPPage() {
           </>
         ) : (
           <div className="grid gap-2">
-            <Label htmlFor="m-url">远程 URL</Label>
+            <Label htmlFor="m-url">{tfNow("mcp.i023", "远程 URL")}</Label>
             <Input
               id="m-url"
               className="font-mono"
@@ -403,29 +627,80 @@ export default function MCPPage() {
               onChange={(e) => setF({ url: e.target.value })}
             />
             <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={form.insecure}
-                onCheckedChange={(v) => setF({ insecure: v === true })}
-              />
-              跳过 TLS 证书校验（自签证书）
+              <Checkbox checked={form.insecure} onCheckedChange={(v) => setF({ insecure: v === true })} />
+              {tfNow("mcp.i039", "跳过 TLS 证书校验（自签证书）")}
             </label>
+          </div>
+        )}
+        {/* FOFA 专属配置面板：端点 URL + Keys 多行（每行一个 key，key-only 轮换）。
+            仍是单一事实源 form.env：这里改的是 env 里对应 KEY，高级编辑器照常可用。 */}
+        {form.transport === "stdio" && form.name === "fofa" && (
+          <div className="grid gap-3 rounded-md border bg-muted/30 p-3">
+            <div className="grid gap-1.5">
+              <Label htmlFor="m-fofa-base">{tfNow("mcp.i024", "端点 URL（中转站，可留空 = 官方 fofa.info）")}</Label>
+              <Input
+                id="m-fofa-base"
+                className="font-mono text-sm"
+                placeholder="https://fofazhongzhuan.com/api/v1/"
+                value={envValue(form.env, "FOFA_BASE_URL")}
+                onChange={(e) => setF({ env: setEnvValue(form.env, "FOFA_BASE_URL", e.target.value) })}
+              />
+              <span className="text-muted-foreground text-xs">
+                {tfNow("mcp.i040", "填站点根（https://relay.example.com）会自动补 /api/v1/search/all；协议兼容官方即可。")}
+              </span>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="m-fofa-keys">
+                {tfNow("mcp.i025", "Keys（每行一个，轮换使用；key-only 模式，可不配邮箱）")}
+              </Label>
+              <Textarea
+                id="m-fofa-keys"
+                className="font-mono min-h-20"
+                placeholder={"key-1111...\nkey-2222...\nkey-3333..."}
+                value={envValue(form.env, "FOFA_KEYS")}
+                onChange={(e) => setF({ env: setEnvValue(form.env, "FOFA_KEYS", e.target.value) })}
+              />
+              <span className="text-muted-foreground text-xs">
+                {tfNow("mcp.i041", "每行一个 FOFA Key，触发限流自动换下一个；与下方环境变量里的 FOFA_EMAIL/FOFA_KEY 成对配置并存（重复 key只留一个）。")}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="outline" onClick={() => void testFofa()} disabled={fofaTesting}>
+                {fofaTesting ? tfNow("mcp.i026", "测试中…") : tfNow("mcp.i027", "测试连接")}
+              </Button>
+              {fofaTestMsg && (
+                <span className={fofaTestMsg.ok ? "text-success text-xs" : "text-destructive text-xs"}>
+                  {fofaTestMsg.text}
+                </span>
+              )}
+            </div>
           </div>
         )}
         <div className="grid gap-2">
           <Label htmlFor="m-env">
             {form.transport !== "stdio"
-              ? "请求头（每行 KEY=VALUE，如 Authorization=Bearer xxx）"
-              : "环境变量（每行 KEY=VALUE）"}
+              ? tfNow("mcp.i028", "请求头（每行 KEY=VALUE，如 Authorization=Bearer xxx）")
+              : tfNow("mcp.i029", "环境变量（每行 KEY=VALUE）")}
           </Label>
           <Textarea
             id="m-env"
             className="font-mono"
-            placeholder={
-              form.transport !== "stdio" ? "Authorization=Bearer xxxx" : "API_KEY=xxxx\nFOO=bar"
-            }
+            placeholder={form.transport !== "stdio" ? "Authorization=Bearer xxxx" : "API_KEY=xxxx\nFOO=bar"}
             value={form.env}
             onChange={(e) => setF({ env: e.target.value })}
           />
+          {presetEnv ? (
+            <p className="text-muted-foreground text-xs">
+              {tfNow("mcp.i042", "补全预设模板「")}<code className="font-mono">{presetEnv.trim()}</code>
+              {tfNow("mcp.i043", "」的值即可；无需的变量行可删掉。")}
+            </p>
+          ) : null}
+          {presetTools.length > 0 ? (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {tfNow("mcp.i044", "官方工具（连接后以实际发现为准）：")}
+              <span className="font-mono">{presetTools.join("、")}</span>
+            </p>
+          ) : null}
         </div>
       </div>
     );
@@ -435,24 +710,22 @@ export default function MCPPage() {
     return (
       <div className="flex flex-col gap-3 py-4">
         <div className="flex items-center justify-between">
-          <span className="text-muted-foreground text-sm">{tools.length} 个工具</span>
+          <span className="text-muted-foreground text-sm">{tf("mcp.toolsN", "{n} 个工具", { n: tools.length })}</span>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
-            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> 刷新
+            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> {tfNow("common.refresh", "刷新")}
           </Button>
         </div>
         {toolsLoading ? (
-          <p className="text-muted-foreground text-sm">加载中…</p>
+          <p className="text-muted-foreground text-sm">{tfNow("common.loading", "加载中…")}</p>
         ) : tools.length === 0 ? (
-          <p className="text-muted-foreground text-sm">尚未发现工具，点击刷新重新获取。</p>
+          <p className="text-muted-foreground text-sm">{tfNow("mcp.i030", "尚未发现工具，点击刷新重新获取。")}</p>
         ) : (
           <div className="flex flex-col divide-y">
             {tools.map((t) => (
               <div key={t.name} className="py-2.5">
                 <code className="font-mono text-sm">{t.name}</code>
                 {t.description && (
-                  <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">
-                    {t.description}
-                  </p>
+                  <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{t.description}</p>
                 )}
               </div>
             ))}
@@ -466,18 +739,18 @@ export default function MCPPage() {
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div>
         <h1 className="font-semibold text-xl tracking-tight">MCP</h1>
-        <p className="text-muted-foreground text-sm">外部 MCP 工具服务器 · 按 Agent 授权可见</p>
+        <p className="text-muted-foreground text-sm">{t("mcp.subtitle")}</p>
       </div>
 
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline gap-2">
-          <h2 className="font-medium text-sm">常用 MCP 预设</h2>
+          <h2 className="font-medium text-sm">{t("mcp.presets")}</h2>
           <span className="text-muted-foreground text-xs">
-            点击即填充配置，确认后再保存（依赖见每个预设的说明）
+            {tfNow("mcp.i034", "点击即填充配置，确认后再保存（依赖见每个预设的说明）")}
           </span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {presets.map((p) => (
+          {mcpPresets.map((p) => (
             <button
               key={p.name}
               type="button"
@@ -485,13 +758,18 @@ export default function MCPPage() {
               className="flex flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left transition hover:border-primary/60 hover:shadow-sm"
             >
               <span className="flex items-center gap-2 font-medium text-sm">
-                <ServerIcon className="size-4 text-muted-foreground" /> {p.title}
+                <ServerIcon className="size-4 text-muted-foreground" /> {tf(`mcp.preset.${p.name}.title`, p.title)}
               </span>
               <span className="line-clamp-2 text-muted-foreground text-xs leading-relaxed">
-                {p.description}
+                {tf(`mcp.preset.${p.name}.desc`, p.description)}
               </span>
               {p.requires ? (
-                <span className="text-[11px] text-muted-foreground/80">{p.requires}</span>
+                <span className="text-[11px] text-muted-foreground/80">
+                  {tf(`mcp.preset.${p.name}.requires`, p.requires)}
+                </span>
+              ) : null}
+              {p.tools?.length ? (
+                <span className="text-[11px] text-muted-foreground/80">{tfNow("mcp.i045", "官方工具")} {p.tools.length} {tfNow("tasks.i716", "个")}</span>
               ) : null}
             </button>
           ))}
@@ -505,7 +783,7 @@ export default function MCPPage() {
           className="flex min-h-[116px] flex-col items-center justify-center gap-2 rounded-xl border border-foreground/70 border-dashed text-foreground/70 transition hover:bg-muted/60 hover:shadow-sm"
         >
           <PlusIcon className="size-6" />
-          <span className="text-sm">添加 MCP</span>
+          <span className="text-sm">{t("mcp.add")}</span>
         </button>
 
         {servers.map((s) => (
@@ -522,17 +800,16 @@ export default function MCPPage() {
                   {s.transport}
                 </Badge>
                 <McpHealthBadge server={s} />
-                <McpToolsFingerprintBadge server={s} />
                 <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}
-                    aria-label="启用"
+                    aria-label={tfNow("icept.i020", "启用")}
                   />
                   <Button
                     size="icon"
                     variant="outline"
-                    aria-label="删除"
+                    aria-label={tfNow("common.delete", "删除")}
                     onClick={() => setPendingDelete(s)}
                   >
                     <Trash2Icon className="text-destructive" />
@@ -541,8 +818,27 @@ export default function MCPPage() {
               </div>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <p className="text-muted-foreground text-sm">
-                {mcpToolCount(s) > 0 ? `${mcpToolCount(s)} 个工具` : "尚未发现工具"}
+              <p className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
+                {mcpToolCount(s) > 0
+                  ? tf("mcp.toolsN", "{n} 个工具", { n: mcpToolCount(s) })
+                  : tf("mcp.noTools", "尚未发现工具")}
+                {s.tools_changed ? (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/50 text-amber-600"
+                    title={s.tools_hash_at || tfNow("mcp.i031", "工具描述与上次发现不同")}
+                  >
+                    {tfNow("mcp.i046", "描述已变更")}
+                  </Badge>
+                ) : null}
+                {(s.tools_suspicious ?? 0) > 0 ? (
+                  <Badge
+                    variant="destructive"
+                    title={tfNow("mcp.i032", "工具描述命中提示注入话术；只告警，不自动禁用")}
+                  >
+                    {tfNow("mcp.i047", "疑似注入")} {s.tools_suspicious}
+                  </Badge>
+                ) : null}
               </p>
               {s.enabled && s.last_ok === false && s.last_error ? (
                 <p className="text-destructive line-clamp-2 text-xs break-all" title={s.last_error}>
@@ -550,7 +846,7 @@ export default function MCPPage() {
                 </p>
               ) : null}
               <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
-                <span className="text-muted-foreground text-xs">可见性（按 Agent 授权）</span>
+                <span className="text-muted-foreground text-xs">{t("mcp.visibility")}</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
                     <label key={a.key} className="flex items-center gap-2 text-sm">
@@ -569,14 +865,11 @@ export default function MCPPage() {
       </div>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent
-          side="right"
-          className="w-full data-[side=right]:sm:max-w-lg"
-        >
+        <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
           <SheetHeader>
-            <SheetTitle>{editing ? editing.name : "添加 MCP 服务器"}</SheetTitle>
+            <SheetTitle>{editing ? editing.name : t("mcp.addServer")}</SheetTitle>
             <SheetDescription>
-              stdio（本地起进程）或 http（远程 Streamable HTTP）
+              {tfNow("mcp.i035", "stdio（本地起进程）或 http（远程 Streamable HTTP）")}
             </SheetDescription>
           </SheetHeader>
 
@@ -587,16 +880,14 @@ export default function MCPPage() {
               className="flex min-h-0 flex-1 flex-col px-4"
             >
               <TabsList>
-                <TabsTrigger value="config">配置</TabsTrigger>
-                <TabsTrigger value="tools">
-                  工具列表{tools.length ? `（${tools.length}）` : ""}
-                </TabsTrigger>
+                <TabsTrigger value="config">{tfNow("mcp.i033", "配置")}</TabsTrigger>
+                <TabsTrigger value="tools">{tfNow("mcp.i048", "工具列表")}{tools.length ? `（${tools.length}）` : ""}</TabsTrigger>
               </TabsList>
               <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
                 {renderForm()}
                 <div className="flex gap-2 pt-2 pb-6">
                   <Button onClick={saveForm} disabled={saving}>
-                    保存
+                    {tfNow("common.save", "保存")}
                   </Button>
                 </div>
               </TabsContent>
@@ -609,7 +900,7 @@ export default function MCPPage() {
               {renderForm()}
               <div className="pt-2 pb-6">
                 <Button onClick={saveForm} disabled={saving}>
-                  <PlusIcon /> 添加
+                  <PlusIcon /> {tfNow("ntf.i102", "添加")}
                 </Button>
               </div>
             </div>
@@ -618,21 +909,29 @@ export default function MCPPage() {
       </Sheet>
 
       {/* ── 删除二次确认 ── */}
-      <AlertDialog open={!!pendingDelete} onOpenChange={(o) => { if (!o) setPendingDelete(null); }}>
+      <AlertDialog
+        open={!!pendingDelete}
+        onOpenChange={(o) => {
+          if (!o) setPendingDelete(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除 MCP 服务器「{pendingDelete?.name}」？</AlertDialogTitle>
+            <AlertDialogTitle>{tfNow("mcp.i049", "删除 MCP 服务器「")}{pendingDelete?.name}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              将移除该服务器及其全部工具发现结果；引用其工具的 Agent 会立即失去这些工具。此操作不可撤销。
+              {tfNow("mcp.i050", "将移除该服务器及其全部工具发现结果；引用其工具的 Agent 会立即失去这些工具。此操作不可撤销。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
             <AlertDialogAction
               disabled={deleting}
-              onClick={(e) => { e.preventDefault(); if (pendingDelete) void removeServer(pendingDelete); }}
+              onClick={(e) => {
+                e.preventDefault();
+                if (pendingDelete) void removeServer(pendingDelete);
+              }}
             >
-              {deleting ? "删除中…" : "删除"}
+              {deleting ? tfNow("common.deleting", "删除中…") : tfNow("common.delete", "删除")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -40,6 +40,10 @@ import (
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
+	"github.com/3169417664/kaiyang/config"
+	"github.com/3169417664/kaiyang/i18n"
+	"github.com/3169417664/kaiyang/llmpresets"
+	"github.com/3169417664/kaiyang/opsec"
 )
 
 // BuildVersion is the backend application version, injected from cmd/pojun at
@@ -58,6 +62,18 @@ type Server struct {
 	keyDir   string       // directory holding jwt.key (next to the executable)
 	dataDir  string       // browsable workspace root
 	jwtKey   atomic.Value // HS256 signing key ([]byte); replaceable to revoke sessions
+
+	// adminCfg 是管理面加固配置的运行期快照（issue #34）：Host 白名单/路径前缀
+	// 每请求读取，保存后 reload 即生效，不重建路由。零值 = 全部关闭。
+	adminCfg atomic.Value // adminPolicy
+
+	// TOTP 第二因子（issue #34）：状态文件在 dataDir/mfa，挑战票据在进程内。
+	totp          *totpStore
+	mfaChallenges *mfaChallengeStore
+
+	// 目标连续不可达熔断的退避自动重试（v0.12.19 下放 v0.4.137）。
+	egressMu     sync.Mutex
+	egressResume map[string]*egressResumeState
 
 	// baseGOMAXPROCS 是进程启动时 Go 运行时的 P 数（Go 1.25+ 默认按 cgroup
 	// 配额计算）。关闭资源自适应时恢复到它，而不是硬写 runtime.NumCPU。
@@ -237,11 +253,28 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
 	s.jwtKey.Store(key)
 	s.refreshEgressFingerprints()
+	s.totp = newTOTPStore(dataDir)
+	s.mfaChallenges = newMFAChallengeStore()
+	s.reloadAdminGuard()
+	// 界面语言（v0.4.138）：启动时从 settings 表加载 ui_locale 到缓存；
+	// 若表无值且 config.json 带 ui.locale（首装 --lang），则播种一次。
+	if s.m != nil && s.m.pg != nil {
+		if v, ok, _ := s.m.pg.GetSetting("ui_locale"); ok && v != "" {
+			s.setUILocale(v)
+		} else {
+			s.seedUILocaleFromConfig(config.Load().UI.Locale)
+		}
+	}
 	// 资源自适应在设置页开启时可能修改 GOMAXPROCS/GOMEMLIMIT；先记下进程
 	// 启动值（Go 1.25+ 默认按 cgroup 配额算），关闭时才能原样恢复。
 	s.captureBaseRuntime()
 	// 证书管理器必须早于路由注册：设置页与监听都依赖它。失败只记录，不阻塞启动。
 	s.initTLS()
+	llmpresets.InitCache(dataDir) // 厂商模型元数据缓存（7 天 TTL，失败静默用内嵌快照）
+	// OPSEC 身份环境目录（.curlrc/_curlrc，CURL_HOME 兜底）。
+	if err := opsec.EnsureIdentityHome(filepath.Join(dataDir, "identity")); err != nil {
+		log.Printf("[opsec] 身份环境目录初始化失败: %v", err)
+	}
 	authSessionTestSink = s.m.pg
 	s.m.pg.EnsureKnowledgeVectorSchema()
 	if err := upgradeLegacyAssetAuthCredentials(s.m.pg); err != nil {
@@ -322,7 +355,21 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		defer s.cfgMu.Unlock()
 		return s.llmOn
 	})
-	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
+
+	// 目标连续不可达（v0.4.137 下放 v0.12.18/19）：engine 判定命中后由 server 落地
+	// 自动暂停（DB 持久化 + 取消在跑会话 + 补偿），并安排退避自动恢复。
+	s.engine.SetAutoPause(func(t *Task, cause error) {
+		if _, err := s.applyTaskControlWithCause(t, "pause", cause); err != nil {
+			log.Printf("[egress] task %s 自动暂停失败: %v", t.ID, err)
+			return
+		}
+		// 退避自动重试：暂停不是终点，按 5/15/30/60/120 分钟恢复再试；
+		// 仍不可达会再次暂停并进入下一档退避。
+		delay, level := s.scheduleEgressResume(t.ID)
+		s.engine.EmitSystemActivity(t, fmt.Sprintf(
+			"目标连续不可达：已暂停，将在 %s 后自动恢复重试（第 %d 次退避；仍失败则继续按 5/15/30/60/120 分钟递增）。",
+			delay.Round(time.Second), level))
+	}) // Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {
 		agent.PromptOverride = func(key string) (string, bool) {
@@ -367,8 +414,15 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			}
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
+		// scope_auto_approve 策略注入（默认 all；POJUN_SCOPE_AUTO_APPROVE/设置页可覆盖）。
+		m.pg.SetScopeAutoApprove(func() string { return scopeAutoApproveFromPG(m.pg) })
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools)        // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		agent.SetCweSkillIndex(BuildCweSkillIndex(s.skillDir)) // CWE→方法论 skill 联动（漏洞情报工具输出 related_skills）
+		// 只放二进制、漏带 skills/ 是常见部署错误（内部版 v0.12.50 同款）：技能库会
+		// 静默为空，Agent 看不到内置方法论。明确提示一次便于运维发现（不阻断启动）。
+		if ents, rerr := os.ReadDir(s.skillDir); rerr == nil && len(ents) == 0 {
+			log.Printf("[skills] 技能目录为空（%s）：发布包需要带 skills/，或用 KAIYANG_SKILL_DIR 指定；否则内置技能不可见", s.skillDir)
+		}
 		domainReg := buildDomainReg(m.Assets(), s.hostEnvCallbacks())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
@@ -381,6 +435,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		go s.recoverPendingPreviews()     // 文档预览：恢复上次未完成的队列（v0.4.23）
 		go s.recoverEmptyFindingReports() // 空报告巡检：重启/崩溃后补写被中断的报告（v0.4.63）
 		go s.findingInvocationRetryLoop() // Finding 派发补发（每 10 分钟）
+		go s.pruneNotificationHistory() // 通知历史保留 90 天（v0.4.137）
 		s.seedPythonInterpreter()         // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		go newScheduler(s).Run(s.ctx)     // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
@@ -432,6 +487,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 // Close releases process-scoped resources owned by Server. It is safe to call
 // repeatedly; listener.Manager.Stop is idempotent.
 func (s *Server) Close() {
+	s.stopAllEgressResumes()
 	if s == nil {
 		return
 	}
@@ -534,6 +590,7 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	cfg.UserAgent = p.UserAgent
+	cfg.StripHistoryThinking = p.StripHistoryThinking
 	s.applyProfileRetry(&cfg, p)
 	if cfg.APIKey == "" {
 		return cfg, false
@@ -560,6 +617,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 	var maxTokensField string
 	var sessionHeaderKey string
 	var userAgent string
+	var stripHistoryThinking bool
 	var retry db.RetryOverride
 	if profs, _ := s.m.pg.ListProfiles(); profs != nil {
 		for _, p := range profs {
@@ -568,6 +626,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 				maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
 				sessionHeaderKey = p.SessionHeaderKey
 				userAgent = p.UserAgent
+				stripHistoryThinking = p.StripHistoryThinking
 				retry = p.Retry
 				break
 			}
@@ -579,7 +638,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 		ContextWindowK: cfg.ContextWindowK, ThinkingType: cfg.ThinkingType, ReasoningEffort: cfg.ReasoningEffort, IsDefault: true,
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, SessionHeaderKey: sessionHeaderKey,
-		UserAgent: userAgent,
+		UserAgent: userAgent, StripHistoryThinking: stripHistoryThinking,
 		Retry:     retry,
 	})
 	if err != nil {
@@ -710,6 +769,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	cfg.UserAgent = p.UserAgent
+	cfg.StripHistoryThinking = p.StripHistoryThinking
 	s.applyProfileRetry(&cfg, p)
 	if cfg.APIKey == "" {
 		return cfg, false
@@ -906,6 +966,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/auth/init", s.authInit)
 	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/mfa/verify", s.authMFAVerify)
 	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
 	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
 	mux.HandleFunc("POST /api/auth/revoke-current", s.authRevokeCurrent)
@@ -922,6 +983,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/audit/logs", s.auditLogs)
 
 	mux.HandleFunc("GET /api/health", s.health)
+	// 顶部状态栏（v0.4.136）：CPU/内存/磁盘/运行时长，JWT 鉴权（默认全局鉴权）。
+	mux.HandleFunc("GET /api/system/statusbar", s.systemStatusBar)
+	// 只读出口状态（v0.4.136）：前端常驻横幅轮询；Peek 语义，不推进轮换。
+	mux.HandleFunc("GET /api/egress/status", s.egressStatusPublic)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	// 侧栏实时态势（S2）：15s 低频轮询的运行任务数/可用出口数。
 	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatus)
@@ -1031,6 +1096,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/scope", s.taskScopeList)
 	mux.HandleFunc("POST /api/tasks/{id}/scope", s.taskScopeAdd)
 	mux.HandleFunc("DELETE /api/tasks/{id}/scope/{sid}", s.taskScopeDelete)
+	mux.HandleFunc("POST /api/tasks/{id}/scope/{sid}/approve", s.taskScopeApprove) // S1:运营者批准 agent 范围申请
+	mux.HandleFunc("POST /api/tasks/{id}/scope/{sid}/reject", s.taskScopeReject)   // S1:拒绝申请(同值重申报错)
+	mux.HandleFunc("GET /api/tasks/{id}/egress", s.taskEgress) // issue #39：只读出口回执
+	mux.HandleFunc("GET /api/tasks/{id}/quarantine", s.taskQuarantineList)         // S1b:范围外资产隔离区
+	mux.HandleFunc("DELETE /api/tasks/{id}/quarantine/{qid}", s.taskQuarantineDelete)
+	mux.HandleFunc("GET /api/tasks/{id}/scope-violations", s.taskScopeViolations)  // S2:越界记账(最近记录+24h 计数)
 	mux.HandleFunc("GET /api/tasks/{id}/goals", s.listGoals)                       // 目标管理:列出本任务全部目标
 	mux.HandleFunc("POST /api/tasks/{id}/goals", s.addGoal)                        // 目标管理:人工新增目标(复活任务)
 	mux.HandleFunc("PATCH /api/tasks/{id}/goals/{gid}", s.editGoal)                // 目标管理:修改目标(复活任务)
@@ -1040,7 +1111,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/tasks/{id}/constraints/{cid}", s.editConstraint)    // 约束管理:修改约束
 	mux.HandleFunc("DELETE /api/tasks/{id}/constraints/{cid}", s.deleteConstraint) // 约束管理:删除约束
 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
+	mux.HandleFunc("POST /api/tasks/{id}/finish", s.finishTaskManual) // 人工结束任务收口（autopilot 无限循环修复，批四 P1）
 	mux.HandleFunc("POST /api/tasks/{id}/autopilot", s.taskAutopilot) // 一键自主推进（开关 + 可选恢复）
+	mux.HandleFunc("GET /api/tasks/{id}/autopilot/events", s.taskAutopilotEvents) // 自主推进事件时间线（v0.4.68 补页面）
 	mux.HandleFunc("PUT /api/tasks/{id}/llm", s.updateTaskLLMProfiles)
 	mux.HandleFunc("GET /api/tasks/{id}/llm/resolution", s.taskLLMResolutionHandler)
 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/control", s.controlIntent)
@@ -1067,6 +1140,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/companies/{id}", s.getCompany)
 	mux.HandleFunc("DELETE /api/companies/{id}", s.deleteCompany)
 	mux.HandleFunc("POST /api/companies/{id}/scope", s.addCompanyScope)
+	mux.HandleFunc("POST /api/companies/{id}/scope/{sid}/approve", s.companyScopeApprove) // S1b:企业范围审批
+	mux.HandleFunc("POST /api/companies/{id}/scope/{sid}/reject", s.companyScopeReject)
 	mux.HandleFunc("POST /api/companies/reattribute", s.reattribute)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
@@ -1158,6 +1233,15 @@ func (s *Server) Handler() http.Handler {
 	// 内置 HTTPS / 证书管理（v0.4.123，默认 off）。私钥永不出 API。
 	mux.HandleFunc("GET /api/tls/status", s.tlsStatus)
 	mux.HandleFunc("PUT /api/tls/settings", s.tlsSaveSettings)
+	// 管理面加固（issue #34）：Host 白名单/路径前缀，边界变更要求当前密码。
+	mux.HandleFunc("GET /api/admin/hardening", s.adminHardeningGet)
+	mux.HandleFunc("PUT /api/admin/hardening", s.adminHardeningPut)
+	// TOTP 第二因子（issue #34）：管理端点受 requireAuth；登录验证走 /api/auth/。
+	mux.HandleFunc("GET /api/mfa/status", s.mfaStatus)
+	mux.HandleFunc("POST /api/mfa/setup", s.mfaSetup)
+	mux.HandleFunc("POST /api/mfa/enable", s.mfaEnable)
+	mux.HandleFunc("POST /api/mfa/disable", s.mfaDisable)
+	mux.HandleFunc("POST /api/mfa/recovery-codes/regenerate", s.mfaRegenerateRecovery)
 	mux.HandleFunc("POST /api/tls/import", s.tlsImport)
 	mux.HandleFunc("POST /api/tls/selfsigned", s.tlsSelfSigned)
 	mux.HandleFunc("POST /api/tls/acme", s.tlsACMECreate)
@@ -1188,6 +1272,7 @@ func (s *Server) Handler() http.Handler {
 	// 「检测本机 Clash」入口；上游同样漏注册，前端点击必然 404。
 	mux.HandleFunc("POST /api/proxypool/detect-local", s.proxyPoolDetectLocal)
 	mux.HandleFunc("GET /api/proxypool/mihomo", s.proxyPoolMihomoStatus)
+	mux.HandleFunc("GET /api/proxypool/mihomo/config", s.proxyPoolMihomoConfig)
 	mux.HandleFunc("POST /api/proxypool/mihomo/install", s.proxyPoolMihomoInstall)
 	mux.HandleFunc("POST /api/proxypool/mihomo/start", s.proxyPoolMihomoStart)
 	mux.HandleFunc("POST /api/proxypool/mihomo/delays", s.proxyPoolMihomoDelays)
@@ -1384,6 +1469,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/mcp/{id}", s.pgDeleteMCP)
 	mux.HandleFunc("GET /api/mcp/{id}/tools", s.pgMCPTools)
 	mux.HandleFunc("POST /api/mcp/{id}/refresh", s.pgRefreshMCP)
+	// FOFA 连接测试（issue 式易用性：MCP 抽屉 FOFA 卡一键探测主号/备用 key）。
+	mux.HandleFunc("POST /api/mcp/fofa/test", s.testFOFAConfig)
 	// 资产同步 — ScopeSentry 数据源
 	mux.HandleFunc("GET /api/sync/scopesentry/status", s.syncSSStatus)
 	mux.HandleFunc("POST /api/sync/scopesentry/datasource", s.syncSSDatasource)
@@ -1411,6 +1498,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/visibility/skill/{name}", s.pgSkillVisibility)
 	mux.HandleFunc("POST /api/visibility/skill/toggle", s.pgToggleSkillVisibility)
 	// LLM 多 profile
+	mux.HandleFunc("GET /api/llm/presets", s.llmPresets)       // 厂商预设清单（只读）
+	mux.HandleFunc("GET /api/llm/model-meta", s.llmModelMeta)   // 模型元数据推断
+	mux.HandleFunc("POST /api/llm/url-hint", s.llmURLHint)      // base_url 归一提示
+	mux.HandleFunc("POST /api/llm/probe", s.llmProbe)           // 端点探测
+	mux.HandleFunc("POST /api/llm/check", s.llmCheck)           // 配置可用性检查
 	mux.HandleFunc("GET /api/llm/profiles", s.pgListProfiles)
 	mux.HandleFunc("POST /api/llm/profiles", s.pgSaveProfile)
 	mux.HandleFunc("DELETE /api/llm/profiles/{id}", s.pgDeleteProfile)
@@ -1462,7 +1554,10 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/", s.webuiHandler())
-	return root
+	// 静态页面同样需要 CSP/HSTS/XFO：只包 /api 的话 HTML 响应没有安全头。
+	// API 会经过内层同名中间件，重复设置相同值无副作用。
+	// adminGuard 在外壳层完成 Host/前缀判定，产生的 400/404 同样带安全头。
+	return securityHeaders(s.adminGuard(root))
 }
 
 // --- handlers ---
@@ -1716,7 +1811,28 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 		return
 	}
+	// 用户手动控制会接管节奏：取消平台排定的自动恢复并重置退避级别。
+	s.cancelEgressResume(t.ID)
 	writeJSON(w, 200, result)
+}
+
+// taskAutopilotEvents 返回任务自主推进的事件时间线（v0.4.68 数据已有、此前无路由无页面）。
+func (s *Server) taskAutopilotEvents(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.m.Task(id); !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	if s.m.pg == nil {
+		writeJSON(w, 200, []any{})
+		return
+	}
+	events, err := s.m.pg.ListAutopilotEvents(id, 200)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, events)
 }
 
 // controlIntent pauses, resumes, or cancels one local worker intent. A running
@@ -1958,6 +2074,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		ProfileID        *int64 `json:"profile_id"`         // 测已存 profile 时传入：api_key 为空则用它存的 key
 		Streaming        *bool  `json:"streaming"`          // 省略=流式，与保存 profile 时同一套默认
 		SessionHeaderKey string `json:"session_header_key"` // 非空=测试时也带该自定义会话头，值为一次性随机 session id
+		StripHistoryThinking bool `json:"strip_history_thinking"` // 测试请求同样剥离历史 thinking，与真实运行一致
 		UserAgent        string `json:"user_agent"`         // 非空=测试请求也用这个 UA；空=该 profile 存的值/默认
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1978,6 +2095,8 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// 见 TestConnection)。opencode zen 等强制要求 x-opencode-session 的端点，缺了它
 	// 直接 400，必须在测试路径上也带上，否则"对话通、测试 400"。
 	cfg.SessionHeaderKey = req.SessionHeaderKey
+	// 历史 thinking 剥离同样在测试路径上生效：测试必须与真实运行的请求形态一致。
+	cfg.StripHistoryThinking = req.StripHistoryThinking
 	// User-Agent 也照该配置来：测试请求必须和真实运行完全一致，否则会出现
 	// 「测试通过、跑任务 403」——被 WAF 拦默认 UA 的场景正是本字段要解决的。
 	cfg.UserAgent = req.UserAgent
@@ -2216,6 +2335,14 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
 	// 峰谷调度：高峰期创建的任务自动标记 peak_hold（等低谷再启动）。
 	s.applyPeakHoldToNewTask(t.ID)
+	// 自主推进默认值（issue #147）：跟随设置页 autopilot_default（默认关）。
+	// 请求未显式指定时以设置为准，让「默认关/默认开」在这里真实生效。
+	apc := autopilotConfigFromPG(s.m.pg)
+	if apc.Default {
+		if _, err := s.m.SetTaskAutopilot(t.ID, true); err != nil {
+			log.Printf("[task] #%s 按设置开启自主推进失败: %v", t.ID, err)
+		}
+	}
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
@@ -2287,9 +2414,27 @@ func (s *Server) updateTaskLLMProfiles(w http.ResponseWriter, r *http.Request) {
 
 var (
 	reURL    = regexp.MustCompile(`https?://[^\s'"]+`)
+	reCIDR   = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}/\d{1,2}\b`)
 	reIPPort = regexp.MustCompile(`\b((?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?`)
 	reDomain = regexp.MustCompile(`\b((?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,})(?::(\d{1,5}))?`)
 )
+
+// hostToken 把 URL 里取出的 host 截到第一个不属于主机名的字符。中文任务描述里常见
+// 「https://host（说明）」这种全角括号紧贴域名、且括号内还有字母的写法；url.Parse
+// 会把它整体当成 host，后续按该 host 建站点资产（内部版 v0.10.25 实测）。
+func hostToken(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	cut := len(h)
+	for i, r := range h {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == ':' {
+			continue
+		}
+		cut = i
+		break
+	}
+	// 只裁掉首尾的 "." / "-"；":" 属于 IPv6，不能在两端裁（否则 "::1" 会被削成 "1"）。
+	return strings.Trim(h[:cut], ".-")
+}
 
 // parseTarget extracts a target (scheme, host, port) from free text, supporting
 // full URLs, IP[:port] and domain[:port]. ok=false when nothing parseable.
@@ -2298,7 +2443,12 @@ func parseTarget(text string) (scheme, host string, port int, ok bool) {
 	if m := reURL.FindString(text); m != "" {
 		if u, err := url.Parse(m); err == nil && u.Hostname() != "" {
 			scheme = strings.ToLower(u.Scheme)
-			host = strings.ToLower(u.Hostname())
+			// 与内部版同口径：中文说明里的全角括号会黏在域名后面，不截断会拿
+			// "host（说明" 去建站点资产（内部版 v0.10.25 实测）。
+			host = hostToken(u.Hostname())
+			if host == "" {
+				return "", "", 0, false
+			}
 			port = portOr(u.Port(), defaultPort(scheme))
 			return scheme, host, port, true
 		}
@@ -2647,6 +2797,134 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ts)
 }
 
+// taskScopeApprove / taskScopeReject 让运营者处理 agent 申请的范围（S1）。
+// 只有 pending 行可以流转；已处理或不存在分别返回 409 / 404。
+func (s *Server) taskScopeApprove(w http.ResponseWriter, r *http.Request) {
+	s.taskScopeSetState(w, r, db.StateScopeApproved)
+}
+
+func (s *Server) taskScopeReject(w http.ResponseWriter, r *http.Request) {
+	s.taskScopeSetState(w, r, db.StateScopeRejected)
+}
+
+func (s *Server) taskScopeSetState(w http.ResponseWriter, r *http.Request, state string) {
+	if rejectMalformedActionBody(w, r) {
+		return
+	}
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store 未启用")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	scopeID, err := strconv.ParseInt(r.PathValue("sid"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid scope id")
+		return
+	}
+	ts, err := as.SetTaskScopeState(taskID, scopeID, state, "operator")
+	if errors.Is(err, db.ErrTaskScopeNotPending) {
+		if exists, e := as.TaskScopeExists(taskID, scopeID); e == nil && !exists {
+			writeErr(w, 404, "scope row not found")
+			return
+		}
+		writeErr(w, 409, "该范围不在待审批状态（可能已批准或已拒绝）")
+		return
+	}
+	if err != nil {
+		writeInternalError(w, "api", err)
+		return
+	}
+	writeJSON(w, 200, ts)
+}
+
+// taskQuarantineList / taskQuarantineDelete 暴露 S1b 资产隔离区：越界资产只登记为
+// 全局资产，运营者可从任务页查看并丢弃，或批准范围后重新入库。
+func (s *Server) taskQuarantineList(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store 未启用")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	rows, err := as.ListAssetQuarantine(taskID)
+	if err != nil {
+		writeInternalError(w, "api", err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"quarantine": rows})
+}
+
+func (s *Server) taskQuarantineDelete(w http.ResponseWriter, r *http.Request) {
+	if rejectMalformedActionBody(w, r) {
+		return
+	}
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store 未启用")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	qid, err := strconv.ParseInt(r.PathValue("qid"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "invalid quarantine id")
+		return
+	}
+	okDeleted, err := as.DeleteAssetQuarantine(taskID, qid)
+	if err != nil {
+		writeInternalError(w, "api", err)
+		return
+	}
+	if !okDeleted {
+		writeErr(w, 404, "quarantine row not found")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// taskScopeViolations 返回最近的越界记录与近 24 小时计数（S2 闸 4）。
+func (s *Server) taskScopeViolations(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.m.Task(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "task not found")
+		return
+	}
+	as := s.m.Assets()
+	if as == nil {
+		writeErr(w, 503, "asset store 未启用")
+		return
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	limit := 50
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	rows, err := as.ListScopeViolations(taskID, limit)
+	if err != nil {
+		writeInternalError(w, "api", err)
+		return
+	}
+	count, _ := as.CountScopeViolationsSince(taskID, time.Now().Add(-24*time.Hour))
+	writeJSON(w, 200, map[string]any{"violations": rows, "count_24h": count})
+}
+
 func (s *Server) taskScopeDelete(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.m.Task(r.PathValue("id"))
 	if !ok {
@@ -2976,7 +3254,7 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 					return s.artifactImageResolver(strconv.FormatInt(*fCopy.TaskID, 10), fCopy.ID)
 				}(),
 			})
-			fname := fmt.Sprintf("pojun-finding-%d-%s.docx", fCopy.ID, now.Format("20060102"))
+			fname := findingDocName(fCopy.ID, fCopy.Name)
 			docFile := filepath.Join(stage, fname)
 			file, err := os.Create(docFile)
 			if err != nil {
@@ -4121,6 +4399,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) settingsPayload() map[string]any {
 	on, backend, braveKey, tavilyKey, proxy := s.m.WebSearch()
+	dsBaseURL, dsAPIKey, dsModel := s.m.WebSearchIndependent()
 	pyStored, _, _ := s.m.pg.GetSetting(settingPythonInterp)
 	concOn, concLimit := s.m.ConcurrencyLimit()
 	if concLimit == 0 {
@@ -4142,15 +4421,20 @@ func (s *Server) settingsPayload() map[string]any {
 		"traffic_retention_days":        s.trafficRetentionDays(),
 		"traffic_evidence_window_hours": s.trafficEvidenceHours(),
 		"traffic_evidence_max_gb":       s.trafficEvidenceMaxGB(),
+		"ui_locale":                     s.uiLocale(),
 		"storage_llm_keep_days":         s.llmKeepDays(),
 		"storage_llm_max_rows":          s.llmMaxRows(),
 		"tool_visibility_limit":         toolVisibilityLimitFromPG(s.m.pg),
 		"agent_traffic_binding":         s.m.pg.GetBool(settingAgentTrafficBinding, false),
+		"scope_auto_approve":            scopeAutoApproveFromPG(s.m.PG()),
 		"llm_record":                    s.m.LLMRecordEnabled(),
 		"web_search_enabled":            on,
 		"web_search_backend":            backend,
 		"brave_key_set":                 strings.TrimSpace(braveKey) != "",
 		"tavily_key_set":                strings.TrimSpace(tavilyKey) != "",
+		"web_search_base_url":           dsBaseURL,                   // DeepSeek 独立搜索 base_url；空=回退激活 LLM 配置
+		"web_search_api_key_set":        strings.TrimSpace(dsAPIKey) != "",
+		"web_search_model":              dsModel,                     // 兼容保留：原生搜索接口不使用模型，忽略
 		"web_search_proxy":              proxy,                       // 独立出口代理(http/https/socks5)，空=直连
 		"global_proxy":                  s.m.GlobalProxy(),           // 全局出口代理(http/https/socks5)，所有目标流量走它，空=直连
 		"install_proxy":                 s.installProxy(),            // 装机代理：只用于宿主工具安装(apt/GitHub下载)，与目标流量无关
@@ -4287,6 +4571,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		TrafficRetentionDays *int    `json:"traffic_retention_days"`
 		TrafficEvidenceHours *int    `json:"traffic_evidence_window_hours"`
 		TrafficEvidenceMaxGB *int    `json:"traffic_evidence_max_gb"`
+		UILocale             *string `json:"ui_locale"`
 		StorageLLMKeepDays   *int    `json:"storage_llm_keep_days"`
 		StorageLLMMaxRows    *int    `json:"storage_llm_max_rows"`
 		AgentTrafficBinding  *bool   `json:"agent_traffic_binding"`
@@ -4297,7 +4582,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		WebSearchBackend *string `json:"web_search_backend"`
 		BraveKey         *string `json:"brave_search_api_key"`
 		TavilyKey        *string `json:"tavily_search_api_key"`
-		WebSearchProxy   *string `json:"web_search_proxy"`   // 独立出口代理(http/https/socks5)；null=不改，""=清空
+		WebSearchBaseURL *string `json:"web_search_base_url"` // DeepSeek 独立搜索 base_url；null=不改，""=回退激活配置
+		WebSearchAPIKey  *string `json:"web_search_api_key"`  // DeepSeek 独立搜索 Key；null=不改，""=清除
+		WebSearchModel   *string `json:"web_search_model"`    // 兼容保留：原生搜索接口不使用模型，忽略
+		WebSearchProxy   *string `json:"web_search_proxy"`    // 独立出口代理(http/https/socks5)；null=不改，""=清空
 		GlobalProxy      *string `json:"global_proxy"`       // 全局出口代理(http/https/socks5)；null=不改，""=清空(直连)
 		UpdateMirrors    *string `json:"update_mirrors"`     // 更新镜像前缀候选（逗号/换行分隔）；null=不改，""=清空只用内置探测表
 		InstallProxy     *string `json:"install_proxy"`      // 装机代理：宿主工具安装用；null=不改，""=清空(直连)。不触发 agent 重建
@@ -4331,6 +4619,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		TaskBudgetWarnPct *int     `json:"task_budget_warn_pct"`
 		// 授权边界守卫与跨任务去重（v0.4.63）。
 		ScopeWriteGuard      *bool `json:"scope_write_guard"`
+		ScopeAutoApprove     *string `json:"scope_auto_approve"` // off/covered/all：Agent 申请范围自动批准口径
 		ScopeInheritWrites   *bool `json:"scope_inherit_writes"`
 		NotifyCrossTaskDedup *bool `json:"notify_cross_task_dedup"`
 		// 纵深缺口提醒（v0.4.63）。
@@ -4696,6 +4985,17 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.ScopeAutoApprove != nil {
+		v := normalizeScopeAutoApprove(*req.ScopeAutoApprove)
+		if err := s.m.pg.SetSetting("scope_auto_approve", v); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		// 策略调宽（covered/all）后把存量 pending 按新策略收口一次，无需逐条点击。
+		if v != "off" {
+			go s.reconcileAllTaskScopes()
+		}
+	}
 	if req.ScopeInheritWrites != nil {
 		if err := s.m.pg.SetBool("scope_inherit_writes", *req.ScopeInheritWrites); err != nil {
 			writeErr(w, 500, err.Error())
@@ -4915,6 +5215,19 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 界面语言（v0.4.138）：五语目录；非法值 400。写 settings 表 + 刷新缓存。
+	if req.UILocale != nil {
+		loc := i18n.NormalizeLocale(*req.UILocale)
+		if loc == "" {
+			writeErr(w, 400, "不支持的语言；可选 zh-CN / en / ru / ja / ko")
+			return
+		}
+		if err := s.m.pg.SetSetting("ui_locale", loc); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		s.setUILocale(loc)
+	}
 	if req.GlobalProxy != nil {
 		if s.proxyLoopsToRecorder(*req.GlobalProxy) {
 			writeErr(w, 400, "全局出口代理不能指向录制代理自身（会形成请求回环，表现为 502/录不到流量）")
@@ -4949,7 +5262,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		// 只影响后续安装动作，不改变 agent 行为，无需 applyLLM 重建。
 	}
-	if req.WebSearchEnabled != nil || req.WebSearchBackend != nil || req.BraveKey != nil || req.TavilyKey != nil || req.WebSearchProxy != nil {
+	if req.WebSearchEnabled != nil || req.WebSearchBackend != nil || req.BraveKey != nil || req.TavilyKey != nil || req.WebSearchProxy != nil ||
+		req.WebSearchBaseURL != nil || req.WebSearchAPIKey != nil || req.WebSearchModel != nil {
 		// Fill unspecified fields from current state so a partial PUT doesn't reset them.
 		on, backend, _, _, _ := s.m.WebSearch()
 		if req.WebSearchEnabled != nil {
@@ -4958,7 +5272,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if req.WebSearchBackend != nil {
 			backend = *req.WebSearchBackend
 		}
-		if err := s.m.SetWebSearch(on, backend, req.BraveKey, req.TavilyKey, req.WebSearchProxy); err != nil {
+		if err := s.m.SetWebSearch(on, backend, req.BraveKey, req.TavilyKey, req.WebSearchProxy, req.WebSearchBaseURL, req.WebSearchAPIKey, req.WebSearchModel); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -4990,6 +5304,9 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		Proxy     string `json:"web_search_proxy"`
 		BraveKey  string `json:"brave_search_api_key"`
 		TavilyKey string `json:"tavily_search_api_key"`
+		BaseURL   string `json:"web_search_base_url"`
+		APIKey    string `json:"web_search_api_key"`
+		Model     string `json:"web_search_model"` // 兼容保留，忽略
 	}
 	// Empty body is fine — fall back entirely to the saved config below.
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -5015,15 +5332,24 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	cfg := actool.WebSearchConfig{Backend: backend, BraveAPIKey: braveKey, TavilyAPIKey: tavilyKey, Proxy: proxy}
 	// Hard cap so a slow/blocked proxy can't hang the request.
 	wall := 30 * time.Second
-	// deepseek 的凭据不在表单里，来自当前激活的 LLM 配置；同时它每次搜索都跑一次
-	// 模型推理，30s 的通用上限偏紧，单独放宽。这里不预判配置能不能用——测这一下
-	// 本来就是给用户自己确认的手段，真跑不通时下面的报错比预判更有信息量。
+	// deepseek 的凭据同样可以来自表单（未填写的部分回退到独立配置 / 激活配置）。
+	// 原生搜索接口可能做页面摘要抽取，30s 偏紧，单独放宽到 60s。这里不预判配置
+	// 能不能用——测这一下本来就是给用户自己确认的手段，真跑不通时下面的报错比
+	// 预判更有信息量。
 	probeQuery := "test"
 	if strings.TrimSpace(backend) == deepSeekWebSearchBackend {
-		cfg.DeepSeekBaseURL, cfg.DeepSeekAPIKey, cfg.DeepSeekModel = s.m.deepSeekSearchCreds()
-		wall = 120 * time.Second
-		// 搜索词由 DeepSeek 端的模型自行决定，"test" 太空泛会让它跳过搜索直接作答。
-		probeQuery = "DeepSeek company official website"
+		cfg.DeepSeekBaseURL, cfg.DeepSeekAPIKey, _ = s.m.deepSeekSearchCreds()
+		if v := strings.TrimSpace(req.BaseURL); v != "" {
+			cfg.DeepSeekBaseURL = v
+		}
+		if v := strings.TrimSpace(req.APIKey); v != "" {
+			cfg.DeepSeekAPIKey = v
+		}
+		if strings.TrimSpace(cfg.DeepSeekAPIKey) != "" && !deepSeekBaseUsable(cfg.DeepSeekBaseURL) {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "DeepSeek Base URL 无效：官方域名必须使用 https", "backend": backend})
+			return
+		}
+		wall = 60 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), wall)
 	defer cancel()
@@ -5271,8 +5597,11 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
 	counts := map[string]int{}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
-		ns, _ := s.m.Assets().QueryByType(ty, 100000, 0)
+		// 只统计本任务资产；全局计数会让多任务部署的报告数字串味
+		// （内部版 v0.10.25 同款修复）。
+		ns, _ := s.m.Assets().QueryByTask(taskID, ty, 100000, 0)
 		if len(ns) > 0 {
 			counts[ty] = len(ns)
 		}
@@ -5361,10 +5690,26 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// writeJSON 是全部 JSON 响应的单一出口：离开进程前对白名单展示字段做
+// 实例语言本地化（见 localize.go）；超大响应（transcript/文件内容）跳过。
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	raw, err := json.Marshal(v)
+	// 两个零成本短路：实例语言是中文，或响应里根本没有中文字节。
+	if err == nil && len(raw) <= localizeMaxBytes && hasHanFast(raw) {
+		if loc := currentUILocale(); loc != "zh-CN" {
+			var x any
+			if json.Unmarshal(raw, &x) == nil {
+				raw, err = json.Marshal(localizeNode(x, loc))
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	if err != nil {
+		_, _ = w.Write([]byte(`{"error":"encode failed"}`))
+		return
+	}
+	_, _ = w.Write(raw)
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
@@ -5445,4 +5790,102 @@ func looksMojibake(s string) (bool, string) {
 		return true, "生僻/私用字符占比过高"
 	}
 	return false, ""
+}
+
+
+// pruneNotificationHistory 是通知历史保留策略的后台驱动（v0.12.14 下放 v0.4.137）：
+// 每 24h 清理一次 90 天前的终态投递与不再被引用的已分派事件。pending/sending
+// 与未分派事件永不删。通知表小，但没有保留策略会无限增长。
+func (s *Server) pruneNotificationHistory() {
+	if s.m == nil || s.m.pg == nil {
+		return
+	}
+	const notifyKeepDays = 90
+	run := func() {
+		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Minute)
+		defer cancel()
+		dN, eN, err := s.m.pg.PruneNotificationsBefore(ctx, time.Now().Add(-notifyKeepDays*24*time.Hour))
+		if err != nil {
+			log.Printf("[notify] 历史清理失败: %v", err)
+			return
+		}
+		if dN+eN > 0 {
+			log.Printf("[notify] 历史清理：删除投递 %d 条 / 事件 %d 条（保留 %d 天）", dN, eN, notifyKeepDays)
+		}
+	}
+	run() // 启动即清一次
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
+}
+
+// normalizeScopeAutoApprove 把设置值归一成 off/covered/all（未知按 covered）。
+func normalizeScopeAutoApprove(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "off", "none", "false":
+		return "off"
+	case "all", "always", "true", "on":
+		return "all"
+	default:
+		return "covered"
+	}
+}
+
+// scopeAutoApproveFromPG 读取自动批准策略；公开版缺省 all（与内部版一致：
+// Agent 申请即批准，危险范围校验仍生效，错的/过宽的可由 remove_task_scope 撤回）。
+// POJUN_SCOPE_AUTO_APPROVE 可覆盖数据库设置。
+func scopeAutoApproveFromPG(pg *db.DB) string {
+	if v := strings.TrimSpace(os.Getenv("KAIYANG_SCOPE_AUTO_APPROVE")); v != "" {
+		return normalizeScopeAutoApprove(v)
+	}
+	if v := strings.TrimSpace(os.Getenv("POJUN_SCOPE_AUTO_APPROVE")); v != "" {
+		return normalizeScopeAutoApprove(v)
+	}
+	if pg == nil {
+		return "all"
+	}
+	v, ok, err := pg.GetSetting("scope_auto_approve")
+	if err != nil || !ok {
+		return "all"
+	}
+	return normalizeScopeAutoApprove(v)
+}
+
+// reconcileAllTaskScopes 把所有仍有 pending 范围的任务按当前策略收口一次。
+// 设置页改 scope_auto_approve 后异步调用；策略 off 时 db 层直接返回 0。
+func (s *Server) reconcileAllTaskScopes() {
+	if s.m == nil || s.m.pg == nil || s.m.pg.Assets() == nil {
+		return
+	}
+	rows, err := s.m.pg.Query(`SELECT DISTINCT task_id FROM task_scope WHERE state='pending'`)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	total := 0
+	for _, id := range ids {
+		n, rerr := s.m.pg.Assets().ReconcileAutoApprovableScopes(id)
+		if rerr != nil {
+			log.Printf("[scope] 任务 %d 自动批准失败: %v", id, rerr)
+			continue
+		}
+		total += n
+	}
+	if total > 0 {
+		log.Printf("[scope] 按当前策略自动批准 %d 条范围（共扫描 %d 个任务）", total, len(ids))
+	}
 }

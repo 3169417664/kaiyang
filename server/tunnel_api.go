@@ -323,6 +323,10 @@ func (rt *tunnelRuntime) checkHostScope(taskID int64, hostport string) error {
 	allowed := false
 	companyOnly := false
 	for _, sc := range scopes {
+		// 只有运营者批准的范围才参与授权判定；pending/coverage/rejected 不放行。
+		if sc.State != "" && sc.State != db.StateScopeApproved {
+			continue
+		}
 		if matchScopeHost(sc, host) {
 			allowed = true
 			break

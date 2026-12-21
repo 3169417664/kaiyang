@@ -3,13 +3,14 @@
 import * as React from "react";
 
 import { CheckIcon, CopyIcon, FileDownIcon, FileTextIcon } from "lucide-react";
-import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 
 import { Markdown } from "@/components/markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { ReportTemplate } from "@/lib/types";
 import { copyText } from "@/lib/utils";
 
@@ -51,10 +52,10 @@ export function ReportTab({ taskId }: { taskId: string }) {
     const ok = await copyText(report);
     if (ok) {
       setCopied(true);
-      toast.success("已复制 Markdown");
+      toast.success(tfNow("tasks.i245", "已复制 Markdown"));
       setTimeout(() => setCopied(false), 1500);
     } else {
-      toast.error("复制失败，请手动选择文本复制");
+      toast.error(tfNow("tasks.i246", "复制失败，请手动选择文本复制"));
     }
   }
 
@@ -63,7 +64,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
     content = (
       <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-muted-foreground text-sm">
         <FileTextIcon className="size-8 opacity-40" />
-        加载中…
+        {tfNow("common.loading", "加载中…")}
       </div>
     );
   } else if (report) {
@@ -76,7 +77,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
     content = (
       <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed py-16 text-muted-foreground text-sm">
         <FileTextIcon className="size-8 opacity-40" />
-        暂无报告
+        {tfNow("tasks.i679", "暂无报告")}
       </div>
     );
   }
@@ -85,7 +86,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
     <Card>
       <CardHeader className="flex-row items-center justify-between">
         <CardTitle className="flex items-center gap-2 text-sm">
-          <FileTextIcon className="size-4" /> 渗透测试报告（Markdown）
+          <FileTextIcon className="size-4" /> {tfNow("tasks.i680", "渗透测试报告（Markdown）")}
         </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -124,7 +125,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
           </Button>
           {report && (
             <Button size="sm" variant="outline" onClick={copy}>
-              {copied ? <CheckIcon /> : <CopyIcon />} 复制
+              {copied ? <CheckIcon /> : <CopyIcon />} {tfNow("shell.i069", "复制")}
             </Button>
           )}
           {report && (
@@ -136,15 +137,16 @@ export function ReportTab({ taskId }: { taskId: string }) {
                 setExporting(true);
                 try {
                   await api.downloadTaskDocx(taskId);
-                  toast.success("Word 已开始下载（含证据附件，文件较大请稍候）");
+                  toast.success(tfNow("findings.i030", "Word 已开始下载（含证据附件，文件较大请稍候）"));
                 } catch (e) {
-                  toast.error(`导出失败：${(e as Error).message}`);
+                  toast.error(tfNow("findings.i031", "导出失败：{message}", { message: (e as Error).message }));
                 } finally {
                   setExporting(false);
                 }
               }}
             >
-              {exporting ? <Spinner data-icon="inline-start" /> : <FileDownIcon />} {exporting ? "导出中…" : "导出 Word"}
+              {exporting ? <Spinner data-icon="inline-start" /> : <FileDownIcon />}{" "}
+              {exporting ? tfNow("fd.exporting", "导出中…") : tfNow("fd.exportWord", "导出 Word")}
             </Button>
           )}
         </div>

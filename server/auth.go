@@ -654,6 +654,34 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "用户名或密码错误")
 		return
 	}
+	// 第二因子（TOTP）：密码正确后不立即签发会话令牌，先发 5 分钟不透明挑战票据。
+	if s.totp != nil {
+		state, stateErr := s.totp.snapshot()
+		if stateErr != nil {
+			log.Printf("[auth] 读取 TOTP 状态失败: %v", stateErr)
+			writeErr(w, http.StatusServiceUnavailable, "第二因子状态不可用，请稍后再试")
+			return
+		}
+		if state.Enabled {
+			if s.mfaChallenges == nil {
+				writeErr(w, http.StatusServiceUnavailable, "登录挑战不可用，请稍后再试")
+				return
+			}
+			token, ok := s.mfaChallenges.create(ip, r.UserAgent(), state.Epoch, time.Now(), u.ID, u.Username, u.TokenVersion)
+			if !ok {
+				writeErr(w, http.StatusServiceUnavailable, "登录挑战创建失败，请稍后再试")
+				return
+			}
+			s.setMFACookie(w, r, token)
+			logMFAAudit("challenge_created", ip, u.Username)
+			writeJSON(w, 200, map[string]any{
+				"mfa_required": true,
+				"methods":      []string{"totp", "recovery"},
+				"expires_in":   int(mfaChallengeTTL / time.Second),
+			})
+			return
+		}
+	}
 	tok, err := s.issueToken(w, r, u.ID, u.Username, u.TokenVersion)
 	if err != nil {
 		writeInternalError(w, "auth login issue token", err)

@@ -21,6 +21,8 @@ export interface Task {
   last_activity_unix?: number; // unix seconds of the last activity (0/undef if none)
   paused?: boolean;
   autopilot?: boolean;
+  // created_only=true 表示「仅创建」：暂停态落库但从未运行过（v0.4.136 重跑语义）。
+  created_only?: boolean;
   queued?: boolean;
   active?: boolean;
   in_flight?: number;
@@ -96,6 +98,8 @@ export interface DeleteTaskResult {
   files_deleted: boolean;
   findings_deleted: number;
   llm_records_deleted: number;
+  /** 流量/LLM/文件清理已转入后台队列；对应计数保持 0。 */
+  cleanup_queued?: boolean;
   cleanup_warning?: string;
 }
 
@@ -383,10 +387,44 @@ export interface TaskScopeRow {
   net?: string;
   value?: string;
   source: "auto" | "agent" | "manual";
+  /** S1：approved 才进入授权白名单；pending 等待运营者处理；coverage 只做统计。 */
+  state?: "approved" | "pending" | "coverage" | "rejected";
   reason?: string;
 }
 
 export type CompanyScopeKind = "domain" | "ip" | "cidr" | "icp" | "keyword";
+
+/** S1b：越界资产隔离区条目（资产只登记为全局，不挂到任务）。 */
+export interface TaskQuarantineRow {
+  id: number;
+  task_id: string;
+  asset_id: number;
+  asset_type: string;
+  asset_label: string;
+  tool: string;
+  reason: string;
+  created_at: string;
+}
+
+/** S2 闸 4：范围越界记录的一条（被范围闸门拦下的尝试，只用于展示/纠偏）。 */
+export interface TaskScopeViolation {
+  id: number;
+  task_id: string;
+  kind: string; // egress_gate | http_scope | asset_quarantine | intent_anchor
+  target: string;
+  owner_task_id?: number; // 命中其他任务归属时的原属任务
+  detail: string;
+  created_at: string;
+}
+
+/** 自主推进（autopilot）的一条决策留痕（停滞重规划 / deadline 延长等）。 */
+export interface AutopilotEvent {
+  id: number;
+  task_id: string;
+  kind: string; // stall_nudge | deadline_extended | extend_goals | settle_suppressed | ...
+  detail: string;
+  created_at: string;
+}
 
 // 新增企业时提交的结构化资产范围规则。
 export interface CompanyScopeRule {
@@ -413,6 +451,7 @@ export interface ScopeRow {
   net?: string; // kind=ip|cidr 时有值
   value?: string; // kind=icp|keyword 时可能由后端直接返回
   raw: string; // 原始用户输入，用于显示和回填
+  state?: "approved" | "pending" | "rejected";
   reason?: string;
 }
 
@@ -966,6 +1005,109 @@ export interface AuthCheckResult {
   checked_at: string;
 }
 
+export type TaskEgressKind =
+  | "recording_proxy"
+  | "proxy_pool"
+  | "global_proxy"
+  | "direct"
+  | "strict_block";
+
+export interface TaskEgressEndpoint {
+  scheme?: string;
+  host?: string;
+  port?: string;
+  address?: string; // 已脱敏展示串：scheme://host[:port]
+  has_auth: boolean;
+  parse_ok: boolean;
+}
+
+export interface TaskEgressRoute extends TaskEgressEndpoint {
+  kind: TaskEgressKind;
+}
+
+export interface TaskEgressRole extends TaskEgressRoute {
+  role: string; // worker / planner / mainagent
+}
+
+export interface TaskEgressUpstream extends TaskEgressEndpoint {
+  kind: TaskEgressKind;
+  note?: string;
+}
+
+export interface TaskEgressCapture {
+  enabled: boolean; // settings.traffic_capture（构建时）
+  injected: boolean; // Agent 是否真的被注入记录代理地址
+  effective: boolean; // 记录代理是否在监听（running）
+  ca_present: boolean;
+  note?: string; // capture 边界说明（passthrough 不录制等）
+}
+
+export interface TaskEgressPool {
+  configured: boolean;
+  available: number;
+  strategy?: string;
+}
+
+export interface TaskEgressObserved {
+  known: boolean; // 构建期恒为 false
+  reason?: string;
+}
+
+export interface TaskEgressUASurface {
+  id: string;
+  scope: string; // native / shell / platform / external
+  class: "platform_fixed" | "runtime_default" | "tool_own" | string;
+  value?: string;
+  note?: string;
+  override?: string[];
+}
+
+export interface TaskEgressUA {
+  task_level_override: string; // none
+  observation: string; // declaration_only
+  note: string;
+  surfaces: TaskEgressUASurface[];
+}
+
+export interface TaskEgressPlatformSurface {
+  id: string;
+  scope: string; // platform / external
+  egress: string; // live_proxy_addr：每次调用实时解析
+  override?: string[];
+  note?: string;
+}
+
+export interface TaskEgressPlatform {
+  surfaces: TaskEgressPlatformSurface[];
+  note: string;
+}
+
+export interface TaskEgressSnapshot {
+  schema_version: number;
+  source: string;
+  captured_at: string;
+  build_version?: string;
+  capture: TaskEgressCapture;
+  strict_egress: boolean;
+  pool: TaskEgressPool;
+  upstream?: TaskEgressUpstream; // 仅捕获开：MITM 上游策略（声明，非实际 IP）
+  egress: TaskEgressRoute; // worker 的实际出口
+  roles: TaskEgressRole[];
+  roles_uniform: boolean;
+  observed: TaskEgressObserved;
+  platform_surfaces?: TaskEgressPlatform; // 旁路执行面：每次调用实时解析出口
+  ua: TaskEgressUA;
+}
+
+export interface TaskEgressResponse {
+  task_id: string;
+  built: boolean;
+  reason?: string;
+  compatible?: boolean; // false = 快照格式本端无法理解（不解包）
+  schema_version?: number;
+  snapshot?: TaskEgressSnapshot;
+}
+
 // ---- SRC/众测 program profile（v0.4.112，任务级） ----
 export interface ProgramProfile {
   platform?: string; // hackerone/bugcrowd/intigriti/yeswehack/other
@@ -1161,6 +1303,14 @@ export interface Settings {
   web_search_backend: string; // "ddgs" | "brave-free" | "tavily" | "deepseek"
   brave_key_set: boolean;
   tavily_key_set: boolean;
+  // DeepSeek 独立搜索凭据：base_url 明文回显（空=回退激活 LLM 配置）；key 只回显是否已设。
+  web_search_base_url?: string;
+  // scope_auto_approve：Agent 申请范围的自动批准口径（off/covered/all，默认 all）。
+  scope_auto_approve?: string;
+  web_search_api_key_set?: boolean;
+  web_search_model?: string; // 兼容保留：原生搜索接口不使用模型
+  // write-only: only sent on PUT to store/clear the key.
+  web_search_api_key?: string; // DeepSeek 独立搜索 Key；PUT 写入/清除（GET 不回显）
   // write-only: only sent on PUT to store/clear the key.
   brave_search_api_key?: string;
   tavily_search_api_key?: string;
@@ -1194,9 +1344,20 @@ export interface Settings {
   auto_finish_min_rounds?: number; // 默认 5，范围 1–50
   auto_finish_coverage_pct?: number; // 默认 0=关闭，1–100
   auto_finish_max_rounds?: number; // 默认 80，0=不限
+  autopilot_default?: boolean; // 新任务默认开启自主推进
+  autopilot_stall_minutes?: number; // 停滞判定窗口（3–120，默认 8）
+  autopilot_max_extensions?: number; // deadline 延长上限（0–10）
+  autopilot_extend_waves?: number; // 续杯波次（0–10）
+  intent_queue_limit?: number; // 派发节流队列上限（0–200，0=关闭）
+  intent_requires_gate?: boolean; // 串行前置闸门
   // 意图级软预算（v0.4.28）：单意图累计 token 到顶注入收尾提醒（不杀进程）。
   intent_budget_enabled?: boolean; // 默认 true
   intent_budget_tokens?: number; // 默认 3000000，范围 500000–20000000
+  // 上游 145 字段（KAIYANG 后端暂未实现 artifact 限额 / 意图墙钟预算，保留类型兼容）
+  artifact_max_count?: number;
+  artifact_max_bytes?: number;
+  intent_budget_minutes?: number;
+  intent_budget_mode?: string;
   // 任务级预算（v0.4.101）：0=不限；达到 warn_pct 提醒，100% 收尾。
   task_budget_tokens?: number;
   task_budget_usd?: number;
@@ -1229,6 +1390,15 @@ export interface Settings {
   notify_enabled?: boolean; // 推送总开关，默认开；用于维护期一键止血
   notify_public_base_url?: string; // 漏洞详情回链的外部访问地址；空=消息不带回链
   notify_digest_interval_min?: number; // 汇总模式周期（分钟），默认 30
+  // ---- 界面语言 / 存储 / OTel / 更新 ----
+  ui_locale?: string;
+  storage_llm_keep_days?: number;
+  storage_llm_max_rows?: number;
+  otel_enabled?: boolean;
+  otel_endpoint?: string;
+  otel_sample_ratio?: number;
+  update_mirrors?: string;
+  update_proxy?: string;
   // ---- 漏洞情报/回连（net_context 工具读取展示给 agent）----
   egress_hint?: string; // 对外可达地址说明(公网 IP/宿主内网地址等,自由文本)
   egress_port_map?: string; // 端口映射说明(容器端口→宿主端口)
@@ -1342,6 +1512,8 @@ export interface LLMProfile {
   // LLM 请求的 User-Agent：非空时替换每个模型请求的 UA；""=保持 SDK/Go 默认。
   // 用于网关/WAF 直接拦截 Go-http-client 默认 UA 的场景。
   user_agent?: string;
+  // 剥离请求历史里的 thinking 块（仅 anthropic 格式；第三方兼容端点省 40%+ 输入）。
+  strip_history_thinking?: boolean;
   // 本配置对重试的覆盖（建连/空响应/同 provider 安全窗口）。留空/全 0 = 跟随全局策略。
   retry?: LLMRetryOverride;
   // 独立提示词：纯文本。'' = 未配置；mode ∈ '' | prepend | append | replace。
@@ -1350,10 +1522,107 @@ export interface LLMProfile {
   prompt?: string;
   prompt_mode?: "" | "prepend" | "append" | "replace";
   prompt_apply_inherited?: boolean;
+  // 厂商预设来源（llmpresets.ID）。空 = 手动配置或旧数据。
+  preset_id?: string;
   // 反向引用：哪些 Agent 覆盖了本配置的思考强度（只读）。
   effort_overrides?: { agent_key: string; reasoning_effort: string; updated_at: string }[];
+  // 视觉能力三态：""=自动（探测缓存 > 预设 > 模型名 > 默认关）| "on"=强制支持 | "off"=强制不支持
+  vision_mode?: "" | "on" | "off";
+  // 解析后的实际能力（只读，后端算好返回）与结论来源：
+  vision?: boolean;
+  vision_source?: "profile" | "probe" | "preset" | "name" | "default";
   // 反向引用：哪些 Agent 用 (Agent × 本配置) 覆盖/关闭了默认提示词（只读）。
   prompt_overrides?: { agent_key: string; prompt_mode: string; prompt_chars: number; updated_at: string }[];
+}
+
+// ─── LLM 厂商知识层（v0.4.91 配置重构）───
+export interface LLMModelEntry {
+  id: string;
+  context_k: number;
+  reasoning?: boolean;
+  max_tokens?: number;
+  max_tokens_field?: string;
+  thinking_type?: string;
+  reasoning_effort?: string;
+  user_agent?: string;
+}
+export interface LLMPreset {
+  id: string;
+  name: string;
+  category: "official" | "aggregate" | "relay" | "local" | "custom";
+  format: "anthropic" | "openai" | "openai-responses";
+  base_url: string;
+  auth_note: string;
+  note: string;
+  models: LLMModelEntry[];
+  session_header_key?: string;
+  user_agent?: string;
+  strip_history_thinking?: boolean;
+  context_window_k?: number;
+  max_tokens_field?: string;
+  max_tokens?: number;
+  thinking_type?: string;
+  reasoning_effort?: string;
+}
+export interface LLMModelMeta {
+  model: string;
+  context_k: number;
+  max_output_k?: number;
+  max_tokens?: number;
+  max_tokens_field?: string;
+  thinking_type?: string;
+  reasoning_effort?: string;
+  reasoning: boolean;
+  source: "meta" | "preset" | "none";
+  vision?: boolean;
+  vision_source?: "profile" | "probe" | "preset" | "name" | "default";
+}
+
+/** POST /api/llm/url-hint —— Base URL 失焦时的本地归一结论（不发网络请求）。 */
+export interface LLMURLHint {
+  normalized: string;
+  changed: boolean;
+  confident: boolean;
+  note?: string;
+  suggested_format?: "" | "anthropic" | "openai" | "openai-responses";
+  suggested_base_url?: string;
+  protocol_reason?: string;
+}
+
+export interface LLMProbeAttempt {
+  provider: string;
+  base_url: string;
+  stage: "models" | "chat";
+  ok: boolean;
+  reachable?: boolean;
+  status_code?: number;
+  error_class?: string;
+  error?: string;
+  models_count?: number;
+}
+
+export interface LLMProbeResult {
+  ok: boolean;
+  normalized: string;
+  best: { provider: string; base_url: string; latency_ms: number; reply?: string };
+  attempts: LLMProbeAttempt[];
+  suggestion?: { provider: string; base_url: string; reason: string };
+}
+export interface LLMCheckResult {
+  ok: boolean;
+  status_class:
+    | "ok"
+    | "key_invalid"
+    | "path_or_format"
+    | "network"
+    | "server_error"
+    | "empty_list"
+    | "missing_key"
+    | "unknown";
+  error_human?: string;
+  error?: string;
+  models?: string[];
+  latency_ms?: number;
 }
 
 // ---- Agent × LLM 思考强度覆盖 ----
@@ -1637,7 +1906,7 @@ export interface PromptChainSkill {
   description: string;
   in_index: boolean;
   /** described（有描述）/ name_only（只留名称）/ absent（不在速查块）。 */
-  index_state?: "described" | "name_only" | "absent";
+  index_state: "described" | "name_only" | "absent";
   mcp_gated: string[];
 }
 
@@ -1653,7 +1922,7 @@ export interface AgentPromptChain {
   warnings: string[];
   static_only: boolean;
   /** 独立提示词上限，由后端下发（65535）。 */
-  prompt_max_runes?: number;
+  prompt_max_runes: number;
 }
 
 // ---- LLM 路由投影（只读） ----
@@ -2245,9 +2514,35 @@ export interface UpdateCheck {
   comparable?: boolean;
   /** comparable 为 false 时的说明。 */
   reason?: string;
+  /** 进行中的更新快照（页面刷新后据此接回 SSE）。 */
+  update?: UpdateProgress & { running: boolean };
+  /** 更新专用代理（KAIYANG 后端暂未提供 proxy-test；保留字段兼容上游卡片）。 */
+  update_proxy?: string;
+  update_proxy_effective?: string;
+  update_proxy_source?: string;
+  /** 更新镜像前缀候选（逗号/换行分隔；空=内置探测表）。 */
+  update_mirrors?: string;
+  update_mirrors_effective?: string[];
+  /** 上次更新结果（跨重启保留）。 */
+  last_update?: {
+    from: string;
+    to: string;
+    status: "running" | "staged" | "failed";
+    error?: string;
+    at: string;
+  };
 }
 
 /** /api/update/stream 推送的一条更新进度。 */
+/** POST /api/update/proxy-test：用指定（或当前生效）代理真实查一次 GitHub Release。 */
+export interface UpdateProxyTestResult {
+  ok: boolean;
+  proxy: string;
+  latest?: string;
+  latency_ms: number;
+  error?: string;
+}
+
 export interface UpdateProgress {
   phase: "idle" | "downloading" | "verifying" | "extracting" | "staged" | "failed";
   /** 仅下载阶段有意义（0-100）；其余阶段为 -1。 */
@@ -2277,9 +2572,9 @@ export interface HostTool {
   installable: boolean;
   purpose: string;
   install?: string;
-  kind: "apt" | "github" | "pip" | "manual";
+  kind: "apt" | "github" | "pip" | "manual" | "script";
   /** 攻击面分类，页面按它分组。 */
-  category: "network" | "dns" | "web" | "cred" | "code" | "pivot" | "oob" | "exploit" | "material" | "runtime" | "middleware" | "";
+  category: "network" | "dns" | "web" | "cred" | "code" | "pivot" | "oob" | "exploit" | "material" | "runtime" | "middleware" | "mobile" | "";
 }
 
 /** 一键安装是否可用，取决于特权助手 pojun-hostd 是否在线（Docker 部署下不在线）。 */
@@ -2636,6 +2931,73 @@ export interface KnowledgeConfig {
   dim: number;
 }
 
+// ---- 知识库 v2（上游知识条目的类型；KAIYANG 保留 v1 页面，仅补类型/API 兼容）----
+export interface KnowledgeEntry {
+  id: number;
+  title: string;
+  description: string;
+  detail: string;
+  commands: string[];
+  tags: string[];
+  layer: string;
+  origin: string;
+  status: string;
+  confidence: string;
+  source: string;
+  task_id?: number;
+  finding_id?: number;
+  uses: number;
+  last_used_at?: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  products?: string[];
+  vuln_classes?: string[];
+  platforms?: string[];
+  cve_ids?: string[];
+  license?: string;
+  quality?: number;
+}
+
+export interface KnowledgeEntryInput {
+  title?: string;
+  description?: string;
+  detail?: string;
+  commands?: string[];
+  tags?: string[];
+  layer?: string;
+  status?: string;
+  confidence?: string;
+  source?: string;
+  products?: string[];
+  vuln_classes?: string[];
+  platforms?: string[];
+  cve_ids?: string[];
+  license?: string;
+}
+
+export interface KnowledgeFacet {
+  value: string;
+  count: number;
+}
+
+export interface KnowledgeFacets {
+  products: KnowledgeFacet[];
+  vuln_classes: KnowledgeFacet[];
+  platforms: KnowledgeFacet[];
+  cve_ids: KnowledgeFacet[];
+}
+
+export interface KnowledgeRetrievalStats {
+  days: number;
+  total: number;
+  zero_result: number;
+  zero_result_rate: number;
+  p95_latency_ms: number;
+  actors: number;
+  attributed_rate: number;
+}
+
 // ---- 内网拓扑（KAIYANG Phase 7）----
 export interface TopologyNode {
   ip: string;
@@ -2712,6 +3074,8 @@ export interface ProxyPoolSubscription {
 export interface LocalProxyCandidate {
   url: string;
   port: number;
+  /** 端口在监听；ok 还要求经它真实出网成功。 */
+  listening?: boolean;
   ok: boolean;
   latency_ms: number;
   exit_ip?: string;
@@ -2808,6 +3172,49 @@ export interface TLSACMEConfig {
   tls_addr: string;
 }
 
+export interface MFAStatus {
+  enabled: boolean;
+  bound_at?: string;
+  recovery_codes_remaining: number;
+}
+
+export interface AdminHardening {
+  path_prefix_enabled: boolean;
+  path_prefix: string;
+  host_allow_enabled: boolean;
+  host_allowlist: string;
+  /** 本次请求的有效 Host（已去端口/小写）；用于自锁提示。 */
+  current_host?: string;
+  /** 前缀是否已在运行期生效（关闭时为 false）。 */
+  prefix_effective?: boolean;
+}
+
+export interface StatusBar {
+  available: boolean;
+  cpu_percent: number;
+  mem_used: number; // bytes
+  mem_total: number; // bytes
+  disk_used_percent: number;
+  uptime_seconds: number;
+  sampled_at: string;
+}
+
+export interface EgressStatus {
+  capture: boolean;
+  strict: boolean;
+  source: "recording" | "pool" | "global" | "strict-block" | "recording-unavailable" | "direct";
+  proxy?: string;
+  ready: boolean;
+  blocked: boolean;
+  reason?: string;
+  ca_ready: boolean;
+  pool_available: number;
+  /** 目标请求实际会直连（未命中录制/池/全局，且未被 strict 阻断）。 */
+  direct?: boolean;
+  /** 已配置池或全局/上游代理，但本次仍会直连——静默泄漏信号。 */
+  leaking?: boolean;
+}
+
 export interface TLSSettings {
   mode: TLSMode;
   https_addr: string;
@@ -2868,6 +3275,8 @@ export interface TLSStatusResp {
   listen_addr: string;
   urls: string[];
   firewall: TLSFirewallStatus;
+  /** 容器部署（存在 /.dockerenv）：改监听端口需同步 compose ports。 */
+  containerized?: boolean;
 }
 
 // ---- 资源自适应（GET/PUT /api/resource） ----

@@ -96,7 +96,16 @@ func DSN() (dsn, source string, err error) {
 
 // DB wraps the shared *sql.DB. PG handles its own connection pool + concurrency
 // (MVCC), so unlike the old SQLite store there is no process-wide write mutex.
-type DB struct{ *sql.DB }
+type DB struct {
+	*sql.DB
+	// scopeAutoApprove 是 scope_auto_approve 策略的运行时 provider（off/covered/all）。
+	// nil = off（S1 人工审批）。经 SetScopeAutoApprove 注入，Assets() 派生的
+	// AssetStore 一并继承（Assets 每次返回新实例，字段放 DB 层才能全局生效）。
+	scopeAutoApprove func() string
+}
+
+// SetScopeAutoApprove 注入策略 provider；server 启动时调用一次。
+func (d *DB) SetScopeAutoApprove(fn func() string) { d.scopeAutoApprove = fn }
 
 // ensureDatabase connects to the postgres system database and creates the target
 // database if it does not exist. dsn must be a postgres:// URL.
@@ -153,7 +162,7 @@ func Open(dsn string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
 	}
-	d := &DB{sqlDB}
+	d := &DB{DB: sqlDB}
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
 	// Keep the dedicated lock connection checked out until both DDL and seeding
 	// finish so concurrent application instances cannot initialize out of order.
@@ -190,7 +199,7 @@ func OpenReadOnly(dsn string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("ping postgres (%s): %w", config.Redact(dsn), err)
 	}
-	return &DB{sqlDB}, nil
+	return &DB{DB: sqlDB}, nil
 }
 
 // builtinAgent describes one of the fixed agents and its prompt-variable catalog.
@@ -210,26 +219,26 @@ func intp(v int) *int { return &v }
 // 注：planner/worker/mainagent/auto 的交互式 shell 默认由下方 interactive_shell_default_v1
 // 块统一置 true（尊重后续 toggle）；这里的 interactiveShell 只给需要「建行即默认开」的新 agent。
 var builtinAgents = []builtinAgent{
-	{"goals", "目标拆解", "goals", "把渗透任务目标拆解成若干独立、可验证的子目标。", []promptVar{
-		{"EngagementDescription", "任务描述（测试对象/背景）", "测试 example.com 站点", "exploration"},
+	{"goals", "Goal Breakdown", "goals", "Breaks a pentest task goal into independent, verifiable sub-goals.", []promptVar{
+		{"EngagementDescription", "Task description (target/background)", "Test the example.com site", "exploration"},
 		// Now 是全局 runtime 变量(见 server.globalPromptVars),不再在各 agent 目录里
 		// 重复定义,否则 withGlobalVars 追加时会与全局项撞名。
 	}, false, nil},
-	{"planner", "规划", "planner", "读取态势、判定目标，只在确有未覆盖的新方向时补充探索意图（每任务一个规划循环）。", []promptVar{
-		{"Goal", "任务总目标", "拿下 example.com 的管理员权限", "exploration"},
-		{"AssetSummary", "资产计数/类型分布摘要(可选)", "domain:3 ip:5 site:2", "distilled"},
+	{"planner", "Planner", "planner", "Reads the situation and evaluates goals; adds exploration intents only for genuinely uncovered directions (one planning loop per task).", []promptVar{
+		{"Goal", "Overall task goal", "Gain admin access on example.com", "exploration"},
+		{"AssetSummary", "Asset count/type summary (optional)", "domain:3 ip:5 site:2", "distilled"},
 	}, false, nil},
-	{"mainagent", "主", "main", "人机接口：观察进展，把人的意图落成 hint 或高优先级意图。", []promptVar{
-		{"Goal", "当前任务目标", "拿下 example.com 的管理员权限", "exploration"},
-		{"AssetSummary", "开局态势摘要(可选)", "domain:3 ip:5", "distilled"},
-		{"FindingsSummary", "已确认漏洞摘要(可选)", "high:1 medium:2", "distilled"},
+	{"mainagent", "Main", "main", "Human interface: watches progress and turns human intent into hints or high-priority intents.", []promptVar{
+		{"Goal", "Current task goal", "Gain admin access on example.com", "exploration"},
+		{"AssetSummary", "Opening situation summary (optional)", "domain:3 ip:5", "distilled"},
+		{"FindingsSummary", "Confirmed-findings summary (optional)", "high:1 medium:2", "distilled"},
 	}, false, nil},
-	{"worker", "执行", "worker", "领取一条意图执行，把发现的事实/漏洞写回知识图谱后停止。", []promptVar{
-		{"ProxyAddr", "记录代理地址(驱动 if 双文案)", "127.0.0.1:8080", "runtime"},
-		{"WorkerName", "worker 自我标识(可选)", "worker-1", "runtime"},
+	{"worker", "Worker", "worker", "Claims one intent and executes it, writing discovered facts/findings back to the knowledge graph, then stops.", []promptVar{
+		{"ProxyAddr", "Recorded proxy address (drives conditional copy)", "127.0.0.1:8080", "runtime"},
+		{"WorkerName", "Worker self-identifier (optional)", "worker-1", "runtime"},
 	}, false, nil},
 	// Auto:内置「平台操作」agent。不参与渗透编排循环,经对话页驱动,用工具操作平台。
-	{"auto", "Auto", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
+	{"auto", "Auto", "assistant", "Platform operations assistant: manages tasks (create/view/pause/hint) and assets via tools; can create/edit skills, custom tools, and MCP servers.", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
 	{"pentest", "渗透测试", "assistant", "独立渗透 agent：一人从侦察→找攻击面→深入利用→验证→收尾走完整条链，自己规划、自己执行、自己对抗式验证。", nil, true, intp(0)},
 	// 规划纠偏（上游 v0.4.124）：任务级只读+控制面会话，不执行目标操作。
@@ -343,10 +352,8 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
-	// v0.4.2 起移除自研蜜罐反制规则（改用 honeydetect 蜜罐识别 + 反 AI 陷阱），
-	// 已部署实例里由 v8 批次种下的规则在这里一次性清掉；用户自建规则不受影响。
-	if err := d.removeHoneypotInterceptRules(); err != nil {
-		return fmt.Errorf("remove honeypot intercept rules: %w", err)
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
 	}
 	if err := d.migrateListenerRuleTimeout(); err != nil {
 		return fmt.Errorf("migrate listener rule timeout: %w", err)
@@ -527,6 +534,12 @@ var builtinSkillVisibility = map[string][]string{
 	"kbc-stopen":                    {"planner", "pentest", "worker"},
 	"kbc-tgsec-suite":               {"planner", "pentest", "worker"},
 	"kbc-web-sec":                   {"planner", "pentest", "worker"},
+	// rea 技能线（方法论翻译自 morluto/rea，MIT）：
+	// 二进制逆向与逆向结论验证是执行面手法（worker/pentest）；
+	// App 行为分析产出接口/风控/行为线索，planner 据它判方向与派单。
+	"rea-binary-reversing":      {"pentest", "worker"},
+	"rea-app-behavior-analysis": {"planner", "pentest", "worker"},
+	"rea-vuln-verification":     {"pentest", "worker"},
 }
 
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
@@ -965,17 +978,38 @@ ON CONFLICT DO NOTHING`,
 	return nil
 }
 
-// removeHoneypotInterceptRules 一次性删除 v8 批次种下的蜜罐反制规则。
-// 只删名字前缀精确匹配的内置规则，不碰用户自建规则；settings flag 保证幂等。
-func (d *DB) removeHoneypotInterceptRules() error {
-	const flag = "intercept_remove_honeypot_v8"
-	if v, _, _ := d.GetSetting(flag); v == "done" {
-		return nil
-	}
-	if _, err := d.Exec(`DELETE FROM intercept_rules WHERE name LIKE '[内置] 蜜罐反制·%'`); err != nil {
+// seedDefaultInterceptRulesV7 brings the honeypot countermeasure rules (issue
+// #118) into the intercept system：针对 ArtexPot 三类攻击形态（git config 执行
+// 面、pickle 反序列化、curl|bash/pip install 目标来源包等）新增 judge 规则。
+// 与 V4/V5/V6 同款「按名补种」：flag 早退也可能吞掉新规则。
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	if err := d.seedBuiltinInterceptRulesBatch("v8", "intercept_default_rules_v8_honeypot"); err != nil {
 		return err
 	}
-	return d.SetSetting(flag, "done")
+	for _, r := range builtinInterceptRules {
+		if r.seedBatch != "v8" {
+			continue
+		}
+		var exists bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM intercept_rules WHERE name=$1)`, r.name).Scan(&exists); err != nil {
+			return fmt.Errorf("probe v8 rule %q: %w", r.name, err)
+		}
+		if exists {
+			continue // 用户编辑过或已插入——不动
+		}
+		if _, err := d.Exec(`
+INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
+VALUES ($1, true, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT DO NOTHING`,
+			r.name, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
+			r.timeoutEnabled, r.timeoutSeconds, r.timeoutAction,
+		); err != nil {
+			return fmt.Errorf("reseed v8 rule %q: %w", r.name, err)
+		}
+	}
+	// v7 规则全部匹配 tool_input（Bash 等执行面工具），Bash 已在默认启用集内，
+	// 无需补 enabled 工具。
+	return nil
 }
 
 // migrateListenerRuleTimeout 把「启停回连接收器」这条 ask 规则的超时策略从

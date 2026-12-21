@@ -6,14 +6,15 @@ import { Badge } from "@/components/ui/badge";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import type { ParsedCompanyScopeText } from "@/lib/company-scope";
+import { tfNow } from "@/lib/i18n/now";
 import type { CompanyScopeKind } from "@/lib/types";
 
 const SCOPE_KIND_LABELS: Record<CompanyScopeKind, string> = {
-  domain: "域名",
+  domain: tfNow("assets.i008", "域名"),
   ip: "IP",
   cidr: "CIDR",
   icp: "ICP",
-  keyword: "关键词",
+  keyword: tfNow("tasks.i095", "关键词"),
 };
 
 export function ScopeTextEditor({
@@ -21,8 +22,8 @@ export function ScopeTextEditor({
   value,
   onValueChange,
   parsed,
-  label = "资产范围",
-  description = "每行一条，自动识别域名、IP、CIDR、ICP 备案和企业关键词。",
+  label = tfNow("assets.col.scope", "资产范围"),
+  description = tfNow("assets.i080", "每行一条，自动识别域名、IP、CIDR、ICP 备案和企业关键词。"),
 }: {
   id: string;
   value: string;
@@ -46,13 +47,16 @@ export function ScopeTextEditor({
         rows={8}
         value={value}
         aria-invalid={parsed.errors.length > 0}
-        placeholder={"example.com\n203.0.113.10\n198.51.100.0/24\n京ICP备12345678号-1\n企业名称关键词"}
+        placeholder={tfNow(
+          "assets.i081",
+          "example.com\n203.0.113.10\n198.51.100.0/24\n京ICP备12345678号-1\n企业名称关键词",
+        )}
         className="min-h-36 resize-y font-mono text-sm"
         onChange={(event) => onValueChange(event.target.value)}
       />
       {parsed.rules.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
-          <span>已识别 {parsed.rules.length} 条</span>
+          <span>{tfNow("assets.i100", "已识别")} {parsed.rules.length} {tfNow("traffic.totalUnit", "条")}</span>
           {Object.entries(SCOPE_KIND_LABELS).map(([kind, kindLabel]) => {
             const count = counts.get(kind as CompanyScopeKind) ?? 0;
             return count > 0 ? (
@@ -67,10 +71,10 @@ export function ScopeTextEditor({
         <FieldError>
           {parsed.errors.slice(0, 5).map((item) => (
             <span key={`${item.line}-${item.error}`} className="block">
-              第 {item.line} 行：{item.error}
+              {tfNow("shell.i288", "第 {n} 行：", { n: item.line })}{item.error}
             </span>
           ))}
-          {parsed.errors.length > 5 && <span className="block">另有 {parsed.errors.length - 5} 行错误</span>}
+          {parsed.errors.length > 5 && <span className="block">{tfNow("shell.i254", "另有")} {parsed.errors.length - 5} {tfNow("assets.i102", "行错误")}</span>}
         </FieldError>
       )}
     </Field>

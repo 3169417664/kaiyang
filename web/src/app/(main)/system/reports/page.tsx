@@ -4,6 +4,9 @@ import * as React from "react";
 
 import { DownloadIcon, RefreshCwIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PageHeader } from "@/components/page-header";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import { withBase } from "@/lib/base-path";
 import type { ReportRecord, ReportSettings, ReportTemplate } from "@/lib/types";
 
 type TemplateForm = {
@@ -49,6 +53,7 @@ function templateToForm(t: ReportTemplate): TemplateForm {
 }
 
 export default function ReportsPage() {
+  const confirm = useConfirm();
   const [settings, setSettings] = React.useState<ReportSettings>({
     company_name: "", company_name_en: "", logo_path: "", personnel: [], cvss_version: "3.1",
   });
@@ -92,7 +97,7 @@ export default function ReportsPage() {
 
   async function download(r: ReportRecord) {
     // HttpOnly Cookie 由浏览器自动携带，前端不接触令牌。
-    const res = await fetch(`/api/reports/${r.id}/download`, { credentials: "same-origin" });
+    const res = await fetch(withBase(`/api/reports/${r.id}/download`), { credentials: "same-origin" });
     if (!res.ok) { toast.error(`下载失败: ${res.status}`); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -149,7 +154,13 @@ export default function ReportsPage() {
   }
 
   async function removeTemplate(t: ReportTemplate) {
-    if (!window.confirm(`删除模板「${t.name}」？`)) return;
+    const ok = await confirm({
+      title: `删除模板「${t.name}」？`,
+      description: "模板删除后不可恢复，已有报告不受影响。",
+      confirmText: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteReportTemplate(t.id);
       if (form.id === t.id) setForm(emptyTemplate);
@@ -159,16 +170,17 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl">报告管理</h1>
-          <p className="mt-1 text-muted-foreground text-sm">中文 docx 交付件；报告文件存放在 keyDir/report_assets，不在工作区。</p>
-        </div>
-        <Button variant="outline" onClick={load} disabled={loading}>
-          <RefreshCwIcon className="size-4" /> 刷新
-        </Button>
-      </div>
+    <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <PageHeader
+        eyebrow="知识库"
+        title="报告管理"
+        description="中文 docx 交付件；报告文件存放在 keyDir/report_assets，不在工作区。"
+        actions={
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCwIcon className="size-4" /> 刷新
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -355,7 +367,13 @@ export default function ReportsPage() {
                         <DownloadIcon className="size-4" /> 下载
                       </Button>
                       <Button size="sm" variant="ghost" className="text-destructive" onClick={async () => {
-                        if (!window.confirm(`删除报告 #${r.id}？`)) return;
+                        const ok = await confirm({
+                          title: `删除报告 #${r.id}？`,
+                          description: "报告文件与记录将一并删除，不可恢复。",
+                          confirmText: "删除",
+                          destructive: true,
+                        });
+                        if (!ok) return;
                         try { await api.deleteReport(r.id); toast.success("已删除"); await load(); }
                         catch (e) { toast.error((e as Error).message || "删除失败"); }
                       }}>

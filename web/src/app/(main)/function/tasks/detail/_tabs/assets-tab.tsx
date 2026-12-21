@@ -40,6 +40,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
+import { tfNow } from "@/lib/i18n/now";
 import { taskAssetSourceLabel } from "@/lib/task-assets";
 import type { Asset, NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -47,22 +48,22 @@ import { cn } from "@/lib/utils";
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const METHOD_COLOR: Record<string, string> = {
-  DELETE: "bg-red-100 text-red-700",
-  GET: "bg-emerald-100 text-emerald-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
-  PATCH: "bg-orange-100 text-orange-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
+  DELETE: "bg-destructive/15 text-destructive",
+  GET: "bg-success/15 text-success",
+  HEAD: "bg-muted text-muted-foreground",
+  OPTIONS: "bg-muted text-muted-foreground",
+  PATCH: "bg-primary/15 text-primary",
+  POST: "bg-info/15 text-info",
+  PUT: "bg-warning/15 text-warning",
 };
 
 const TABS: { key: NewAssetType; label: string; icon: LucideIcon }[] = [
-  { key: "root_domain", label: "根域名", icon: GlobeIcon },
+  { key: "root_domain", label: tfNow("dashboard.asset.rootDomain", "根域名"), icon: GlobeIcon },
   { key: "ip", label: "IP", icon: NetworkIcon },
-  { key: "subdomain", label: "子域名", icon: GlobeIcon },
-  { key: "app", label: "应用", icon: SmartphoneIcon },
-  { key: "service", label: "服务", icon: LayoutTemplateIcon },
-  { key: "endpoint", label: "接口", icon: LinkIcon },
+  { key: "subdomain", label: tfNow("dashboard.asset.subdomain", "子域名"), icon: GlobeIcon },
+  { key: "app", label: tfNow("dashboard.asset.app", "应用"), icon: SmartphoneIcon },
+  { key: "service", label: tfNow("dashboard.asset.service", "服务"), icon: LayoutTemplateIcon },
+  { key: "endpoint", label: tfNow("assets.i001", "接口"), icon: LinkIcon },
 ];
 
 function firstText(values: Array<string | undefined>, fallback: string): string {
@@ -103,10 +104,10 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-destructive";
+  if (code >= 400) return "text-warning";
+  if (code >= 300) return "text-info";
+  if (code >= 200) return "text-success";
   return "text-muted-foreground";
 }
 
@@ -133,7 +134,10 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
 
 function SourceCell({ asset }: { asset: Asset }) {
   const source = firstText([asset.task_source], "legacy");
-  const summary = firstText([asset.task_source_summary], "由历史任务资产关联迁移，暂无更详细来源说明");
+  const summary = firstText(
+    [asset.task_source_summary],
+    tfNow("tasks.i012", "由历史任务资产关联迁移，暂无更详细来源说明"),
+  );
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -146,7 +150,7 @@ function SourceCell({ asset }: { asset: Asset }) {
           <span className="font-medium">{taskAssetSourceLabel(source)}</span>
           <span className="[overflow-wrap:anywhere]">{summary}</span>
           {asset.task_source_node_id ? (
-            <span className="font-mono opacity-80">来源节点 #{asset.task_source_node_id}</span>
+            <span className="font-mono opacity-80">{tfNow("tasks.i610", "来源节点 #")}{asset.task_source_node_id}</span>
           ) : null}
         </div>
       </TooltipContent>
@@ -192,7 +196,7 @@ function AssetCard({
     tableRows = (
       <TableRow>
         <TableCell colSpan={cols.length} className="py-10 text-center text-muted-foreground text-sm">
-          当前分类暂无测试资产
+          {tfNow("tasks.i611", "当前分类暂无测试资产")}
         </TableCell>
       </TableRow>
     );
@@ -227,7 +231,7 @@ function AssetCard({
               <SelectGroup>
                 {PAGE_SIZES.map((value) => (
                   <SelectItem key={value} value={String(value)}>
-                    {value} / 页
+                    {value} {tfNow("traffic.perPage", "/ 页")}
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -243,7 +247,7 @@ function AssetCard({
                 size="icon-sm"
                 disabled={page <= 0}
                 onClick={() => onPage(Math.max(0, page - 1))}
-                aria-label="上一页"
+                aria-label={tfNow("shell.i023", "上一页")}
               >
                 <ChevronLeftIcon />
               </Button>
@@ -255,7 +259,7 @@ function AssetCard({
                 size="icon-sm"
                 disabled={page + 1 >= pageCount}
                 onClick={() => onPage(Math.min(pageCount - 1, page + 1))}
-                aria-label="下一页"
+                aria-label={tfNow("shell.i024", "下一页")}
               >
                 <ChevronRightIcon />
               </Button>
@@ -293,11 +297,16 @@ function AddTaskAssetsSheet({
     try {
       const result = await api.registerTaskAssetScopes(taskId, parsedScope.rules);
       const assetSummary = result.assets_linked + result.assets_existing;
-      toast.success(`已登记 ${result.requested} 条范围，关联 ${assetSummary} 项域名/IP 资产`);
+      toast.success(
+        tfNow("tasks.i013", "已登记 {requested} 条范围，关联 {assetsummary} 项域名/IP 资产", {
+          requested: result.requested,
+          assetsummary: assetSummary,
+        }),
+      );
       onAttached();
       onOpenChange(false);
     } catch (reason) {
-      toast.error(`新增失败：${String((reason as Error)?.message ?? reason)}`);
+      toast.error(tfNow("tasks.i014", "新增失败：{reason}", { reason: String((reason as Error)?.message ?? reason) }));
     } finally {
       setSaving(false);
     }
@@ -307,9 +316,9 @@ function AddTaskAssetsSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full sm:max-w-xl">
         <SheetHeader>
-          <SheetTitle>新增测试资产</SheetTitle>
+          <SheetTitle>{tfNow("tasks.i015", "新增测试资产")}</SheetTitle>
           <SheetDescription>
-            直接填写测试范围。域名和 IP 会创建或复用全局资产；CIDR、ICP 和关键词作为 Agent 范围上下文。
+            {tfNow("tasks.i612", "直接填写测试范围。域名和 IP 会创建或复用全局资产；CIDR、ICP 和关键词作为 Agent 范围上下文。")}
           </SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
@@ -318,20 +327,20 @@ function AddTaskAssetsSheet({
             value={scopeText}
             onValueChange={setScopeText}
             parsed={parsedScope}
-            label="测试资产与范围"
-            description="每行一条，自动识别域名、IP、CIDR、ICP 备案和关键词。"
+            label={tfNow("tasks.i016", "测试资产与范围")}
+            description={tfNow("tasks.i017", "每行一条，自动识别域名、IP、CIDR、ICP 备案和关键词。")}
           />
         </div>
         <SheetFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {tfNow("common.cancel", "取消")}
           </Button>
           <Button
             onClick={() => void attach()}
             disabled={saving || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}
           >
             {saving ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
-            登记 {parsedScope.rules.length > 0 ? parsedScope.rules.length : ""} 条
+            {tfNow("tasks.i613", "登记")} {parsedScope.rules.length > 0 ? parsedScope.rules.length : ""} {tfNow("traffic.totalUnit", "条")}
           </Button>
         </SheetFooter>
       </SheetContent>
@@ -404,7 +413,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
           setRows([]);
           setTotal(0);
         } else {
-          toast.error(`加载任务资产失败：${message}`);
+          toast.error(tfNow("tasks.i018", "加载任务资产失败：{message}", { message: message }));
         }
       } finally {
         if (active && assetsRequestRef.current === request) {
@@ -438,11 +447,13 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     setRemoving(true);
     try {
       await api.detachTaskAsset(taskId, removeTarget.id);
-      toast.success(`已将 ${assetLabel(removeTarget)} 移出当前任务`);
+      toast.success(
+        tfNow("tasks.i019", "已将 {removetarget} 移出当前任务", { removetarget: assetLabel(removeTarget) }),
+      );
       setRemoveTarget(null);
       refresh();
     } catch (reason) {
-      toast.error(`移出失败：${String((reason as Error)?.message ?? reason)}`);
+      toast.error(tfNow("tasks.i020", "移出失败：{reason}", { reason: String((reason as Error)?.message ?? reason) }));
     } finally {
       setRemoving(false);
     }
@@ -471,8 +482,8 @@ export function AssetsTab({ taskId }: { taskId: string }) {
       variant="ghost"
       size="icon-sm"
       onClick={() => setRemoveTarget(asset)}
-      aria-label={`将资产 ${assetLabel(asset)} 移出任务`}
-      title="移出任务"
+      aria-label={tfNow("tasks.i021", "将资产 {asset} 移出任务", { asset: assetLabel(asset) })}
+      title={tfNow("tasks.i022", "移出任务")}
     >
       <Trash2Icon />
     </Button>
@@ -495,8 +506,8 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-medium text-sm">测试资产</h2>
-          <p className="text-muted-foreground text-xs">当前任务共关联 {totalAll} 项资产</p>
+          <h2 className="font-medium text-sm">{tfNow("tasks.i023", "测试资产")}</h2>
+          <p className="text-muted-foreground text-xs">{tfNow("tasks.i614", "当前任务共关联")} {totalAll} {tfNow("tasks.i615", "项资产")}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" disabled={exporting} onClick={() => void exportCsv()}
@@ -505,7 +516,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
           </Button>
           <Button size="sm" onClick={() => setAddOpen(true)}>
             <PlusIcon data-icon="inline-start" />
-            新增测试资产
+            {tfNow("tasks.i015", "新增测试资产")}
           </Button>
         </div>
       </div>
@@ -530,7 +541,15 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         {searchBox}
 
         <TabsContent value="root_domain" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["域名", "ICP 备案", "来源", "操作"]} {...commonCardProps}>
+          <AssetCard
+            cols={[
+              tfNow("assets.i008", "域名"),
+              tfNow("assets.i009", "ICP 备案"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="font-medium font-mono text-xs">{asset.domain}</TableCell>
@@ -545,7 +564,17 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["IP", "C段", "绑定域名", "开放端口", "来源", "操作"]} {...commonCardProps}>
+          <AssetCard
+            cols={[
+              "IP",
+              tfNow("assets.i013", "C段"),
+              tfNow("assets.i014", "绑定域名"),
+              tfNow("assets.i015", "开放端口"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="font-medium font-mono text-xs">{asset.ip}</TableCell>
@@ -571,7 +600,17 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="subdomain" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["域名", "根域名", "解析类型", "解析值", "来源", "操作"]} {...commonCardProps}>
+          <AssetCard
+            cols={[
+              tfNow("assets.i008", "域名"),
+              tfNow("dashboard.asset.rootDomain", "根域名"),
+              tfNow("assets.i016", "解析类型"),
+              tfNow("assets.i017", "解析值"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="font-medium font-mono text-xs">{asset.domain}</TableCell>
@@ -590,7 +629,18 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="app" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["应用", "地址", "分类", "标题", "指纹", "来源", "操作"]} {...commonCardProps}>
+          <AssetCard
+            cols={[
+              tfNow("dashboard.asset.app", "应用"),
+              tfNow("tasks.i024", "地址"),
+              tfNow("assets.i019", "分类"),
+              tfNow("assets.i022", "标题"),
+              tfNow("assets.i023", "指纹"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="max-w-48 truncate font-medium text-xs">{asset.app_name || "—"}</TableCell>
@@ -613,7 +663,16 @@ export function AssetsTab({ taskId }: { taskId: string }) {
 
         <TabsContent value="service" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AssetCard
-            cols={["地址 / 服务", "状态码", "标题", "响应长度", "指纹", "认证", "来源", "操作"]}
+            cols={[
+              tfNow("tasks.i025", "地址 / 服务"),
+              tfNow("assets.i021", "状态码"),
+              tfNow("assets.i022", "标题"),
+              tfNow("tasks.i026", "响应长度"),
+              tfNow("assets.i023", "指纹"),
+              tfNow("assets.i024", "认证"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
             {...commonCardProps}
           >
             {rows.map((asset) => {
@@ -654,7 +713,9 @@ export function AssetsTab({ taskId }: { taskId: string }) {
                             className="inline-flex items-center gap-1 text-[11px]"
                           >
                             <KeyRoundIcon className="size-3 text-muted-foreground" />
-                            <span className="font-mono">{item.type || item.username || "认证"}</span>
+                            <span className="font-mono">
+                              {item.type || item.username || tfNow("assets.i024", "认证")}
+                            </span>
                           </span>
                         );
                       })
@@ -671,7 +732,16 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="endpoint" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["方法", "完整地址", "参数", "来源", "操作"]} {...commonCardProps}>
+          <AssetCard
+            cols={[
+              tfNow("traffic.method", "方法"),
+              tfNow("assets.i025", "完整地址"),
+              tfNow("assets.i026", "参数"),
+              tfNow("shell.egress.sourcePrefix", "来源"),
+              tfNow("common.actions", "操作"),
+            ]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="w-16">
@@ -704,14 +774,18 @@ export function AssetsTab({ taskId }: { taskId: string }) {
       <AlertDialog open={Boolean(removeTarget)} onOpenChange={(open) => !open && !removing && setRemoveTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>移出当前任务？</AlertDialogTitle>
+            <AlertDialogTitle>{tfNow("tasks.i027", "移出当前任务？")}</AlertDialogTitle>
             <AlertDialogDescription className="[overflow-wrap:anywhere]">
-              {removeTarget ? `将“${assetLabel(removeTarget)}”从当前任务的测试资产中移出。` : ""}
-              全局资产、关联流量和历史黑板锚点会继续保留。
+              {removeTarget
+                ? tfNow("tasks.i028", "将“{removetarget}”从当前任务的测试资产中移出。", {
+                    removetarget: assetLabel(removeTarget),
+                  })
+                : ""}
+              {tfNow("tasks.i616", "全局资产、关联流量和历史黑板锚点会继续保留。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={removing}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={removing}>{tfNow("common.cancel", "取消")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={removing}
@@ -721,7 +795,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
               }}
             >
               {removing ? <Spinner data-icon="inline-start" /> : <Trash2Icon data-icon="inline-start" />}
-              {removing ? "移出中" : "确认移出"}
+              {removing ? tfNow("tasks.i029", "移出中") : tfNow("tasks.i030", "确认移出")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

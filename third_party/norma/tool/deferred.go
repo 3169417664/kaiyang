@@ -205,9 +205,9 @@ func NewSearchExtraTools(reg *Registry, deferred []string) CoreTool {
 			var b strings.Builder
 			fmt.Fprintf(&b, "Found %d deferred tool(s). Invoke with %s({\"tool_name\":\"<name>\",\"params\":{...}}):\n",
 				len(matches), ExecuteExtraToolName)
-			for _, t := range matches {
-				schemaJSON, _ := json.Marshal(t.InputSchema())
-				fmt.Fprintf(&b, "\n## %s\n%s\nparams schema: %s\n", t.Name(), t.Description(), string(schemaJSON))
+			for _, t := range SchemasForTools(matches) {
+				schemaJSON, _ := json.Marshal(t.InputSchema)
+				fmt.Fprintf(&b, "\n## %s\n%s\nparams schema: %s\n", t.Name, t.Description, string(schemaJSON))
 			}
 			return Text(b.String()), nil
 		},

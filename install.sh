@@ -29,7 +29,14 @@ WITH_KB=1
 # tgsec 知识源（约 100MB 压缩）：tgsec-kb / tgsec-offensive 技能检索的数据。
 # 默认装；--no-kb-tgsec 可跳过。与 artex-kb（POC 知识库）是两套东西。
 WITH_KB_TGSEC=1
+# 监听地址。默认保持 KAIYANG 现有语义 :8787（所有接口）。
+# 环境变量 LISTEN_ADDR 与 --listen 都视为显式；归一化在 normalize_listen。
+LISTEN_EXPLICIT=0
+if [ -n "${LISTEN_ADDR:-}" ]; then LISTEN_EXPLICIT=1; fi
 LISTEN_ADDR="${LISTEN_ADDR:-:8787}"
+LISTEN_PORT=8787
+PROBE_HOST="127.0.0.1"
+PUBLISH_HOST=""
 PROXY_ADDR="${PROXY_ADDR:-127.0.0.1:8788}"
 PG_SUPER="${PG_SUPER:-postgres}"
 # 安装期出网代理（apt / curl / go 下载走它）。留空 = 直连。
@@ -41,6 +48,9 @@ INSTALL_PROXY="${INSTALL_PROXY:-${HTTPS_PROXY:-}}"
 MIRROR="${KAIYANG_MIRROR:-${POJUN_MIRROR:-}}"
 # macOS 自带 bash 3.2（不支持 ${var,,} 小写展开），用 tr 做兼容
 IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+# 工具链安装分组开关（choose_tool_groups 交互改写；默认全量）
+TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1
+TOOLS_CHOSEN=0
 ASSUME_YES=0
 # 是否安装特权助手 kaiyang-hostd(提供「系统 → 宿主环境」页的一键安装)。
 # 默认装;不想让 Web 端具备装包能力时用 --no-installer 关掉。
@@ -55,6 +65,30 @@ info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# firewall_allow_hint PORT：检测 ufw/firewalld 是否处于 active，仅提示放行命令
+# （只提示，不自动改防火墙规则）。
+firewall_allow_hint(){
+  local p="$1" ufw_out=""
+  if command -v ufw >/dev/null 2>&1; then
+    if [ "$(id -u)" = "0" ]; then
+      ufw_out="$(LC_ALL=C ufw status 2>/dev/null || true)"
+    else
+      ufw_out="$(sudo -n LC_ALL=C ufw status 2>/dev/null || true)"
+    fi
+    if printf '%s\n' "$ufw_out" | grep -qE '^[[:space:]]*Status:[[:space:]]*active[[:space:]]*$'; then
+      warn "检测到 ufw 已启用：如其他主机无法访问，放行端口 ${p} → sudo ufw allow ${p}/tcp"
+      return 0
+    fi
+  fi
+  if command -v firewall-cmd >/dev/null 2>&1; then
+    if firewall-cmd --state >/dev/null 2>&1 || \
+       { [ "$(id -u)" != "0" ] && sudo -n firewall-cmd --state >/dev/null 2>&1; }; then
+      warn "检测到 firewalld 已启用：如其他主机无法访问，放行端口 → sudo firewall-cmd --add-port=${p}/tcp --permanent && sudo firewall-cmd --reload"
+    fi
+  fi
+  return 0
+}
 
 usage(){
   cat <<EOF
@@ -76,7 +110,7 @@ POJUN 安装脚本
 通用:
   --version=VER          版本，默认 latest（如 v0.3.20）
   --dir=PATH             安装目录（默认 /opt/kaiyang）
-  --listen=ADDR          监听地址（默认 :8787）
+  --listen=ADDR          监听地址（默认 :8787，监听所有接口；仅本机用 127.0.0.1:8787）
   --proxy=ADDR           流量记录代理地址（默认 127.0.0.1:8788）
   --install-proxy=URL    安装期出网代理，如 http://10.0.0.14:7897（默认取 \$HTTPS_PROXY）
   -y, --yes              非交互，全部用默认值
@@ -108,7 +142,7 @@ for arg in "$@"; do
     --no-kb-tgsec)     WITH_KB_TGSEC=0 ;;
     --version=*)       VERSION="${arg#--version=}" ;;
     --dir=*)           INSTALL_DIR="${arg#--dir=}"; DIR_EXPLICIT=1 ;;
-    --listen=*)        LISTEN_ADDR="${arg#--listen=}" ;;
+    --listen=*)        LISTEN_ADDR="${arg#--listen=}"; LISTEN_EXPLICIT=1 ;;
     --proxy=*)         PROXY_ADDR="${arg#--proxy=}" ;;
     --install-proxy=*) INSTALL_PROXY="${arg#--install-proxy=}" ;;
     --user=*)          RUN_USER="${arg#--user=}" ;;
@@ -179,25 +213,6 @@ if [ "$IS_MAC" != "1" ] && \
   [ -e /etc/ssl/certs/ca-certificates.crt ] || [ -e /etc/pki/tls/certs/ca-bundle.crt ] \
     || die "CA 证书包缺失且自动安装失败，请手动安装 ca-certificates 后重试"
   ok "CA 证书包就绪"
-fi
-
-# ── 资源前置检查（只提醒不阻断）────────────────────
-mem_kb="$(awk '/MemTotal/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-if [ "${mem_kb:-0}" -gt 0 ] && [ "$mem_kb" -lt 3800000 ]; then
-  warn "内存 < 4G：多 worker 并发 + 压缩器会吃紧（建议 4C8G 起）"
-fi
-disk_avail="$(df -Pk / 2>/dev/null | awk 'NR==2{print $4}')"
-if [ -n "${disk_avail:-}" ] && [ "$disk_avail" -lt 10485760 ]; then
-  warn "根分区可用 < 10G：装工具/SecLists(约2.5G)/nuclei 模板/chromium 可能不够（建议 ≥40G）"
-fi
-if command -v python3 >/dev/null 2>&1; then
-  pyver="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo "0.0")"
-  case "$pyver" in
-    3.10|3.11|3.12|3.13|3.14) ;;
-    *) warn "python3 版本 ${pyver}：内置 FOFA MCP 需要 ≥3.10（不影响主服务）" ;;
-  esac
-else
-  warn "未检测到 python3：内置 FOFA MCP 需要 Python ≥3.10（不影响主服务）"
 fi
 
 # ── 出网代理：交互式配置 + 自动验证 ────────────────
@@ -405,6 +420,228 @@ Environment=HTTPS_PROXY=${INSTALL_PROXY}"
   esac
 fi
 
+# ── 监听地址归一 ─────────────────────────────────
+# 默认保持 KAIYANG 现有语义 :8787（监听所有接口）。归一化输出：
+#   LISTEN_ADDR   进程绑定地址（systemd ExecStart / launchd plist 的 -addr）
+#   LISTEN_PORT   端口
+#   PROBE_HOST    健康检查/就绪提示的探测地址（--listen=<LAN IP> 时跟随该 IP）
+#   PUBLISH_HOST  Docker compose 宿主发布地址
+# bash 3.2 兼容：不用 ${var,,}、不用关联数组。
+is_ipv4(){
+  local ip="$1" o
+  case "$ip" in
+    *[!0-9.]*|.*|*.) return 1 ;;
+  esac
+  local IFS='.'
+  local parts=($ip)
+  [ "${#parts[@]}" -eq 4 ] || return 1
+  for o in "${parts[@]}"; do
+    [ -n "$o" ] || return 1
+    [ "$o" -le 255 ] 2>/dev/null || return 1
+  done
+  return 0
+}
+
+normalize_listen(){
+  local raw="$LISTEN_ADDR"
+  if [ -z "$raw" ]; then
+    # 显式传了 --listen= 但值为空 → 报错；未设置则用默认
+    [ "$LISTEN_EXPLICIT" = "1" ] && die "监听地址不能为空"
+    raw=":8787"
+  fi
+
+  local host port bracket_v6=0
+  case "$raw" in
+    \[*\]:*)
+      bracket_v6=1
+      local rest="${raw#\[}"
+      host="${rest%%]*}"
+      port="${rest#*]}"
+      port="${port#:}"
+      ;;
+    *:*)
+      host="${raw%:*}"
+      port="${raw##*:}"
+      case "$host" in
+        *:*) die "--listen 的 IPv6 地址必须写成 [地址]:端口，如 [::1]:8787" ;;
+      esac
+      ;;
+    *)
+      host="127.0.0.1"
+      port="$raw"
+      ;;
+  esac
+
+  case "$port" in
+    ''|*[!0-9]*) die "监听端口不合法: '$port'（应为 1-65535）" ;;
+  esac
+  [ "${#port}" -le 5 ] || die "监听端口越界: $port（应为 1-65535）"
+  local pnum=$((10#$port))
+  if [ "$pnum" -lt 1 ] || [ "$pnum" -gt 65535 ]; then
+    die "监听端口越界: $port（应为 1-65535）"
+  fi
+  port="$pnum"
+
+  case "$host" in
+    *%*) die "监听地址不支持 IPv6 zone（'%'）: $host" ;;
+  esac
+  if [ "$bracket_v6" = "1" ] && [ -z "$host" ]; then
+    die "非法的 IPv6 地址: []"
+  fi
+
+  if [ "$host" = "localhost" ]; then
+    host="127.0.0.1"
+  elif [ -n "$host" ] && [ "$bracket_v6" = "1" ]; then
+    case "$host" in
+      *[!0-9a-fA-F:.]*) die "非法的 IPv6 地址: $host" ;;
+    esac
+    case "$host" in
+      *:*) : ;;
+      *) die "非法的 IPv6 地址: $host" ;;
+    esac
+  elif [ -n "$host" ] && ! is_ipv4 "$host"; then
+    # 主机名会让「绑定」与「探测」的解析结果不一致，直接拒绝。
+    case "$host" in
+      *[!0-9.]*) die "不支持的主机名: $host（仅接受 IP、localhost 或空 host）" ;;
+      *)         die "非法的 IPv4 地址: $host（每段应为 0-255）" ;;
+    esac
+  fi
+
+  if [ -z "$host" ]; then
+    LISTEN_ADDR=":${port}"
+    PROBE_HOST="127.0.0.1"
+    PUBLISH_HOST=""
+  elif [ "$host" = "0.0.0.0" ]; then
+    LISTEN_ADDR="0.0.0.0:${port}"
+    PROBE_HOST="127.0.0.1"
+    PUBLISH_HOST="0.0.0.0"
+  elif [ "$bracket_v6" = "1" ]; then
+    LISTEN_ADDR="[${host}]:${port}"
+    case "$host" in
+      ::|::1) PROBE_HOST="[::1]" ;;
+      *)      PROBE_HOST="[${host}]" ;;
+    esac
+    PUBLISH_HOST="[${host}]"
+  else
+    LISTEN_ADDR="${host}:${port}"
+    PROBE_HOST="${host}"
+    PUBLISH_HOST="${host}"
+  fi
+  LISTEN_PORT="$port"
+
+  if [ "$MODE" = "docker" ] && [ "$bracket_v6" = "1" ]; then
+    die "Docker 发布不支持 IPv6 宿主地址（$LISTEN_ADDR）；请改用 IPv4 或空 host"
+  fi
+
+  if [ "$LISTEN_EXPLICIT" = "1" ]; then
+    case "$host" in
+      ''|0.0.0.0|::) warn "绑定所有接口（$LISTEN_ADDR）；仅本机请用 --listen=127.0.0.1:${port}" ;;
+    esac
+  fi
+  if [ "$IS_MAC" = "1" ] && [ "$port" -lt 1024 ]; then
+    warn "端口 ${port} < 1024：launchd 用户级代理无法绑定低位端口（需 root 或改用高位端口）"
+  fi
+}
+
+# ── 装机预检（宝塔式：先把环境摸清楚，问题前置暴露）────────────
+# 系统/架构、内存、磁盘、Python、systemd 前置、GitHub 可达性、端口占用。
+# 预检在 set -e + pipefail 下运行：每一条探测都必须容错（|| true / if），
+# 否则平台差异（如 macOS 无 /proc/meminfo）会让脚本静默退出。
+# 绝大多数是「报告 + 建议」；只有二进制模式缺 systemd 会直接终止（硬前置）。
+preflight(){
+  info "── 装机预检 ──"
+  # 1) 系统与架构
+  local os_pretty=""
+  if [ -r /etc/os-release ]; then
+    os_pretty="$(. /etc/os-release 2>/dev/null; printf %s "${PRETTY_NAME:-}")" || true
+  fi
+  if [ -z "$os_pretty" ]; then
+    os_pretty="$(uname -s) $(uname -r)" || true
+  fi
+  info "系统: ${os_pretty} · 架构: $(uname -m)（发行包: ${PKG_ARCH}）"
+
+  # 2) 内存与磁盘（只提醒不阻断）
+  local mem_mb=""
+  if [ -r /proc/meminfo ]; then
+    mem_mb="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || true)" || true
+  elif [ "$IS_MAC" = "1" ] && command -v sysctl >/dev/null 2>&1; then
+    mem_mb="$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", $1/1048576}' || true)" || true
+  fi
+  if [ -n "$mem_mb" ] && [ "$mem_mb" -lt 3800 ] 2>/dev/null; then
+    warn "内存 ${mem_mb}MB < 4G：多 worker 并发 + 压缩器会吃紧（建议 4C8G 起）"
+  elif [ -n "$mem_mb" ]; then
+    info "内存: ${mem_mb}MB"
+  fi
+
+  local disk_free_gb=""
+  if command -v df >/dev/null 2>&1; then
+    disk_free_gb="$( { df -k -P / 2>/dev/null || true; } | awk 'NR==2{printf "%.0f", $4/1048576}' || true)" || true
+    if [ -n "$disk_free_gb" ] && [ "$disk_free_gb" -lt 10 ] 2>/dev/null; then
+      warn "根分区可用 ${disk_free_gb}G < 10G：装工具/SecLists(约2.5G)/nuclei 模板/chromium 可能不够（建议 ≥40G）"
+    elif [ -n "$disk_free_gb" ]; then
+      info "磁盘（/）: 剩余 ${disk_free_gb}G"
+    fi
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    local pyver=""
+    pyver="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo "0.0")" || true
+    case "$pyver" in
+      3.10|3.11|3.12|3.13|3.14) ;;
+      *) warn "python3 版本 ${pyver}：内置 FOFA MCP 需要 ≥3.10（不影响主服务）" ;;
+    esac
+  else
+    warn "未检测到 python3：内置 FOFA MCP 需要 Python ≥3.10（不影响主服务）"
+  fi
+
+  # 3) 二进制模式硬前置：systemd（macOS 走 launchd 分支，不在本检查）
+  if [ "$IS_MAC" != "1" ]; then
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      info "systemd: 可用"
+    elif [ "$MODE" = "docker" ]; then
+      info "systemd: 不可用（Docker 模式不需要）"
+    elif [ "$MODE" = "binary" ]; then
+      die "未检测到 systemd（/run/systemd/system 不存在）：KAIYANG 二进制部署用 systemd 管理服务。
+  容器/WSL 环境（无 systemd）请改用 --mode=docker；确需无 systemd 运行，请参考 docs/部署手册.md 手工章节。"
+    else
+      warn "systemd: 不可用——二进制部署会在服务安装阶段失败；请选择 Docker 部署（--mode=docker）"
+    fi
+  fi
+
+  # 4) 网络可达性探测（GitHub API + GitHub 主页；6 秒超时，只报告不阻断）
+  # 用轻量 curl（不加 --retry），避免不可达时预检长时间卡住。
+  local gh_api_ok=0 gh_web_ok=0
+  local GH_PROBE=()
+  GH_PROBE=(curl -sI -m 6 -o /dev/null -w '%{http_code}')
+  if [ -n "$INSTALL_PROXY" ]; then
+    local _parg
+    while IFS= read -r _parg; do
+      [ -n "$_parg" ] && GH_PROBE+=("$_parg")
+    done < <(proxy_curl_args "$INSTALL_PROXY")
+  fi
+  local gh_api_code="" gh_web_code=""
+  gh_api_code="$("${GH_PROBE[@]}" https://api.github.com 2>/dev/null)" || gh_api_code=""
+  gh_web_code="$("${GH_PROBE[@]}" https://github.com 2>/dev/null)" || gh_web_code=""
+  case "$gh_api_code" in [23][0-9][0-9]|403) gh_api_ok=1 ;; esac
+  case "$gh_web_code" in [23][0-9][0-9]) gh_web_ok=1 ;; esac
+  if [ "$gh_api_ok" = "1" ] && [ "$gh_web_ok" = "1" ]; then
+    info "GitHub 可达（API + 主页）"
+  elif [ "$gh_api_ok" = "1" ] || [ "$gh_web_ok" = "1" ]; then
+    warn "GitHub 部分可达（API=$gh_api_ok 主页=$gh_web_ok）：弱网环境下下载会走镜像候选与断点续传兜底"
+  else
+    warn "GitHub 不可达：下载将走内置镜像候选 + 断点续传（KAIYANG_MIRROR 可指定镜像）"
+    warn "若机器本身有代理，建议 Ctrl+C 退出并用 --install-proxy=<代理> 重跑"
+  fi
+
+  # 5) 端口占用预检（normalize_listen 之后：LISTEN_PORT 此刻已确定）
+  if command -v ss >/dev/null 2>&1 && [ -n "${LISTEN_PORT:-}" ]; then
+    if ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${LISTEN_PORT}$"; then
+      warn "端口 ${LISTEN_PORT} 已被占用：若为旧版 KAIYANG 服务，安装会自动接管；否则请调整 --listen"
+    fi
+  fi
+  ok "预检完成"
+}
+
 # ── 选择部署形态 ─────────────────────────────────
 choose_mode(){
   if [ -n "$MODE" ]; then
@@ -429,7 +666,9 @@ choose_mode(){
 }
 
 choose_mode
-ok "部署形态: $MODE  目标目录: $INSTALL_DIR"
+normalize_listen
+preflight
+ok "部署形态: $MODE  目标目录: $INSTALL_DIR  监听: ${LISTEN_ADDR}（探测: ${PROBE_HOST}:${LISTEN_PORT}）"
 
 # ── 解析版本 ─────────────────────────────────────
 resolve_version(){
@@ -554,7 +793,7 @@ install_kb_tgsec(){
 # ══════════════════════════════════════════════════
 deploy_binary(){
   if [ "$IS_MAC" = "1" ]; then deploy_binary_darwin; return; fi
-  command -v systemctl >/dev/null 2>&1 || die "未检测到 systemd"
+  command -v systemctl >/dev/null 2>&1 || die "未检测到 systemd；容器/WSL 等无 systemd 环境请改用 --mode=docker（或参考 docs/部署手册.md 手工运行）"
   command -v unzip   >/dev/null 2>&1 || { apt-get install -y unzip >/dev/null 2>&1 || dnf install -y unzip >/dev/null 2>&1 || die "需要 unzip"; }
 
   fetch_release
@@ -880,6 +1119,10 @@ JSON
   <array>
     <string>/bin/sh</string>
     <string>$INSTALL_DIR/start.sh</string>
+    <string>-addr</string>
+    <string>$LISTEN_ADDR</string>
+    <string>-proxy</string>
+    <string>$PROXY_ADDR</string>
   </array>
   <key>WorkingDirectory</key><string>$INSTALL_DIR</string>
   <key>RunAtLoad</key><true/>
@@ -1065,7 +1308,13 @@ ENV
     fi
   fi
 
-  local PORT="${LISTEN_ADDR##*:}" PROXY_PORT="${PROXY_ADDR##*:}"
+  local PORT="${LISTEN_PORT}" PROXY_PORT="${PROXY_ADDR##*:}"
+  local PORTMAP
+  if [ -n "$PUBLISH_HOST" ]; then
+    PORTMAP="${PUBLISH_HOST}:${PORT}:8787"
+  else
+    PORTMAP="${PORT}:8787"
+  fi
   cat > "$INSTALL_DIR/docker-compose.yml" <<COMPOSE
 # 由 install.sh 生成。数据在 ./data，skills 在 ./skills，数据库在卷 pgdata。
 services:
@@ -1101,7 +1350,7 @@ services:
       # config.json，只能走环境变量；服务端读它作为数据库 setting 的兜底。
       POJUN_INSTALL_PROXY: \${POJUN_INSTALL_PROXY:-}
     ports:
-      - "${PORT}:8787"
+      - "${PORTMAP}"
       - "127.0.0.1:${PROXY_PORT}:8788"
       # 回连端口映射（按需放开）：容器内 MSF/listener 监听的端口要映射到宿主，
       # agent 才能收到 reverse shell。示例：
@@ -1120,6 +1369,92 @@ COMPOSE
   ( cd "$INSTALL_DIR" && docker compose pull )
   ( cd "$INSTALL_DIR" && docker compose up -d )
   ok "容器已启动"
+}
+
+# ── 工具链安装分组交互（宝塔式：让用户知道装什么、要多久）────────
+# 默认全装；弱网/想先跑起来的用户可选精简或暂不，精简项随时可在
+# Web「系统 → 宿主环境」逐项/批量补装。
+# --with-tools = 已选定全量，不再问；-y / 无 TTY 默认全量。
+choose_tool_groups(){
+  [ "$MODE" = "docker" ] && return 0
+  [ "$TOOLS_CHOSEN" = "1" ] && return 0
+  if [ "$WITH_TOOLS" = "1" ]; then
+    TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1
+    TOOLS_CHOSEN=1
+    return 0
+  fi
+  if [ "$ASSUME_YES" = "1" ] || [ "$CAN_PROMPT" = "0" ]; then
+    TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1
+    WITH_TOOLS=1
+    TOOLS_CHOSEN=1
+    return 0
+  fi
+  printf '\n'
+  printf 'KAIYANG 渗透工具链安装方式？\n'
+  printf '  1) 全量安装（基础 + 渗透工具 + 文档渲染 + GitHub 系 + catalog 预装）\n'
+  printf '     最完整；弱网下约 30 分钟～2 小时，失败项自动三轮重试\n'
+  printf '  2) 精简安装（基础 + 渗透工具组）\n'
+  printf '     约 5～15 分钟；文档渲染/GitHub 系/catalog 随后在 Web「宿主环境」页按需补\n'
+  printf '  3) 暂不安装（只装平台本体）\n'
+  printf '     最快跑起来；工具全部在 Web「宿主环境」页按需一键安装\n'
+  local ans=""
+  read -r ans </dev/tty || ans=""
+  case "$ans" in
+    2) TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=0; TOOLS_GITHUB=0; TOOLS_CATALOG=0; WITH_TOOLS=1;;
+    3) TOOLS_BASE=0; TOOLS_PENTEST=0; TOOLS_DOCS=0; TOOLS_GITHUB=0; TOOLS_CATALOG=0; WITH_TOOLS=0;;
+    *) TOOLS_BASE=1; TOOLS_PENTEST=1; TOOLS_DOCS=1; TOOLS_GITHUB=1; TOOLS_CATALOG=1; WITH_TOOLS=1;;
+  esac
+  TOOLS_CHOSEN=1
+}
+
+# ── apt 源故障切换（失败超阈值时提议切换国内镜像并重试一次）────
+# 逻辑：关键基础包组逐包失败 >2 个时视为「源不可用/极慢」，交互提议切换
+# 清华镜像（备份原 sources.list 为 *.kaiyang-backup；非交互场景只打印手工命令）。
+APT_MIRROR_TRIED=0
+apt_mirror_failover_offer(){
+  [ "$APT_MIRROR_TRIED" = "1" ] && return 1
+  [ "$IS_MAC" = "1" ] && return 1
+  command -v apt-get >/dev/null 2>&1 || return 1
+  APT_MIRROR_TRIED=1
+  warn "apt 关键包连续失败，疑似系统源不可用/极慢（国内环境常见）"
+  local switched=0
+  if [ "$ASSUME_YES" != "1" ] && [ "$CAN_PROMPT" = "1" ]; then
+    printf '是否切换 apt 源到清华镜像并重试？（原源自动备份为 *.kaiyang-backup）[y/N]: '
+    local ans=""
+    read -r ans </dev/tty || ans=""
+    case "$ans" in y|Y|yes|YES) switched=1;; esac
+  fi
+  if [ "$switched" != "1" ]; then
+    warn "手工切换命令（供参考）："
+    warn '  sudo cp /etc/apt/sources.list /etc/apt/sources.list.kaiyang-backup 2>/dev/null; for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do [ -f "$f" ] && sudo cp "$f" "$f.kaiyang-backup"; done'
+    warn "  sudo sed -i -E -e 's#https?://(archive|security|cn\\.archive)\\.ubuntu\\.com#https://mirrors.tuna.tsinghua.edu.cn#g' -e 's#https?://(security\\.debian\\.org|deb\\.debian\\.org|ftp\\.debian\\.org)/debian-security#https://mirrors.tuna.tsinghua.edu.cn/debian-security#g' -e 's#https?://(deb\\.debian\\.org|ftp\\.debian\\.org)/debian#https://mirrors.tuna.tsinghua.edu.cn/debian#g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null"
+    warn "  sudo apt-get update && 重跑本安装脚本"
+    return 1
+  fi
+  local ts="https://mirrors.tuna.tsinghua.edu.cn"
+  if [ -f /etc/apt/sources.list ]; then
+    cp /etc/apt/sources.list /etc/apt/sources.list.kaiyang-backup 2>/dev/null || true
+    sed -i -E \
+      -e 's#https?://(archive|security|cn\.archive)\.ubuntu\.com#'"$ts"'#g' \
+      -e 's#https?://(security\.debian\.org|deb\.debian\.org|ftp\.debian\.org)/debian-security#https://mirrors.tuna.tsinghua.edu.cn/debian-security#g' \
+      -e 's#https?://(deb\.debian\.org|ftp\.debian\.org)/debian#https://mirrors.tuna.tsinghua.edu.cn/debian#g' \
+      /etc/apt/sources.list 2>/dev/null || true
+  fi
+  local f
+  for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    [ -f "$f" ] || continue
+    cp "$f" "$f.kaiyang-backup" 2>/dev/null || true
+    sed -i -E \
+      -e 's#https?://(archive|security|cn\.archive)\.ubuntu\.com#'"$ts"'#g' \
+      -e 's#https?://(security\.debian\.org|deb\.debian\.org|ftp\.debian\.org)/debian-security#https://mirrors.tuna.tsinghua.edu.cn/debian-security#g' \
+      -e 's#https?://(deb\.debian\.org|ftp\.debian\.org)/debian#https://mirrors.tuna.tsinghua.edu.cn/debian#g' \
+      "$f" 2>/dev/null || true
+  done
+  local PP=()
+  [ -n "$INSTALL_PROXY" ] && PP=(-o "Acquire::http::Proxy=$INSTALL_PROXY" -o "Acquire::https::Proxy=$INSTALL_PROXY")
+  apt-get "${PP[@]}" update -qq 2>/dev/null || true
+  ok "apt 源已切换清华镜像（原源备份为 *.kaiyang-backup）"
+  return 0
 }
 
 # ── --with-tools：宿主渗透工具 ───────────────────
@@ -1146,41 +1481,70 @@ install_tools(){
     # 安装策略：先按组整装（快），整组失败再**逐包重试**。
     # 为什么必须逐包兜底：apt-get install 是原子事务，弱网下 200 个包里任何一个
     # 下载失败会让整组回滚——实测丢 git（script 类工具全挂 127）这类关键小包。
+    APT_FAIL_COUNT=0
     apt_install() {
       apt-get "${APT_PROXY[@]}" install -y "$@" >/dev/null 2>&1 && return 0
       local p
       for p in "$@"; do
         apt-get "${APT_PROXY[@]}" install -y "$p" >/dev/null 2>&1 \
-          || warn "  apt 缺包: $p"
+          || { warn "  apt 缺包: $p"; APT_FAIL_COUNT=$((APT_FAIL_COUNT+1)); }
       done
     }
-    # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）
-    apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+    apt_install_failures() { printf %s "$APT_FAIL_COUNT"; }
+    # 关键基础包优先（git/ca 证书这类缺失会让后续 script 安装全面失败）；
+    # 失败超过 2 个触发镜像故障切换（切国内源重试一次）。
+    if [ "$TOOLS_BASE" = "1" ]; then
+      apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+      local base_fail
+      base_fail="$(apt_install_failures)"
+      if [ "${base_fail:-0}" -gt 2 ] 2>/dev/null; then
+        if apt_mirror_failover_offer; then
+          apt_install git jq perl ruby ca-certificates curl wget unzip openssl openssh-client netcat-openbsd
+        fi
+      fi
+    fi
     # 渗透工具组
-    apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
-      dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \
-      hashcat testssl.sh default-jre-headless apktool adb aapt awscli tcpdump sshuttle
+    if [ "$TOOLS_PENTEST" = "1" ]; then
+      apt_install nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john \
+        dnsutils whois nodejs npm python3-impacket gitleaks imagemagick \
+        hashcat testssl.sh default-jre-headless apktool adb aapt awscli tcpdump sshuttle
+    fi
     # 文档渲染组（体积大、弱网下最容易拖垮整组，单独一组）
-    apt_install libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
+    if [ "$TOOLS_DOCS" = "1" ]; then
+      apt_install libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
+    fi
   elif command -v dnf >/dev/null 2>&1; then
-    dnf "${DNF_PROXY[@]}" install -y nmap masscan sqlmap hydra whatweb nikto john nmap-ncat bind-utils unzip \
-      nodejs python3-impacket ImageMagick hashcat openssl tcpdump \
-      libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils \
-      || warn "dnf 部分包缺失，已装可用项"
+    local DNF_PKGS=()
+    [ "$TOOLS_BASE" = "1" ] && DNF_PKGS+=(nmap-ncat unzip)
+    [ "$TOOLS_PENTEST" = "1" ] && DNF_PKGS+=(nmap masscan sqlmap hydra whatweb nikto john bind-utils \
+      nodejs python3-impacket ImageMagick hashcat openssl tcpdump)
+    [ "$TOOLS_DOCS" = "1" ] && DNF_PKGS+=(libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils)
+    if [ "${#DNF_PKGS[@]}" -gt 0 ]; then
+      dnf "${DNF_PROXY[@]}" install -y "${DNF_PKGS[@]}" \
+        || warn "dnf 部分包缺失，已装可用项"
+    fi
   else
     warn "未识别的包管理器，跳过系统源工具安装"
   fi
   ok "系统源工具安装完成"
 
   # 非系统源工具（Go 系 / GitHub Release），装不上的在 Web「系统 → 宿主环境」页按需装
-  install_github_tools
-  install_wordlists
-  install_pip_tools
-  install_browser_mcp
-  install_fonts
+  if [ "$TOOLS_GITHUB" = "1" ]; then
+    install_github_tools
+    install_wordlists
+    install_pip_tools
+    install_browser_mcp
+    install_fonts
+  else
+    info "精简模式：GitHub 系工具/字典/pip/浏览器 MCP 跳过（Web「宿主环境」页可随时补装）"
+  fi
   # catalog 预装（v0.4.68）：宿主助手按 90 项工具目录补齐上面未覆盖的
   # （移动逆向/内网穿透/二进制利用等），与 Web 一键安装同一套清单。
-  install_catalog_tools
+  if [ "$TOOLS_CATALOG" = "1" ]; then
+    install_catalog_tools
+  else
+    info "精简模式：catalog 预装跳过（Web「宿主环境」页可随时一键装齐）"
+  fi
 }
 
 # ── catalog 预装：复用 hostd 的白名单配方与串行队列 ──────────
@@ -1466,6 +1830,9 @@ case "$MODE" in
   *) die "未知部署形态: $MODE" ;;
 esac
 
+# 工具链安装方式：交互模式必问（1 全量 / 2 精简 / 3 暂不）；--with-tools=已选全量，
+# -y / 无 TTY 默认全量（具体分组见 choose_tool_groups / install_tools）。
+choose_tool_groups
 if [ "$WITH_TOOLS" = "1" ]; then
   if [ "$IS_MAC" = "1" ]; then
     # macOS：apt/dnf 体系不可用，改用 Homebrew 逐包 best-effort 安装核心件
@@ -1480,14 +1847,16 @@ if [ "$WITH_TOOLS" = "1" ]; then
     BREW_PREFIX="$(brew --prefix)"
     export PATH="$BREW_PREFIX/bin:$BREW_PREFIX/opt/postgresql@16/bin:$PATH"
     info "Homebrew 安装核心依赖（PostgreSQL/文档渲染/渗透工具组，逐包容错）..."
-    for pkg in postgresql@16 poppler imagemagick nmap masscan sqlmap hydra whatweb nikto \
-               gobuster ffuf john gitleaks dnsutils; do
+    MAC_BREW_PKGS=""
+    [ "$TOOLS_BASE" = "1" ] && MAC_BREW_PKGS="$MAC_BREW_PKGS postgresql@16 poppler imagemagick dnsutils"
+    [ "$TOOLS_PENTEST" = "1" ] && MAC_BREW_PKGS="$MAC_BREW_PKGS nmap masscan sqlmap hydra whatweb nikto gobuster ffuf john gitleaks"
+    for pkg in $MAC_BREW_PKGS; do
       brew list --formula 2>/dev/null | grep -q "^${pkg}@\|^${pkg}$" \
         || brew install "$pkg" >/dev/null 2>&1 \
         || warn "  brew 缺包: $pkg"
     done
     # LibreOffice 是 cask：装完把 soffice 软链进 PATH，报告 docx→PDF 才能找到它。
-    if [ ! -x "$BREW_PREFIX/bin/soffice" ] && [ -x "/Applications/LibreOffice.app/Contents/MacOS/soffice" ]; then
+    if [ "$TOOLS_DOCS" = "1" ] && [ ! -x "$BREW_PREFIX/bin/soffice" ] && [ -x "/Applications/LibreOffice.app/Contents/MacOS/soffice" ]; then
       ln -sf "/Applications/LibreOffice.app/Contents/MacOS/soffice" "$BREW_PREFIX/bin/soffice"
       ok "soffice 已软链 → $BREW_PREFIX/bin/soffice"
     fi
@@ -1502,19 +1871,32 @@ fi
 persist_install_proxy
 
 # ── 健康检查 ─────────────────────────────────────
-PORT="${LISTEN_ADDR##*:}"
+# 探测走 PROBE_HOST（通配绑定探测回环，具体 IP 探测该 IP），
+# --listen=<LAN IP>:8787 不再因为绑非回环而 30 次失败。
+PORT="${LISTEN_PORT:-8787}"
 for _n in $(seq 1 30); do
   # 每轮失败打进度：装机现场「卡在哪一步」必须可见，也方便排障
   # curl 的退出码显式捕获：set -e 下 if 条件本应豁免，但显式 rc 让「为什么退出」
   # 直接可见（曾在此处出现无输出退出的怪象，靠这行定位）
   health_rc=0
-  curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/health" 2>/dev/null || health_rc=$?
+  curl -fsS --noproxy '*' -o /dev/null "http://${PROBE_HOST}:${PORT}/api/health" 2>/dev/null || health_rc=$?
   echo "[*] health check #${_n}: rc=${health_rc}"
   if [ "$health_rc" = "0" ]; then
-    # macOS 的 hostname 没有 -I（退出码 1），set -o pipefail 会把它传染整条管道、
-    # set -e 当场杀掉脚本——曾让 macOS 安装在 health 200 后静默退出
-    HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-    ok "服务已就绪 → http://${HOST_IP:-127.0.0.1}:${PORT}（首次访问设置管理员密码）"
+    ok "服务已就绪 → http://${PROBE_HOST}:${PORT}（首次访问设置管理员密码）"
+    # 不再用 hostname -I 猜 LAN IP：探测地址就是用户指定的绑定地址。
+    ACCESS_WILDCARD=0
+    case "$LISTEN_ADDR" in
+      :*|0.0.0.0:*|\[::\]:*) ACCESS_WILDCARD=1 ;;
+    esac
+    if [ "$ACCESS_WILDCARD" = "1" ]; then
+      warn "监听所有接口（${LISTEN_ADDR}）：其他主机可通过本机 IP 访问控制台；如需收紧请用 --listen=127.0.0.1:${PORT} 或反向代理"
+      firewall_allow_hint "$PORT"
+    elif [ "$PROBE_HOST" = "127.0.0.1" ] || [ "$PROBE_HOST" = "[::1]" ]; then
+      info "仅本机监听；跨机访问需显式 --listen=0.0.0.0:${PORT} 或反向代理"
+    else
+      warn "控制台绑定在 ${PROBE_HOST}:${PORT}，其他主机可直接访问；请确认暴露面或改用反向代理"
+      firewall_allow_hint "$PORT"
+    fi
     info "下一步：①设置管理员密码 ②「LLM 配置」配通道 ③「系统→MCP」用预设接入 FOFA/Playwright ④建任务可套用内置 Playbook"
     if [ "$MODE" = "binary" ]; then
       if [ "$IS_MAC" = "1" ]; then
@@ -1541,4 +1923,15 @@ if [ "$MODE" = "binary" ]; then
 else
   warn "60s 内未就绪，查看日志: cd $INSTALL_DIR && docker compose logs --tail 50"
 fi
+# 具体网卡地址探测失败的最常见原因是「该 IP 不在这台机器上」——绑定时内核
+# 会 bind 失败，而健康检查只回显 curl 的退出码，指不到真因。
+case "$PROBE_HOST" in
+  127.0.0.1|\[::1\]) : ;;
+  *)
+    case "$LISTEN_ADDR" in
+      :*|0.0.0.0:*|\[::\]:*) : ;;
+      *) warn "探测地址 ${PROBE_HOST} 若非本机已配置的网卡 IP，请改用实际地址或 0.0.0.0:${LISTEN_PORT}" ;;
+    esac
+    ;;
+esac
 exit 1

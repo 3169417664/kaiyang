@@ -19,6 +19,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { TaskCredential, TaskCredentialInput } from "@/lib/types";
 
 type Form = {
@@ -76,8 +77,12 @@ function fromCredential(c: TaskCredential | null): Form {
     passwordField: c.password_field || "password",
     successStatus: c.success_status ? String(c.success_status) : "",
     successContains: c.success_contains || "",
-    extraFields: Object.entries(c.extra_fields ?? {}).map(([k, v]) => `${k}=${v}`).join("\n"),
-    headers: Object.entries(c.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n"),
+    extraFields: Object.entries(c.extra_fields ?? {})
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n"),
+    headers: Object.entries(c.headers ?? {})
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("\n"),
   };
 }
 
@@ -127,16 +132,16 @@ export function TaskCredentialDialog({
 
   async function save() {
     if (!form.role.trim()) {
-      toast.error("角色名不能为空");
+      toast.error(tfNow("tasks.i556", "角色名不能为空"));
       return;
     }
     if (!form.loginURL.trim()) {
-      toast.error("登录地址不能为空");
+      toast.error(tfNow("tasks.i557", "登录地址不能为空"));
       return;
     }
     const status = form.successStatus.trim() ? Number(form.successStatus) : 0;
     if (!Number.isFinite(status) || status < 0 || status > 599) {
-      toast.error("成功状态码需在 0-599 之间");
+      toast.error(tfNow("tasks.i558", "成功状态码需在 0-599 之间"));
       return;
     }
     const config: TaskCredentialInput["config"] = {
@@ -162,11 +167,11 @@ export function TaskCredentialDialog({
       const saved = credential
         ? await api.updateTaskCredential(taskId, credential.id, input)
         : await api.createTaskCredential(taskId, input);
-      toast.success(credential ? "凭据已更新" : "凭据已添加");
+      toast.success(credential ? tfNow("tasks.i559", "凭据已更新") : tfNow("tasks.i560", "凭据已添加"));
       onSaved(saved);
       onOpenChange(false);
     } catch (e) {
-      toast.error(`保存失败：${(e as Error).message}`);
+      toast.error(tfNow("findings.i050", "保存失败：{message}", { message: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -179,21 +184,25 @@ export function TaskCredentialDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[640px]">
         <DialogHeader>
-          <DialogTitle>{credential ? `编辑凭据 · ${credential.role}` : "添加多角色凭据"}</DialogTitle>
+          <DialogTitle>
+            {credential
+              ? tfNow("tasks.i561", "编辑凭据 · {role}", { role: credential.role })
+              : tfNow("tasks.i562", "添加多角色凭据")}
+          </DialogTitle>
           <DialogDescription>
-            密码、Token、TOTP 只写入数据库，API 不回显；worker 只看到凭据 ID、角色和健康状态。
+            {tfNow("shell.i273", "密码、Token、TOTP 只写入数据库，API 不回显；worker 只看到凭据 ID、角色和健康状态。")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">角色名（如 admin / user_a）</span>
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i563", "角色名（如 admin / user_a）")}</span>
             <Input value={form.role} onChange={(e) => set("role", e.target.value)} placeholder="user_a" />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">认证模式</span>
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i564", "认证模式")}</span>
             <NativeSelect value={form.authMode} onChange={(e) => set("authMode", e.target.value as Form["authMode"])}>
-              <NativeSelectOption value="form">表单（form）</NativeSelectOption>
+              <NativeSelectOption value="form">{tfNow("tasks.i565", "表单（form）")}</NativeSelectOption>
               <NativeSelectOption value="json">JSON</NativeSelectOption>
               <NativeSelectOption value="basic">Basic</NativeSelectOption>
               <NativeSelectOption value="bearer">Bearer Token</NativeSelectOption>
@@ -201,19 +210,26 @@ export function TaskCredentialDialog({
             </NativeSelect>
           </label>
           <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
-            <span className="text-muted-foreground text-xs">登录地址</span>
-            <Input value={form.loginURL} onChange={(e) => set("loginURL", e.target.value)} placeholder="https://target.example.com/api/login" />
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i566", "登录地址")}</span>
+            <Input
+              value={form.loginURL}
+              onChange={(e) => set("loginURL", e.target.value)}
+              placeholder="https://target.example.com/api/login"
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">请求方法</span>
+            <span className="text-muted-foreground text-xs">{tfNow("ntf.i012", "请求方法")}</span>
             <NativeSelect value={form.method} onChange={(e) => set("method", e.target.value as Form["method"])}>
               <NativeSelectOption value="POST">POST</NativeSelectOption>
               <NativeSelectOption value="GET">GET</NativeSelectOption>
             </NativeSelect>
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">请求体格式</span>
-            <NativeSelect value={form.contentType} onChange={(e) => set("contentType", e.target.value as Form["contentType"])}>
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i567", "请求体格式")}</span>
+            <NativeSelect
+              value={form.contentType}
+              onChange={(e) => set("contentType", e.target.value as Form["contentType"])}
+            >
               <NativeSelectOption value="json">JSON</NativeSelectOption>
               <NativeSelectOption value="form">form-urlencoded</NativeSelectOption>
             </NativeSelect>
@@ -222,19 +238,26 @@ export function TaskCredentialDialog({
           {showUserPass ? (
             <>
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="text-muted-foreground text-xs">用户名</span>
+                <span className="text-muted-foreground text-xs">{tfNow("auth.login.username", "用户名")}</span>
                 <Input value={form.username} onChange={(e) => set("username", e.target.value)} autoComplete="off" />
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="text-muted-foreground text-xs">密码{credential ? "（留空=保持不变）" : ""}</span>
-                <Input type="password" value={form.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
+                <span className="text-muted-foreground text-xs">
+                  {tfNow("auth.login.password", "密码")}{credential ? tfNow("tasks.i568", "（留空=保持不变）") : ""}
+                </span>
+                <Input
+                  type="password"
+                  value={form.password}
+                  onChange={(e) => set("password", e.target.value)}
+                  autoComplete="new-password"
+                />
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="text-muted-foreground text-xs">用户名字段</span>
+                <span className="text-muted-foreground text-xs">{tfNow("tasks.i569", "用户名字段")}</span>
                 <Input value={form.usernameField} onChange={(e) => set("usernameField", e.target.value)} />
               </label>
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="text-muted-foreground text-xs">密码字段</span>
+                <span className="text-muted-foreground text-xs">{tfNow("tasks.i570", "密码字段")}</span>
                 <Input value={form.passwordField} onChange={(e) => set("passwordField", e.target.value)} />
               </label>
             </>
@@ -242,43 +265,79 @@ export function TaskCredentialDialog({
 
           {showToken ? (
             <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
-              <span className="text-muted-foreground text-xs">Token{credential ? "（留空=保持不变）" : ""}</span>
-              <Input type="password" value={form.token} onChange={(e) => set("token", e.target.value)} autoComplete="new-password" />
+              <span className="text-muted-foreground text-xs">
+                Token{credential ? tfNow("tasks.i568", "（留空=保持不变）") : ""}
+              </span>
+              <Input
+                type="password"
+                value={form.token}
+                onChange={(e) => set("token", e.target.value)}
+                autoComplete="new-password"
+              />
             </label>
           ) : null}
 
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">TOTP 密钥（可选）{credential ? "，留空=保持不变" : ""}</span>
-            <Input type="password" value={form.totpSecret} onChange={(e) => set("totpSecret", e.target.value)} autoComplete="off" />
+            <span className="text-muted-foreground text-xs">
+              {tfNow("shell.i274", "TOTP 密钥（可选）")}{credential ? tfNow("tasks.i571", "，留空=保持不变") : ""}
+            </span>
+            <Input
+              type="password"
+              value={form.totpSecret}
+              onChange={(e) => set("totpSecret", e.target.value)}
+              autoComplete="off"
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">成功状态码（0=2xx/3xx）</span>
-            <Input type="number" min={0} max={599} value={form.successStatus} onChange={(e) => set("successStatus", e.target.value)} />
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i572", "成功状态码（0=2xx/3xx）")}</span>
+            <Input
+              type="number"
+              min={0}
+              max={599}
+              value={form.successStatus}
+              onChange={(e) => set("successStatus", e.target.value)}
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
-            <span className="text-muted-foreground text-xs">响应包含（可选）</span>
-            <Input value={form.successContains} onChange={(e) => set("successContains", e.target.value)} placeholder="例如 token / dashboard" />
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i573", "响应包含（可选）")}</span>
+            <Input
+              value={form.successContains}
+              onChange={(e) => set("successContains", e.target.value)}
+              placeholder={tfNow("tasks.i574", "例如 token / dashboard")}
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">附加字段（每行 k=v）</span>
-            <Textarea rows={3} value={form.extraFields} onChange={(e) => set("extraFields", e.target.value)} placeholder="remember=true" />
+            <span className="text-muted-foreground text-xs">{tfNow("tasks.i575", "附加字段（每行 k=v）")}</span>
+            <Textarea
+              rows={3}
+              value={form.extraFields}
+              onChange={(e) => set("extraFields", e.target.value)}
+              placeholder="remember=true"
+            />
           </label>
           <label className="flex flex-col gap-1.5 text-sm">
-            <span className="text-muted-foreground text-xs">附加请求头（每行 Key: Value）</span>
-            <Textarea rows={3} value={form.headers} onChange={(e) => set("headers", e.target.value)} placeholder="X-Requested-With: XMLHttpRequest" />
+            <span className="text-muted-foreground text-xs">
+              {tfNow("tasks.i576", "附加请求头（每行 Key: Value）")}
+            </span>
+            <Textarea
+              rows={3}
+              value={form.headers}
+              onChange={(e) => set("headers", e.target.value)}
+              placeholder="X-Requested-With: XMLHttpRequest"
+            />
           </label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <Switch checked={form.enabled} onCheckedChange={(v) => set("enabled", !!v)} />
-            启用该凭据（关闭后 worker 不会看到）
+            {tfNow("shell.i275", "启用该凭据（关闭后 worker 不会看到）")}
           </label>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            取消
+            {tfNow("common.cancel", "取消")}
           </Button>
           <Button onClick={() => void save()} disabled={saving}>
-            {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />} 保存
+            {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />} {tfNow("common.save", "保存")}
           </Button>
         </DialogFooter>
       </DialogContent>

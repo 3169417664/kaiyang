@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { Activity, InterceptExecution } from "@/lib/types";
 
 // Resolve one exact persisted call, independently of transcript pagination.
@@ -34,12 +36,13 @@ export function useApprovalFocus({ taskId, conversationId }: { taskId?: string; 
             ? source.conversation_id !== conversationId
             : source.task_id !== taskId || source.conversation_id != null
         ) {
-          throw new Error("审批来源与当前会话不一致");
+          throw new Error(tfNow("icept.i121", "审批来源与当前会话不一致"));
         }
         setState({ id, source, loading: false });
       })
       .catch((e) => {
-        if (!cancelled) setState({ id, error: (e as Error).message || "无法定位原始执行", loading: false });
+        if (!cancelled)
+          setState({ id, error: (e as Error).message || tfNow("icept.i122", "无法定位原始执行"), loading: false });
       });
     return () => {
       cancelled = true;
@@ -78,13 +81,13 @@ export function useApprovalHistory(
         const page = await loadPage(before);
         if (cancelled) return;
         if (!page.items.length || (before > 0 && page.items[0].seq >= before)) {
-          throw new Error("会话中未找到对应工具调用，记录可能已删除");
+          throw new Error(tfNow("icept.i123", "会话中未找到对应工具调用，记录可能已删除"));
         }
         mergePage(page);
         current = page.items;
         before = current[0].seq;
         if (!page.hasMore && !current.some((a) => a.seq === source.seq)) {
-          throw new Error("会话中未找到对应工具调用");
+          throw new Error(tfNow("icept.i124", "会话中未找到对应工具调用"));
         }
       }
       if (!cancelled) setResult({ source });
@@ -118,19 +121,19 @@ export function ApprovalExecutionFocus({
     >
       <span className={error ? "text-destructive" : "text-muted-foreground"}>
         {error
-          ? `无法定位：${error}`
+          ? tfNow("icept.i125", "无法定位：{error}", { error: error })
           : history.ready
-            ? `已展开审批 #${state.id} 对应的工具调用`
-            : `正在加载审批 #${state.id} 所在的对话位置…`}
+            ? tfNow("icept.i126", "已展开审批 #{id} 对应的工具调用", { id: state.id })
+            : tfNow("icept.i127", "正在加载审批 #{id} 所在的对话位置…", { id: state.id })}
       </span>
       <div className="flex gap-2">
         {error ? (
           <Button size="sm" variant="outline" onClick={focus.retry}>
-            重试定位
+            {tfNow("shell.i232", "重试定位")}
           </Button>
         ) : null}
         <Button size="sm" variant="ghost" onClick={focus.close}>
-          取消定位
+          {tfNow("shell.i233", "取消定位")}
         </Button>
       </div>
     </div>

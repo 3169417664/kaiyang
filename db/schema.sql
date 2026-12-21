@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS company_scope (
     value      TEXT,
     raw        TEXT NOT NULL,
     reason     TEXT,
+    -- S1b：企业范围也分审批状态；只有 approved 参与资产归属。
+    state      TEXT NOT NULL DEFAULT 'approved',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_sv2_domain UNIQUE (company_id, domain),
     CONSTRAINT uq_sv2_net    UNIQUE (company_id, net),
@@ -132,6 +134,10 @@ CREATE TABLE IF NOT EXISTS company_scope (
 );
 -- Existing installations need the new text payload and expanded kind check.
 ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS value TEXT;
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS company_scope_state_check;
+ALTER TABLE company_scope ADD CONSTRAINT company_scope_state_check
+    CHECK (state IN ('approved','pending','rejected'));
 ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS company_scope_kind_check;
 ALTER TABLE company_scope ADD CONSTRAINT company_scope_kind_check
     CHECK (kind IN ('domain','ip','cidr','icp','keyword'));
@@ -146,6 +152,7 @@ CREATE INDEX IF NOT EXISTS idx_sv2_net     ON company_scope USING GIST(net inet_
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sv2_value ON company_scope(company_id, kind, value) WHERE kind IN ('icp','keyword');
 CREATE INDEX IF NOT EXISTS idx_sv2_icp ON company_scope(value) WHERE kind = 'icp';
 CREATE INDEX IF NOT EXISTS idx_sv2_company ON company_scope(company_id);
+CREATE INDEX IF NOT EXISTS idx_sv2_state   ON company_scope(company_id, state);
 
 -- =====================================================================
 -- B. 推理探索层
@@ -468,6 +475,10 @@ ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS session_header_key TEXT NOT NU
 -- LLM 请求 User-Agent；补旧库。默认 '' = 不覆盖(保持 SDK/Go 默认)，旧配置行为不变。
 -- 非空时由 agent 的 RoundTripper 给每个模型请求注入该 UA，用于绕开拦截默认 UA 的网关/WAF。
 ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT '';
+-- 剥离请求历史里的 thinking 块（仅 anthropic 格式）。默认 false = 保持官方协议语义；
+-- 第三方 anthropic 兼容端点（DeepSeek/Zen 等）不要求回传 thinking，实测重放的 thinking
+-- 占长会话输入 token 的 40%+，开启是纯省（docs/能力对照实验-DVWA-2026-12-16.md）。
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS strip_history_thinking BOOLEAN NOT NULL DEFAULT false;
 
 -- 单配置的重试覆盖（见 docs/LLM重试设计.md）。三组各自一对「次数 + 固定间隔」，
 -- 语义统一：次数 0=沿用全局默认、-1=关闭该层重试、>0=用该值；间隔 0=沿用该层的
@@ -810,11 +821,19 @@ CREATE TABLE IF NOT EXISTS task_scope (
     net         CIDR,          -- ip / cidr
     value       TEXT,          -- icp / keyword
     source      TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual')),
+    -- S1：只有 approved 进入授权白名单；agent 新申请为 pending，自动发现为 coverage。
+    state       TEXT NOT NULL DEFAULT 'approved',
     reason      TEXT,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- 旧库升级：扩展任务范围，使其与企业范围的单文本框识别能力一致。
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS value TEXT;
+-- S1：范围审批状态。默认 approved 让存量行为不变；存量 auto 行降为 coverage。
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_state_check;
+ALTER TABLE task_scope ADD CONSTRAINT task_scope_state_check
+    CHECK (state IN ('approved','pending','coverage','rejected'));
+UPDATE task_scope SET state='coverage' WHERE source='auto' AND state='approved';
 ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_kind_check;
 ALTER TABLE task_scope ADD CONSTRAINT task_scope_kind_check
     CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword'));
@@ -825,6 +844,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_task_scope_v2 ON task_scope(
 CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('root_domain','subdomain');
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
+CREATE INDEX IF NOT EXISTS idx_ts_state   ON task_scope(task_id, state);
+
+-- S1b：越界资产隔离区。资产只登记为全局资产，不挂到任务；运营者批准范围后可重新入库。
+CREATE TABLE IF NOT EXISTS task_asset_quarantine (
+    id         BIGSERIAL PRIMARY KEY,
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    asset_id   BIGINT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    tool       TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_task_asset_quarantine UNIQUE (task_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_task_asset_quarantine_task ON task_asset_quarantine(task_id, id);
+
+-- S2：越界记账。记录被范围闸门拦下的尝试（出口闸/请求前检查/资产隔离/锚点拒绝），
+-- 供 planner 每轮纠偏与运营者排查；不改变拦截本身的判定。
+CREATE TABLE IF NOT EXISTS scope_violations (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    owner_task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    detail        TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_scope_violations_task ON scope_violations(task_id, created_at DESC);
 
 -- 期 4（ARTEX 0.4.8 移植）：内网被动侦察发现的【未授权网段】登记（按 /24、/48
 -- 聚合）。人工批准（approved）后才写进 task_scope 扩范围；拒绝（dismissed）后
@@ -2481,3 +2526,57 @@ CREATE TABLE IF NOT EXISTS vps_hosts (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_vps_hosts_enabled ON vps_hosts(enabled, prefer_callback);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- §FUSION-UPSTREAM-0.4.145  上游 Pojun v0.4.131–v0.4.145 同步区（只追加）
+-- 全部幂等：新库与旧库跑完同一份 schema 得到相同终态。
+-- ══════════════════════════════════════════════════════════════════════════
+
+-- ── 范围控制 S 系列（v0.4.134）──────────────────────────────────────────
+-- S1b：企业范围审批状态；只有 approved 参与资产归属。
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS company_scope_state_check;
+ALTER TABLE company_scope ADD CONSTRAINT company_scope_state_check
+    CHECK (state IN ('approved','pending','rejected'));
+CREATE INDEX IF NOT EXISTS idx_sv2_state ON company_scope(company_id, state);
+
+-- S1：任务范围审批状态。默认 approved 让存量行为不变；存量 auto 行降为 coverage。
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'approved';
+ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_state_check;
+ALTER TABLE task_scope ADD CONSTRAINT task_scope_state_check
+    CHECK (state IN ('approved','pending','coverage','rejected'));
+UPDATE task_scope SET state='coverage' WHERE source='auto' AND state='approved';
+CREATE INDEX IF NOT EXISTS idx_ts_state ON task_scope(task_id, state);
+
+-- S1b：越界资产隔离区。资产只登记为全局资产，不挂到任务。
+CREATE TABLE IF NOT EXISTS task_asset_quarantine (
+    id         BIGSERIAL PRIMARY KEY,
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    asset_id   BIGINT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+    tool       TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_task_asset_quarantine UNIQUE (task_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_task_asset_quarantine_task ON task_asset_quarantine(task_id, id);
+
+-- S2：越界记账（展示/纠偏，不参与授权判定）。
+CREATE TABLE IF NOT EXISTS scope_violations (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    owner_task_id BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    detail        TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_scope_violations_task ON scope_violations(task_id, created_at DESC);
+
+-- ── LLM 配置（v0.4.142 省 token）───────────────────────────────────────
+-- 剥离请求历史里的 thinking 块（仅 anthropic 格式）。
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS strip_history_thinking BOOLEAN NOT NULL DEFAULT false;
+-- 厂商预设来源（llmpresets 包；''=手动配置）。
+ALTER TABLE llm_profiles ADD COLUMN IF NOT EXISTS preset_id TEXT NOT NULL DEFAULT '';
+
+-- 任务构建时出口回执快照（上游 v0.4.130 已有，KAIYANG 同步）。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS egress_snapshot JSONB;

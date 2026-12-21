@@ -198,3 +198,27 @@ func mirrorWrap(mirror, raw string) (string, error) {
 	}
 	return strings.TrimRight(mirror, "/") + "/" + raw, nil
 }
+
+// checkerForURL 为下载请求选择校验器（issue #161）：官方白名单地址用默认校验；
+// 镜像借道地址（镜像 host + 内嵌 GitHub 原始地址）套与探测一致的 mirrorChecker——
+// 探测排序时镜像请求挂的就是它，下载若仍用 GitHub-only 校验，健康镜像会在发
+// 请求前被误拒（「拒绝非 GitHub 域名」），探测与下载互相矛盾。借道语义不变：
+// 镜像只能代理本来就该访问的 GitHub 路径，不能指向任意主机；内容真伪仍由
+// SHA256 比对锚定。
+func checkerForURL(ctx context.Context, rawURL string) (context.Context, error) {
+	// 调用方已显式设置校验器（测试全放行 / 上层已决策）时尊重之，不做 URL 推断。
+	if fn, ok := ctx.Value(checkerKey{}).(func(*url.URL) error); ok && fn != nil {
+		return ctx, nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ctx, err
+	}
+	if err := checkURL(u); err == nil {
+		return ctx, nil
+	}
+	if _, gerr := embeddedGitHubURL(u); gerr != nil {
+		return ctx, gerr
+	}
+	return withChecker(ctx, mirrorChecker(u)), nil
+}

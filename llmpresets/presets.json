@@ -1,0 +1,712 @@
+[
+  {
+    "id": "opencode-zen",
+    "name": "OpenCode Zen (standard gateway)",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://opencode.ai/zen/v1",
+    "auth_note": "API Key via Authorization: Bearer header (get it at opencode.ai/console)",
+    "note": "Verified upstream: this entry covers models on the OpenAI protocol — DeepSeek V4 / GLM 5.x / Kimi K / MiniMax M / Qwen3.x / all free models. GPT/Grok/Muse use the Responses protocol (create another config with openai-responses format, same base); Claude uses the Anthropic protocol (use Zen Go below, or anthropic format). Model list is fetched online (/zen/v1/models is public, 103 models).",
+    "models": [
+      {
+        "id": "deepseek-v4.1-flash",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "deepseek-v4-pro",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "deepseek-v4-flash",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "glm-5.3",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "glm-5.3-flash",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "kimi-k3",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "kimi-k2.7-code",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "minimax-m3",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "qwen3.8-max",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "big-pickle",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "longcat-2.5-preview-free",
+        "context_k": 200,
+        "reasoning": false
+      },
+      {
+        "id": "step-5-preview-free",
+        "context_k": 200,
+        "reasoning": true
+      }
+    ],
+    "max_tokens": 8192
+  },
+  {
+    "id": "opencode-go",
+    "name": "OpenCode Zen Go (Claude Code-compatible entry)",
+    "category": "aggregate",
+    "format": "anthropic",
+    "base_url": "https://opencode.ai/zen/go",
+    "quota_template": "opencode_go",
+    "auth_note": "API Key via x-api-key header (Anthropic protocol; same key as Zen standard, opencode.ai/console)",
+    "note": "A single entry point over the Anthropic protocol: Claude/GPT/DeepSeek/GLM models can all be called from here. The session header x-opencode-session is pre-configured by this preset (missing it produced MissingSessionID 400 in testing) — pick this card and it works, no manual setup. Difference from Zen standard above: Go is the single entry for Claude Code-style tools; Zen is the standard API split per-model-protocol.",
+    "models": [
+      {
+        "id": "claude-opus-5-5",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "claude-opus-4-8",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "deepseek-v4.1-flash",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "glm-5.3",
+        "context_k": 1024,
+        "reasoning": true
+      }
+    ],
+    "session_header_key": "x-opencode-session",
+    "max_tokens": 8192,
+    "user_agent": "coding-agent/1.0",
+    "context_window_k": 96,
+    "strip_history_thinking": true
+  },
+  {
+    "id": "openai",
+    "name": "OpenAI",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "auth_note": "API Key via Authorization: Bearer header (platform.openai.com)",
+    "note": "Official endpoint. GPT-5/reasoning models need the max_completion_tokens field name (switch in advanced settings after saving); Codex models use the Responses protocol — create a separate openai-responses config (same base).",
+    "models": [
+      {
+        "id": "gpt-5.2",
+        "context_k": 400,
+        "reasoning": true
+      },
+      {
+        "id": "gpt-5.1",
+        "context_k": 400,
+        "reasoning": true
+      },
+      {
+        "id": "gpt-4.1",
+        "context_k": 400,
+        "reasoning": false
+      },
+      {
+        "id": "gpt-4o",
+        "context_k": 128,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "category": "official",
+    "format": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "auth_note": "API Key via x-api-key header (console.anthropic.com)",
+    "note": "Official endpoint. Claude requires max_tokens (the platform auto-fills a default); sonnet-4.6+ supports 1M context (Beta — model id with a [1m] suffix, billed at the higher tier); standard window is 200K.",
+    "models": [
+      {
+        "id": "claude-opus-4-8",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "claude-opus-4-5",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "claude-sonnet-4-6",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "claude-haiku-4-5",
+        "context_k": 200,
+        "reasoning": true
+      }
+    ],
+    "max_tokens": 8192
+  },
+  {
+    "id": "gemini",
+    "name": "Google Gemini (OpenAI-compatible layer)",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "auth_note": "API Key via Authorization: Bearer header (aistudio.google.com)",
+    "note": "Official OpenAI-compatible layer; Responses API not supported. Context beyond 200K is billed at the higher tier.",
+    "models": [
+      {
+        "id": "gemini-3-pro",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "gemini-3-flash",
+        "context_k": 1024,
+        "reasoning": true
+      },
+      {
+        "id": "gemini-2.5-pro",
+        "context_k": 1024,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "xai",
+    "name": "xAI Grok",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.x.ai/v1",
+    "auth_note": "API Key via Authorization: Bearer header (console.x.ai)",
+    "note": "Official endpoint. grok-4.1-fast supports 2M context.",
+    "models": [
+      {
+        "id": "grok-4.1-fast",
+        "context_k": 2048,
+        "reasoning": true
+      },
+      {
+        "id": "grok-4",
+        "context_k": 256,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "mistral",
+    "name": "Mistral AI",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.mistral.ai/v1",
+    "auth_note": "API Key via Authorization: Bearer header (console.mistral.ai)",
+    "note": "Official endpoint, OpenAI compatible.",
+    "models": [
+      {
+        "id": "mistral-large-latest",
+        "context_k": 128,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "cohere",
+    "name": "Cohere (OpenAI-compatible layer)",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.cohere.com/compatibility/v1",
+    "auth_note": "API Key via Authorization: Bearer header (dashboard.cohere.com)",
+    "note": "Official OpenAI-compatible layer (compatibility/v1); the native Cohere protocol has a separate primary endpoint.",
+    "models": [
+      {
+        "id": "command-a-03-2025",
+        "context_k": 256,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "perplexity",
+    "name": "Perplexity Sonar",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.perplexity.ai",
+    "auth_note": "API Key via Authorization: Bearer header (perplexity.ai/settings/api)",
+    "note": "No online model-list API — type model names manually (sonar / sonar-pro / sonar-reasoning-pro).",
+    "models": [
+      {
+        "id": "sonar-pro",
+        "context_k": 200,
+        "reasoning": false
+      },
+      {
+        "id": "sonar",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "sonar-reasoning-pro",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://openrouter.ai/api/v1",
+    "quota_template": "openrouter",
+    "auth_note": "API Key via Authorization: Bearer header (openrouter.ai/keys)",
+    "note": "Aggregates 400+ models (official/open-source/free); model ids carry a vendor prefix (e.g. anthropic/claude-sonnet-4.5); the :free suffix marks free routes; the model-list API returns full context/pricing metadata.",
+    "models": [
+      {
+        "id": "deepseek/deepseek-chat",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "anthropic/claude-sonnet-4.5",
+        "context_k": 200,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "groq",
+    "name": "Groq",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.groq.com/openai/v1",
+    "auth_note": "API Key via Authorization: Bearer header (console.groq.com)",
+    "note": "High-speed inference for open-source models (Llama/Qwen/Kimi open releases).",
+    "models": [
+      {
+        "id": "llama-3.3-70b-versatile",
+        "context_k": 131,
+        "reasoning": false
+      },
+      {
+        "id": "openai/gpt-oss-120b",
+        "context_k": 131,
+        "reasoning": true
+      },
+      {
+        "id": "moonshotai/kimi-k2",
+        "context_k": 131,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "together",
+    "name": "Together AI",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.together.xyz/v1",
+    "auth_note": "API Key via Authorization: Bearer header (api.together.ai)",
+    "note": "Open-source model hosting (DeepSeek/Qwen/Llama families), OpenAI compatible.",
+    "models": [
+      {
+        "id": "deepseek-ai/DeepSeek-V3.2",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "fireworks",
+    "name": "Fireworks AI",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.fireworks.ai/inference/v1",
+    "auth_note": "API Key via Authorization: Bearer header (fireworks.ai)",
+    "note": "Open-source model hosting; also supports the Responses API.",
+    "models": [
+      {
+        "id": "deepseek-ai/DeepSeek-V3.2",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "deepinfra",
+    "name": "DeepInfra",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.deepinfra.com/v1/openai",
+    "auth_note": "API Key via Authorization: Bearer header (deepinfra.com)",
+    "note": "Mind the path: the OpenAI-compatible endpoint is /v1/openai (an extra /openai layer) — bare /v1 is their own API, the most common misconfiguration.",
+    "models": [
+      {
+        "id": "deepseek-ai/DeepSeek-V3.2",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "cerebras",
+    "name": "Cerebras",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.cerebras.ai/v1",
+    "auth_note": "API Key via Authorization: Bearer header (cloud.cerebras.ai)",
+    "note": "Ultra-low-latency open-source inference (gpt-oss/Llama/Qwen).",
+    "models": [
+      {
+        "id": "gpt-oss-120b",
+        "context_k": 131,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "nvidia-nim",
+    "name": "NVIDIA NIM",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://integrate.api.nvidia.com/v1",
+    "auth_note": "API Key via Authorization: Bearer header (build.nvidia.com)",
+    "note": "NVIDIA-hosted open-source models; model ids carry a vendor prefix (meta/llama-3.3-70b-instruct etc.).",
+    "models": [
+      {
+        "id": "meta/llama-3.3-70b-instruct",
+        "context_k": 131,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "siliconflow",
+    "name": "SiliconFlow",
+    "category": "aggregate",
+    "format": "openai",
+    "base_url": "https://api.siliconflow.cn/v1",
+    "quota_template": "siliconflow",
+    "auth_note": "API Key via Authorization: Bearer header (cloud.siliconflow.cn)",
+    "note": "Aggregates 150+ open-source models (DeepSeek/Qwen/GLM etc.), some free.",
+    "models": [
+      {
+        "id": "deepseek-ai/DeepSeek-V3.2",
+        "context_k": 128,
+        "reasoning": true
+      },
+      {
+        "id": "deepseek-ai/DeepSeek-R1",
+        "context_k": 128,
+        "reasoning": true
+      },
+      {
+        "id": "Qwen/Qwen3-235B-A22B",
+        "context_k": 262,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek (official)",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com/v1",
+    "quota_template": "deepseek",
+    "auth_note": "API Key via Authorization: Bearer header (platform.deepseek.com)",
+    "note": "Official endpoint. Dual Anthropic-protocol endpoint: https://api.deepseek.com/anthropic — Claude Code-style tools connect directly with it (or create a separate anthropic-format config).",
+    "models": [
+      {
+        "id": "deepseek-chat",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "deepseek-reasoner",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "zhipu",
+    "name": "Zhipu GLM",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "quota_template": "zhipu",
+    "auth_note": "API Key via Authorization: Bearer header (bigmodel.cn)",
+    "note": "Official endpoint. glm-4.7-flash has a free quota and is a common fallback; Claude Code-style tools go via /api/coding/paas/v4.",
+    "models": [
+      {
+        "id": "glm-4.7",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "glm-4.7-flash",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ],
+    "thinking_type": "enabled"
+  },
+  {
+    "id": "dashscope",
+    "name": "Alibaba Cloud Bailian (Tongyi)",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "auth_note": "API Key via Authorization: Bearer header (bailian.console.aliyun.com)",
+    "note": "Domain dedicated to the OpenAI-compatible mode (separate from the native DashScope protocol endpoints — do not mix).",
+    "models": [
+      {
+        "id": "qwen3-max",
+        "context_k": 262,
+        "reasoning": true
+      },
+      {
+        "id": "qwen-plus",
+        "context_k": 131,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "moonshot",
+    "name": "Kimi (Moonshot AI)",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.moonshot.cn/v1",
+    "auth_note": "API Key via Authorization: Bearer header (platform.moonshot.cn)",
+    "note": "Mainland-China endpoint. Note: keys and domains for the CN site (moonshot.cn) and the international site (moonshot.ai) must be paired — mixing them returns 401.",
+    "models": [
+      {
+        "id": "kimi-k2-thinking",
+        "context_k": 262,
+        "reasoning": true
+      },
+      {
+        "id": "kimi-k2.5",
+        "context_k": 262,
+        "reasoning": true
+      },
+      {
+        "id": "moonshot-v1-128k",
+        "context_k": 131,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "minimax",
+    "name": "MiniMax (Anthropic-compatible entry)",
+    "category": "official",
+    "format": "anthropic",
+    "base_url": "https://api.minimax.io/anthropic",
+    "quota_template": "minimax",
+    "auth_note": "API Key via x-api-key header (platform.minimax.io)",
+    "note": "The official OpenAI-style path is /v1/text/chatcompletion_v2 (non-standard, not adapted by this platform) — the Anthropic-compatible endpoint works: pick this card (anthropic format). International site minimax.io / mainland site minimax.com keys are not interchangeable.",
+    "models": [
+      {
+        "id": "MiniMax-M2.5",
+        "context_k": 200,
+        "reasoning": true
+      },
+      {
+        "id": "MiniMax-M2.1",
+        "context_k": 200,
+        "reasoning": true
+      }
+    ],
+    "max_tokens": 8192
+  },
+  {
+    "id": "stepfun",
+    "name": "StepFun",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.stepfun.com/v1",
+    "quota_template": "stepfun",
+    "auth_note": "API Key via Authorization: Bearer header (platform.stepfun.com)",
+    "note": "Official endpoint, OpenAI compatible.",
+    "models": [
+      {
+        "id": "step-3",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "step-3.5-flash",
+        "context_k": 128,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "qianfan",
+    "name": "Baidu Qianfan v2",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://qianfan.baidubce.com/v2",
+    "auth_note": "API Key via Authorization: Bearer header (Qianfan console)",
+    "note": "The v2 API follows the OpenAI/DeepSeek spec; legacy v1 authenticates per-app — do not use the old address.",
+    "models": [
+      {
+        "id": "ernie-4.5-turbo-128k",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "deepseek-r1",
+        "context_k": 128,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "hunyuan",
+    "name": "Tencent Hunyuan",
+    "category": "official",
+    "format": "openai",
+    "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
+    "auth_note": "API Key via Authorization: Bearer header (Tencent Cloud API key)",
+    "note": "Official compatible endpoint; minor parameter differences from the OpenAI standard (see the official diff table).",
+    "models": [
+      {
+        "id": "hunyuan-turbos",
+        "context_k": 256,
+        "reasoning": true
+      },
+      {
+        "id": "hunyuan-t1",
+        "context_k": 256,
+        "reasoning": true
+      }
+    ]
+  },
+  {
+    "id": "longcat",
+    "name": "Meituan LongCat (Anthropic protocol)",
+    "category": "official",
+    "format": "anthropic",
+    "base_url": "https://api.longcat.chat/anthropic",
+    "auth_note": "API Key via x-api-key header (longcat.chat/platform)",
+    "note": "Anthropic-protocol endpoint (verified working). The OpenAI-compatible path has an extra /openai layer: api.longcat.chat/openai/v1 — do not drop it when using the OpenAI protocol.",
+    "models": [
+      {
+        "id": "LongCat-Flash-Chat",
+        "context_k": 128,
+        "reasoning": false
+      },
+      {
+        "id": "LongCat-2.5",
+        "context_k": 128,
+        "reasoning": false
+      }
+    ],
+    "max_tokens": 4096
+  },
+  {
+    "id": "ollama",
+    "name": "Ollama (local)",
+    "category": "local",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "auth_note": "No auth (leave Key empty)",
+    "note": "The OpenAI-compatible subset (/v1) of a local Ollama; the model list is fetched online (models already pulled). For a remote machine, replace localhost with its IP.",
+    "models": [
+      {
+        "id": "qwen3:14b",
+        "context_k": 32,
+        "reasoning": true
+      },
+      {
+        "id": "llama3.1:8b",
+        "context_k": 128,
+        "reasoning": false
+      }
+    ]
+  },
+  {
+    "id": "lmstudio",
+    "name": "LM Studio (local)",
+    "category": "local",
+    "format": "openai",
+    "base_url": "http://localhost:1234/v1",
+    "auth_note": "No auth (any placeholder Key works)",
+    "note": "Local LM Studio server; also offers an Anthropic-compatible endpoint and /v1/responses.",
+    "models": []
+  },
+  {
+    "id": "vllm",
+    "name": "vLLM (self-hosted)",
+    "category": "local",
+    "format": "openai",
+    "base_url": "http://localhost:8000/v1",
+    "auth_note": "No auth by default; only needed if the server was started with --api-key",
+    "note": "Self-hosted vLLM inference (OpenAI compatible); a single instance usually serves one model.",
+    "models": []
+  },
+  {
+    "id": "llamacpp",
+    "name": "llama.cpp server (local)",
+    "category": "local",
+    "format": "openai",
+    "base_url": "http://localhost:8080/v1",
+    "auth_note": "No auth",
+    "note": "llama-server's built-in /v1 chat and model-list endpoints.",
+    "models": []
+  },
+  {
+    "id": "custom-relay",
+    "name": "Custom relay (OpenAI compatible)",
+    "category": "relay",
+    "format": "openai",
+    "base_url": "",
+    "auth_note": "API Key via Authorization: Bearer header",
+    "note": "For one-api/new-api relays and corporate gateways: enter the base_url the relay gave you (usually ending in /v1) and the key; the model list is whatever the online fetch returns. Azure OpenAI needs a special auth header (api-key header/Entra) — not covered here.",
+    "models": []
+  },
+  {
+    "id": "custom-relay-anthropic",
+    "name": "Custom relay (Anthropic protocol)",
+    "category": "relay",
+    "format": "anthropic",
+    "base_url": "",
+    "auth_note": "API Key via x-api-key header",
+    "note": "Anthropic-protocol relays (e.g. new-api's Claude channel, DeepSeek's official anthropic endpoint api.deepseek.com/anthropic): enter the relay address and key. Connectivity test",
+    "models": [],
+    "max_tokens": 8192
+  }
+]

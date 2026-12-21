@@ -7,6 +7,8 @@ import Link from "next/link";
 import { CircleAlertIcon, RotateCcwIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { withBase } from "@/lib/base-path";
+import { tfNow } from "@/lib/i18n/now";
 
 // 路由级错误边界。
 //
@@ -42,9 +44,9 @@ export default function AppError({ error, reset }: ErrorProps) {
     <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
       <CircleAlertIcon className="size-8 text-destructive" />
       <div className="grid gap-1">
-        <h1 className="font-semibold text-lg">这个页面出错了</h1>
+        <h1 className="font-semibold text-lg">{tfNow("shell.i059", "这个页面出错了")}</h1>
         <p className="max-w-md text-muted-foreground text-sm">
-          页面在渲染时抛了异常。下面的信息可以帮助定位原因（可直接截图反馈）。
+          {tfNow("shell.i172", "页面在渲染时抛了异常。下面的信息可以帮助定位原因（可直接截图反馈）。")}
         </p>
       </div>
       <pre className="max-h-64 w-full max-w-2xl overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted/40 p-3 text-start font-mono text-xs">
@@ -52,20 +54,20 @@ export default function AppError({ error, reset }: ErrorProps) {
       </pre>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button size="sm" onClick={() => reset()}>
-          <RotateCcwIcon data-icon="inline-start" /> 重试
+          <RotateCcwIcon data-icon="inline-start" /> {tfNow("common.retry", "重试")}
         </Button>
         <Button
           size="sm"
           variant="outline"
           onClick={() => {
             // 静态导出下没有服务端路由，硬跳比 router.push 更可靠。
-            window.location.href = "/";
+            window.location.href = withBase("/");
           }}
         >
-          返回首页
+          {tfNow("shell.i173", "返回首页")}
         </Button>
         <Button asChild size="sm" variant="ghost">
-          <Link href="/function/tasks">任务列表</Link>
+          <Link href="/function/tasks">{tfNow("shell.i060", "任务列表")}</Link>
         </Button>
       </div>
     </div>

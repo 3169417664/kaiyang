@@ -21,7 +21,7 @@ var toolRoutingExclude = map[string]bool{
 	"record_fact": true, "report_finding": true, "insert_assets": true,
 	"save_evidence": true, "add_intent": true, "set_goals": true,
 	"prove_goal": true, "goal_met": true, "add_hint": true,
-	"add_task_scope": true, "retire_intent": true, "steer_work": true,
+	"add_task_scope": true, "remove_task_scope": true, "list_task_scope": true, "retire_intent": true, "steer_work": true,
 	"kill_work": true, "job_start": true, "job_stop": true,
 	"save_script": true, "Skill": true, "TodoWrite": true,
 }

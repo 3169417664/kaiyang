@@ -12,6 +12,8 @@ import asyncio
 import base64
 import json
 import os
+import re
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -24,7 +26,34 @@ load_dotenv()
 
 mcp = FastMCP("fofasearch")
 
-FOFA_API_BASE = "https://fofa.info/api/v1/search/all"
+
+def _normalize_fofa_base(raw: str) -> str:
+    """把 FOFA_BASE_URL 归一为官方搜索端点。
+
+    支持站点根、/api/v1、/api/v1/、完整 /api/v1/search/all；也支持中转站
+    的路径前缀（如 https://relay.example.com/ds）。不填 = 官方 fofa.info。
+    """
+    base = (raw or "").strip() or "https://fofa.info"
+    if "://" not in base:
+        base = "https://" + base
+    base = base.rstrip("/")
+    for suffix in ("/api/v1/search/all", "/api/v1", "/api"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    return base.rstrip("/") + "/api/v1/search/all"
+
+
+def _parse_fofa_keys(raw: str) -> list[str]:
+    """FOFA_KEYS：每行一个/逗号/分号/空白分隔，去重保序。"""
+    out: list[str] = []
+    for key in re.split(r"[\s,;]+", (raw or "").strip()):
+        if key and key not in out:
+            out.append(key)
+    return out
+
+
+FOFA_API_BASE = _normalize_fofa_base(os.getenv("FOFA_BASE_URL", ""))
 USER_AGENT = "fofa-mcp/1.0"
 
 # Prefer env (Grok config.toml env=...); fall back to .env file.
@@ -46,7 +75,11 @@ _exhausted: set[str] = set()
 
 
 def _account_list() -> list[tuple[str, str, str]]:
-    """返回 [(label, email, key), ...]，主号 → 备用1 → 备用2；已限流的排后。"""
+    """返回 [(label, email, key), ...]，主号 → 备用1 → 备用2 → FOFA_KEYS。
+
+    FOFA_KEYS 是 key-only 账号（官方允许只传 key 不传 email）；与成对配置
+    重复的 key 只保留成对的那条，避免同一账号被轮询两次。已限流的排后。
+    """
     accs = [
         ("primary", FOFA_EMAIL or os.getenv("FOFA_EMAIL", "").strip(), FOFA_KEY),
         (
@@ -60,6 +93,12 @@ def _account_list() -> list[tuple[str, str, str]]:
             FOFA_KEY_BACKUP2 or os.getenv("FOFA_KEY_BACKUP2", "").strip(),
         ),
     ]
+    seen = {key for _, _, key in accs if key}
+    for i, key in enumerate(_parse_fofa_keys(os.getenv("FOFA_KEYS", "")), start=1):
+        if key in seen:
+            continue
+        seen.add(key)
+        accs.append((f"key{i}", "", key))
     valid = [a for a in accs if a[2]]
     live = [a for a in valid if a[0] not in _exhausted]
     dead = [a for a in valid if a[0] in _exhausted]
@@ -175,7 +214,7 @@ async def get_alerts(
     accounts = _account_list()
     if not accounts:
         return {
-            "error": "未配置 FOFA_KEY。请在 mcp-servers/fofa_MCP/.env 中设置 FOFA_EMAIL 与 FOFA_KEY（或 Claude MCP `fofa` 配置的 env）；备用号用 FOFA_KEY_BACKUP / FOFA_KEY_BACKUP2。"
+            "error": "未配置 FOFA_KEY。请在 mcp-servers/fofa/.env 中设置 FOFA_EMAIL 与 FOFA_KEY（或 Claude MCP `fofa` 配置的 env）；备用号用 FOFA_KEY_BACKUP / FOFA_KEY_BACKUP2，key-only 多号用 FOFA_KEYS（每行一个）。"
         }
 
     query_parts: list[str] = []
@@ -455,6 +494,8 @@ async def get_alerts_onefox(query: str, size: int = 10) -> dict[str, Any]:
 
 
 def main() -> None:
+    # stdout 是 MCP 协议通道，端点只打到 stderr，配错一眼可见。
+    print(f"FOFA API base: {FOFA_API_BASE}", file=sys.stderr)
     mcp.run(transport="stdio")
 
 

@@ -37,7 +37,7 @@ import (
 	"time"
 
 	actool "github.com/Autumn-27/norma/tool"
-
+	"github.com/3169417664/kaiyang/opsec"
 	"github.com/3169417664/kaiyang/resource"
 )
 
@@ -232,12 +232,15 @@ func (t *ToolSet) jobStart() actool.CoreTool {
 			cmd.Dir = filepath.Dir(dir)
 			// 独立进程组：job_stop 杀整组，内层脚本/子进程一起结束（不再只杀外层包装 shell）。
 			cmd.SysProcAttr = jobSysProcAttr()
-			// 子进程只继承清洗后的环境：DSN/API Key/云令牌不应进入 Agent 作业。
-			// 再用平台出口代理覆盖父进程残留的 HTTP(S)_PROXY，避免 job_start 直连目标。
-			env := mergeProxyEnv(FilterSensitiveEnv(os.Environ()), t.egressProxy, t.egressCA)
+			// 后台作业与前台 Bash 必须同一出口：继承任务出口代理并覆盖父进程里
+			// 可能残留的代理变量（否则长扫描从真实 IP 直连、MITM 也无流量）。
+			// 凭据剥离（ScrubCredentials）+ 身份环境（CURL_HOME/SQLMAP_AGENT）兜底，
+			// 用户自定义 env 不得覆盖身份键。
+			env := mergeProxyEnv(opsec.ScrubCredentials(os.Environ()), t.egressProxy, t.egressCA)
+			env = append(env, opsec.IdentityChildEnv()...)
 			for _, kv := range strings.Split(a.Env, "&") {
 				k, v, ok := strings.Cut(kv, "=")
-				if ok && strings.TrimSpace(k) != "" {
+				if ok && strings.TrimSpace(k) != "" && !opsec.IsIdentityEnvKey(k) {
 					env = append(env, strings.TrimSpace(k)+"="+v)
 				}
 			}

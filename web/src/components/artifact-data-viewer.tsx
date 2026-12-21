@@ -10,14 +10,9 @@ import * as React from "react";
 import { DownloadIcon, Loader2Icon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
+import { tfNow } from "@/lib/i18n/now";
 import type { TaskArtifact } from "@/lib/types";
 
 interface DataPreview {
@@ -65,11 +60,19 @@ export function useArtifactDataPreview(taskId: string, artifact: TaskArtifact | 
   return { data, loading, error };
 }
 
-export function ArtifactDataCells({ data, loading, error }: { data: DataPreview | null; loading: boolean; error: string }) {
+export function ArtifactDataCells({
+  data,
+  loading,
+  error,
+}: {
+  data: DataPreview | null;
+  loading: boolean;
+  error: string;
+}) {
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground text-sm">
-        <Loader2Icon className="size-4 animate-spin" /> 加载中…
+        <Loader2Icon className="size-4 animate-spin" /> {tfNow("common.loading", "加载中…")}
       </div>
     );
   }
@@ -84,9 +87,9 @@ export function ArtifactDataCells({ data, loading, error }: { data: DataPreview 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
           <span>
-            共 {data.total_rows} 行{data.truncated ? "（预览前 100 行）" : ""}
+            {tfNow("common.total", "共")} {data.total_rows} {tfNow("prox.i218", "行")}{data.truncated ? tfNow("shell.i065", "（预览前 100 行）") : ""}
           </span>
-          <span>· {columns.length} 列</span>
+          <span>· {columns.length} {tfNow("shell.i251", "列")}</span>
         </div>
         <div className="max-h-[58vh] overflow-auto rounded-md border">
           <table className="w-full border-collapse text-xs">
@@ -105,7 +108,11 @@ export function ArtifactDataCells({ data, loading, error }: { data: DataPreview 
                 <tr key={i} className="hover:bg-muted/40">
                   <td className="border-b px-2 py-1 text-muted-foreground tabular-nums">{i + 1}</td>
                   {columns.map((c, ci) => (
-                    <td key={c} className="max-w-[20rem] truncate border-b px-2 py-1 font-mono" title={String(row[ci] ?? "")}>
+                    <td
+                      key={c}
+                      className="max-w-[20rem] truncate border-b px-2 py-1 font-mono"
+                      title={String(row[ci] ?? "")}
+                    >
                       {row[ci] === null || row[ci] === undefined ? "—" : String(row[ci])}
                     </td>
                   ))}
@@ -120,7 +127,9 @@ export function ArtifactDataCells({ data, loading, error }: { data: DataPreview 
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="text-muted-foreground text-xs">共 {data.total_rows} 行{data.truncated ? "（预览前 200 行）" : ""}</div>
+      <div className="text-muted-foreground text-xs">
+        {tfNow("common.total", "共")} {data.total_rows} {tfNow("prox.i218", "行")}{data.truncated ? tfNow("shell.i066", "（预览前 200 行）") : ""}
+      </div>
       <pre className="max-h-[58vh] overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs whitespace-pre-wrap">
         {data.text}
       </pre>
@@ -155,7 +164,7 @@ export function ArtifactDataViewerDialog({
           <div className="flex justify-end">
             <Button size="sm" variant="outline" asChild>
               <a href={`${api.artifactUrl(taskId, artifact.id)}?download=1`}>
-                <DownloadIcon data-icon="inline-start" /> 下载原件
+                <DownloadIcon data-icon="inline-start" /> {tfNow("shell.i148", "下载原件")}
               </a>
             </Button>
           </div>

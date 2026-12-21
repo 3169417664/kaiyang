@@ -116,6 +116,9 @@ type ToolSet struct {
 	reviewEnabledFn func() bool
 	// executorKey 非空时当前 ToolSet 属于自定义执行器，可领取匹配意图。
 	executorKey string
+	// scopeSource 是 add_task_scope 写入的来源：普通 Agent 为 agent（S1 进 pending）；
+	// goals 拆解器代表用户输入，写 manual 直接 approved。
+	scopeSource string
 	// hostEnv 是「AI 环境修复」的宿主操作回调（hostfix agent 专用）。
 	// nil = 当前进程未装配（工具给可操作错误）；构造期不解引用，seed 壳安全。
 	hostEnv *HostEnvCallbacks
@@ -163,6 +166,10 @@ type ToolSet struct {
 	// intent id (engine callback, wired by the planner): the worker injects it before
 	// its next tool call and re-plans, without being killed. nil = tool unavailable.
 	steerWork func(intentID int64, msg string) error
+	// steerTaskWorkers, if set, pushes the updated operation-constraint block to every
+	// running worker of THIS task (engine broadcast; set_constraints 变更后调用,
+	// 内部版 v0.12.63 取长)。nil = off.
+	steerTaskWorkers func(msg string)
 	// enrich, if set, receives async auto-completion triggers (DNS resolve for a
 	// domain, HTTP probe for a site). nil = no engine enrichment.
 	enrich EnrichTrigger
@@ -219,6 +226,10 @@ func (t *ToolSet) SetResumeTask(fn func()) { t.resumeTask = fn }
 // SetNotify wires the planner-wake callback (see ToolSet.notify). Set by callers
 // that hold the task handle (main-agent chat, cross-task orchestration).
 func (t *ToolSet) SetNotify(fn func()) { t.notify = fn }
+
+// SetSteerTaskWorkers wires the engine broadcast that pushes updated operation
+// constraints to every running worker of this task (nil = off; 内部版 v0.12.63 取长).
+func (t *ToolSet) SetSteerTaskWorkers(fn func(msg string)) { t.steerTaskWorkers = fn }
 
 // SetNotifyFinding wires the finding-wake callback (see ToolSet.notifyFinding).
 func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = fn }
@@ -611,6 +622,16 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
 	}
 	out["goals"] = gsum
+	// 闸 4（S2）：近 24 小时被范围闸门拦下的尝试次数。出现即说明方向跑偏，
+	// 提醒 planner 改派范围内方向；0 次不产生字段，老任务提示不变。
+	if t.taskID > 0 && t.as != nil {
+		if n, err := t.as.CountScopeViolationsSince(t.taskID, time.Now().Add(-24*time.Hour)); err == nil && n > 0 {
+			out["scope_violations"] = map[string]any{
+				"count_24h": n,
+				"message":   fmt.Sprintf("本任务近 24 小时已有 %d 次越界尝试被拦截：不要再派范围外目标，先确认 scope 或改打范围内资产。", n),
+			}
+		}
+	}
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
 	// planner reads them every round when generating intents (否则只写不读).
 	hints, _ := t.ts.ListByKind(db.KindHint, 50)
@@ -1272,10 +1293,34 @@ func compactFinding(n *db.Node) map[string]any {
 }
 
 func (t *ToolSet) listFindings() actool.CoreTool {
-	return t.readExpTool("list_findings", "列本任务及直接关联任务的【确认漏洞】(紧凑：id+task_id+intent_id+vulnclass+severity+摘要+状态)。关联任务条目带 source_task_id/inherited=true 且只读。这里只含漏洞；普通探索事实用 list_facts，详情用 node_detail(id)。",
-		obj(map[string]any{}),
-		func(context.Context, json.RawMessage) (actool.Result, error) {
-			f, _ := t.ts.ListByKindWithSources(db.KindFinding, 500)
+	return t.readExpTool("list_findings", "列本任务及直接关联任务的【确认漏洞】(紧凑：id+task_id+intent_id+vulnclass+severity+摘要+状态)。默认最新 20 条，limit 可调（≤200），has_more=true 时用 before(id) 翻页。关联任务条目带 source_task_id/inherited=true 且只读。这里只含漏洞；普通探索事实用 list_facts，详情用 node_detail(id)。",
+		obj(map[string]any{
+			"limit":  intp("单页条数，默认 20，上限 200"),
+			"before": idp("翻页游标：上一页最后一条的 id，传 0/缺省=从最新开始"),
+		}),
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+			var a struct {
+				Limit  int             `json:"limit"`
+				Before json.RawMessage `json:"before"`
+			}
+			_ = json.Unmarshal(in, &a)
+			limit := a.Limit
+			if limit <= 0 {
+				limit = 20
+			}
+			if limit > 200 {
+				limit = 200
+			}
+			// limit+1 探测 has_more，避免为拿总数做全量扫描
+			f, _, _, err := t.ts.ListByKindPageWithSources(db.KindFinding, pid(a.Before), limit+1, "")
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			hasMore := false
+			if len(f) > limit {
+				hasMore = true
+				f = f[:limit]
+			}
 			if err := t.ts.PopulateFindingTrafficIDs(f); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -1300,7 +1345,11 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 				}
 				out = append(out, m)
 			}
-			return jsonResult(out)
+			resp := map[string]any{"findings": out, "has_more": hasMore, "limit": limit}
+			if len(out) > 0 {
+				resp["next_before"] = out[len(out)-1]["id"]
+			}
+			return jsonResult(resp)
 		})
 }
 
@@ -1363,7 +1412,7 @@ func compactFact(n *db.Node) map[string]any {
 }
 
 func (t *ToolSet) nodeDetail() actool.CoreTool {
-	return t.readExpTool("node_detail", "按 id 取本任务或直接关联任务的【探索图节点】完整内容。继承节点带 source_task_id/inherited=true 且只读。仅限 list_facts/list_findings/graph_overview 返回的探索节点 id；资产请用 list_assets/asset_neighbors。",
+	return t.readExpTool("node_detail", "按 id 取本任务或直接关联任务的【探索图节点】完整内容。继承节点带 source_task_id/inherited=true 且只读。仅限 list_facts/list_findings/graph_overview 返回的探索节点 id；资产请用 list_assets。",
 		obj(map[string]any{"id": idp("探索图节点 id(非资产 id)")}, "id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -1379,10 +1428,15 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == nil {
-				return actool.Errorf(fmt.Sprintf("未找到探索节点 %d。若你想查的是资产，请用 list_assets / asset_neighbors（资产与探索节点是不同的 id 空间，资产 id 不能传给 node_detail）。", id)), nil
+				return actool.Errorf(fmt.Sprintf("未找到探索节点 %d。若你想查的是资产，请用 list_assets（资产与探索节点是不同的 id 空间，资产 id 不能传给 node_detail）。", id)), nil
 			}
 			if err := t.ts.PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
 				return actool.Errorf(err.Error()), nil
+			}
+			// 大字段裁剪（R7）：payload 里单串超限的（整页响应原文塞进证据的极端
+			// 情况）截断并标记，完整原文按需经流量索引/分页取回。未超限保持原字节。
+			if raw, ok := clipPayloadStrings(n.Payload, payloadClipMaxBytes); ok {
+				n.Payload = raw
 			}
 			return jsonResult(n) // full payload incl. detail / evidence, plus explicit finding IDs
 		})
@@ -1524,8 +1578,8 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 		}
 	}
 	anchors := pidList(it.AssetIDs)
-	// 资产拦截：意图绑定的资产若命中系统资产拦截规则，则禁止下发该意图。
-	if t.as != nil && len(anchors) > 0 {
+	// S0：意图引用的资产必须过拦截闸门（被禁止/不在允许范围的资产不派发）。
+	if t.as != nil && t.taskID > 0 && len(anchors) > 0 {
 		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors)
 		if err != nil {
 			return 0, fmt.Errorf("资产拦截校验失败：%w", err)
@@ -1537,6 +1591,10 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 				fmt.Fprintf(&b, "\n - %s", h.Describe())
 			}
 			return 0, fmt.Errorf("%s", b.String())
+		}
+		// S1b：锚点还要落在已批准范围；越界锚点直接拒绝派发。
+		if msg := t.requireAssetInApprovedScope(anchors); msg != "" {
+			return 0, fmt.Errorf("%s", msg)
 		}
 	}
 	payload := map[string]any{"summary": summary}
@@ -1629,15 +1687,45 @@ func (t *ToolSet) intentRoundAddCap() (capN, active, threshold int) {
 	if 2*workers > threshold {
 		threshold = 2 * workers
 	}
-	switch {
-	case active >= threshold:
-		capN = 0
-	case active >= threshold-2:
-		capN = 1
-	default:
-		capN = 3
-	}
+	// 内部版 v0.12.2：不再固定每轮 3 条——高核机器（workers=58）每轮 3 条永远
+	// 填不满 worker，规划派发饿死执行面。上限随空闲 worker 数推导，
+	// 夹在单轮硬上限 16 内（intentRoundAddCapFor 纯函数便于回归测试）。
+	capN = intentRoundAddCapFor(limit, workers, active)
 	return
+}
+
+// maxIntentAddPerRound 是单轮新增意图的硬上限。没有它，弱模型一次
+// 提交几十条方向时会把队列和成本一起打爆；但也不能像旧实现那样固定
+// 3 条——高核机器 workers=58 时，每轮 3 条永远填不满 worker。
+const maxIntentAddPerRound = 16
+
+// intentRoundAddCapFor 计算本轮新增上限（纯函数，便于回归测试）。
+// 语义与内部版 v0.12.2 一致：空闲 worker 数决定并发补充量，队列空位
+// 与单轮硬上限夹紧；队列满返回 0；worker 数未知时保守给 3。
+func intentRoundAddCapFor(limit, workers, active int) int {
+	if limit <= 0 {
+		return -1
+	}
+	if active >= limit {
+		return 0
+	}
+	if workers <= 0 {
+		return 3
+	}
+	headroom := workers - active
+	if headroom < 1 {
+		return 1
+	}
+	if queueRoom := limit - active; queueRoom < headroom {
+		headroom = queueRoom
+	}
+	if headroom < 1 {
+		return 1
+	}
+	if headroom > maxIntentAddPerRound {
+		headroom = maxIntentAddPerRound
+	}
+	return headroom
 }
 
 func (t *ToolSet) addIntent() actool.CoreTool {
@@ -1677,11 +1765,14 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			capN, active, threshold := t.intentRoundAddCap()
 			for i, it := range items {
 				if capN >= 0 && t.intentAdded >= capN {
+					// 文案口径（内部版 v0.10.25）：「本轮上限」是本轮新建配额，
+					// 「阈值」是任务未完成意图总数——此前两个数字互相矛盾让模型困惑。
+					limit, workers := t.queueBudget()
 					errs[strconv.Itoa(i)] = fmt.Sprintf(
-						"派发节流：本任务未完成意图 %d 条（阈值 %d），本轮不再新增（已新建 %d 条）。"+
+						"派发节流：本轮已新建 %d 条（本轮上限 %d 条）；任务未完成意图 %d 条，阈值 %d（= max(队列上限 %d, 2×worker %d)），本轮不再新增。"+
 							"先等 worker 产出再派，或把多个方向合并成一条；规划轮本身不受影响，"+
 							"仍可读结果、prove_goal、写 fact。设置 intent_queue_limit=0 可关闭节流。",
-						active, threshold, t.intentAdded)
+						t.intentAdded, capN, active, threshold, limit, workers)
 					continue
 				}
 				id, err := t.addOneIntent(it)
@@ -1725,6 +1816,7 @@ func (t *ToolSet) retireIntent() actool.CoreTool {
 			"真实业务入口已在别处定位到、或该方向已被结论排除。退役不删除证据/血缘，只置为 deleted 并记录原因，"+
 			"之后不会再被 worker 领取。正在执行的意图不能退役——先用 kill_work 终止。\n"+
 			"护栏：每轮最多 6 条；因『重复』退役必须用 superseded_by 指明存活的替代意图（不能指向已退役的）；"+
+			"授权/合规/范围类理由会被平台拒绝（运行时校验）；例外：理由引用了平台范围闸门的真实拒绝（如 [scope_blocked]、资产被拦截规则拒绝）时按前提失效接受。"+
 			"声称『前提失效』时必须在 reason 里引用否定它的事实/finding 节点号。",
 		obj(map[string]any{
 			"ids":    map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "要退役的意图节点 id（必须是 open 状态，可多条；本轮累计最多 6 条）"},
@@ -2084,6 +2176,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if msg := t.scopeGuardError(pidList(a.AssetIDs)); msg != "" {
 			return actool.Errorf(msg), nil
 		}
+		scopeWarn := t.scopeWarning(pidList(a.AssetIDs))
 		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, RootCauseKey: a.RootCauseKey, Worker: t.worker, AssetIDs: pidList(a.AssetIDs), CrossTaskNotifyDedup: t.CrossTaskNotifyDedup, Reproduction: a.Reproduction}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
@@ -2119,7 +2212,8 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			ChainIntentID      int64  `json:"chain_intent_id,omitempty"`
 			SRCReview          any    `json:"src_review,omitempty"`
 			ChainNote          string `json:"chain_note,omitempty"`
-		}{RecordedFinding: recorded, EvidenceStatus: "bound", EvidenceVerifyNote: verifyNote, SRCReview: review}
+			ScopeWarning       string `json:"scope_warning,omitempty"`
+		}{RecordedFinding: recorded, EvidenceStatus: "bound", EvidenceVerifyNote: verifyNote, SRCReview: review, ScopeWarning: scopeWarn}
 		if len(recorded.CrossTaskDupTasks) > 0 {
 			ids := make([]string, 0, len(recorded.CrossTaskDupTasks))
 			for _, tid := range recorded.CrossTaskDupTasks {
@@ -2149,6 +2243,24 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				"继续探索其它方向即可;若原记录的 severity 有变化,已在本次合并中更新。"
 			if len(recorded.Traffic.Bindings) == 0 {
 				result.EvidenceStatus = "merged"
+			}
+		}
+		// 弱键合并候选（对照实验实测：同任务内 LFI×2/CSRF×2/RCE×2 重复上报——
+		// 换了标题/类别措辞就绕过强指纹。此前候选只给页面人工复核，模型根本
+		// 不知道自己报重了。这里把候选明确回给模型，让它自行核对收敛。
+		if len(recorded.MergeCandidates) > 0 {
+			ids := make([]string, 0, len(recorded.MergeCandidates))
+			for _, c := range recorded.MergeCandidates {
+				ids = append(ids, strconv.FormatInt(c, 10))
+			}
+			merge := "⚠ 可能重复提醒：本漏洞与已有记录命中了同端点/同参数/同类别弱键（finding_id=" +
+				strings.Join(ids, ",") + "）。请先调用 list_findings 或 node_detail(" +
+				ids[0] + ") 核对：若确为同一漏洞的换皮重复，立即停止再报、用 update_finding 在原记录补证据；" +
+				"只有确认是不同利用面/不同根因时才保留新记录。"
+			if result.EvidenceNote != "" {
+				result.EvidenceNote += " " + merge
+			} else {
+				result.EvidenceNote = merge
 			}
 		}
 		// 部分引用没挂上（流量 ID 不存在/正文不可读）：漏洞已入库，但要让模型
@@ -2239,6 +2351,10 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if msg := t.scopeGuardError(assetIDs); msg != "" {
 		return 0, fmt.Errorf("%s", msg)
 	}
+	// S0：写入已放行时仍做跨任务归因提示（来源/继承资产默认只读）。
+	if w := t.scopeWarning(assetIDs); w != "" {
+		t.lastScopeWarnings = append(t.lastScopeWarnings, w)
+	}
 	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, assetIDs)
 	if err != nil {
 		return 0, err
@@ -2291,8 +2407,31 @@ func (t *ToolSet) missingAssetIDs(ids []int64) []int64 {
 //	foreign：完全越界 → 一律拒绝。
 //
 // 返回空串表示放行；非空是给模型的中文纠正提示（含资产标签，便于它自己纠正）。
-// 查询失败 fail-open（返回空串）——闸门故障不能把正常任务全部卡死，由调用方记日志。
+// 查询失败按拒绝处理（fail-closed）：同库查询都失败时写入本来也不会成功，
+// 不能把故障解释成「允许越界」。
 func (t *ToolSet) scopeGuardError(ids []int64) string {
+	if t.as == nil || t.taskID <= 0 || len(ids) == 0 {
+		return ""
+	}
+	_, source, foreign, err := t.as.ClassifyAssetsForTask(t.taskID, ids)
+	if err != nil {
+		return "【授权边界】资产归属校验失败，本次写入已拒绝：" + err.Error() + "。请稍后重试，不要改用其它工具绕过。"
+	}
+	var bad []int64
+	if len(source) > 0 && !t.ScopeInheritWrites {
+		bad = append(bad, source...)
+	}
+	bad = append(bad, foreign...)
+	if len(bad) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("【授权边界】资产 %v 不属于本任务的自有授权范围（或仅来自继承范围，默认只读），不能作为事实/漏洞的锚点。请改用本任务自有资产；确属目标时先由运营者把范围加进本任务，不要跨任务串资产。", bad)
+}
+
+// scopeWarning 是 v0.10 恢复的「跨任务写回归因」：不阻断写入，只把
+// source/foreign 资产提示给模型（ScopeWriteGuard 开关可关闭提示）。
+// 这样既不会卡住合法深挖，又能避免跨任务串资产被静默忽略。
+func (t *ToolSet) scopeWarning(ids []int64) string {
 	if !t.ScopeWriteGuard || t.as == nil || t.taskID <= 0 || len(ids) == 0 {
 		return ""
 	}
@@ -2692,6 +2831,14 @@ func (t *ToolSet) setConstraints() actool.CoreTool {
 			out := map[string]any{"ids": ids}
 			if len(errs) > 0 {
 				out["errors"] = errs
+			}
+			// 约束变更闭环（内部版 v0.12.63 取长）：唤醒 planner（下一轮重读）+
+			// 把最新约束块同步给运行中的 worker（下一次非写回工具调用前生效）。
+			if t.notify != nil {
+				t.notify()
+			}
+			if t.steerTaskWorkers != nil {
+				t.steerTaskWorkers(ConstraintUpdateMessage(t.ts))
 			}
 			return jsonResult(out)
 		})
