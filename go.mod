@@ -4,7 +4,8 @@ go 1.26.3
 
 require (
 	github.com/Autumn-27/norma v0.4.3
-	github.com/chromedp/cdproto v0.160.8
+	github.com/boombuler/barcode v1.1.1
+	github.com/chromedp/cdproto v0.162.1
 	github.com/chromedp/chromedp v0.24.0
 	github.com/go-acme/lego/v5 v5.7.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
@@ -30,7 +31,6 @@ require (
 	github.com/andybalholm/brotli v1.2.1 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
-	github.com/boombuler/barcode v1.1.1 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/creack/pty v1.1.24 // indirect
