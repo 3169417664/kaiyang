@@ -2,9 +2,9 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.4.6] - 2026-12-21
 
-### 上游 Pojun v0.4.131–v0.4.145 全量同步 + POJUN 控制台 UI 移植（2026-12-21）
+### 上游 Pojun v0.4.131–v0.4.145 全量同步 + POJUN 控制台 UI 移植
 
 **授权边界与安全（v0.4.134 / v0.4.140 / v0.4.135）**
 - 范围控制 S0–S2a：`task_scope.state` / `company_scope.state` 审批状态机（approved/pending/coverage/rejected）、批准/拒绝 API、`http_request`/`session_login` 发请求前 `ScopeAllowsHost` 硬拦截（`[scope_blocked]`）、越界资产隔离区 `task_asset_quarantine`、越界台账 `scope_violations` 与查询接口、范围自动批准策略 `scope_auto_approve`（off/covered/all）+ `list_task_scope` / `remove_task_scope` 工具。
@@ -27,6 +27,8 @@
 - 五语 i18n（中/英/俄/日/韩）运行时、locale boot/切换、设置页语言卡；`globals.css` 合并设计 token 并保留主题预设。
 - 任务详情按上游 `TAB_GROUPS` 分组（KAIYANG 的轨迹/审核/拓扑保留）；设置页 8 分区 + 高级开关，保留 KAIYANG 全部设置卡并接入 MFA/Host 白名单/路径前缀/自主推进/范围自动审批/留存等新卡；资产页增加企业范围审批与重新归属；发现页证据可读性升级（`evidence-format`、等级筛选）；LLM 页采用厂商预设/模型元数据引导。
 - 保留 KAIYANG 独有路由与功能：`/force-change-password`、`/intranet`、`/system/{audit,credentials,diagnostics,rbac,reports,templates}`、WebShell 审计、知识库 v1、Help 内容等；认证保持 HttpOnly Cookie + RBAC。
+- 修复设置页「安全与管理」分区卡片互相遮挡：将 `路径前缀`、`范围申请自动审批`、`运营指令` 拆分为独立网格行；修复主内容区 `overflow-x-hidden` 破坏吸顶定位与吸顶导航覆盖顶栏的问题（改用 `overflow-x-clip` 并定位到顶栏下方）。
+- 「模型与上下文」分区在未开启高级设置时显示引导卡与「显示高级设置」按钮，不再为空；移除重复渲染的「任务级预算」卡片与未被引用的 `BudgetCard`；新增五语文案键 `settings.i541/i542` 并同步根字典。
 - 暂不显示的缺后端能力（后续再补）：finding regression、EPSS、LLM 录制正文模式、证据附件限额、意图墙钟预算/模式、更新专用代理、LLM 视觉探测/preset_id 持久化。
 
 **历史未同步项取舍**
@@ -39,6 +41,7 @@
 - 测试机（Linux + PostgreSQL 18）干净库：`go test -p 1 ./... -count=1` 52 个包全部通过。
 - 前端：`npx tsc --noEmit`、`NEXT_EXPORT=1 npx next build`（51 路由静态导出）通过；`node scripts/i18n-check.mjs` 通过。
 - `CGO_ENABLED=0 go build -tags embedui ./cmd/kaiyang` 通过并部署到测试机 `:8787`，`/api/health` 正常。
+- Playwright 全路由 UI 冒烟 38 个页面全部通过（无渲染异常、无 console error、无卡片重叠）；设置页卡片重叠扫描（高级设置关闭 23 张 / 开启 30 张）0 重叠，吸顶导航与顶栏无遮挡。
 
 ## [0.4.5] - 2026-12-14
 
