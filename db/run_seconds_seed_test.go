@@ -124,3 +124,60 @@ VALUES ($1,'t','t','assistant',false,true,$2)`, r.key, r.secs); err != nil {
 		}
 	}
 }
+
+// 旧版本（种子默认 600s）升级而来时，内置 agent 仍停在 600s：单次 worker run
+// 约 10 分钟 + 收尾 = 体感 ~12 分钟超时退出。一次性迁移把内置 600 抬到 1200，
+// 但不动用户自调值 / 非内置 agent。
+func TestApplyBuiltinAgentRunSecondsLegacy600(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	type row struct {
+		key     string
+		builtin bool
+		secs    int
+	}
+	rows := []row{
+		{"runsec_legacy_builtin", true, 600},
+		{"runsec_custom_600", false, 600},
+		{"runsec_builtin_custom", true, 900},
+	}
+	for _, r := range rows {
+		if _, err := d.Exec(`DELETE FROM agents WHERE key=$1`, r.key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Exec(`INSERT INTO agents(key,name,description,role,builtin,enabled,run_seconds)
+VALUES ($1,'t','t','assistant',$2,true,$3)`, r.key, r.builtin, r.secs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, r := range rows {
+			d.Exec(`DELETE FROM agents WHERE key=$1`, r.key)
+		}
+	})
+	// 测试前清掉 flag，确保迁移函数实际执行。
+	_, _ = d.Exec(`DELETE FROM settings WHERE key='agents_run_seconds_600_to_1200_v1'`)
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM settings WHERE key='agents_run_seconds_600_to_1200_v1'`) })
+
+	if err := d.migrateAgentRunSecondsLegacy600(); err != nil {
+		t.Fatalf("migrateAgentRunSecondsLegacy600: %v", err)
+	}
+	want := map[string]int{
+		"runsec_legacy_builtin": 1200, // 内置旧默认 600 → 1200
+		"runsec_custom_600":     600,  // 非内置不动
+		"runsec_builtin_custom": 900,  // 内置但用户自调，不动
+	}
+	for _, r := range rows {
+		var got int
+		if err := d.QueryRow(`SELECT run_seconds FROM agents WHERE key=$1`, r.key).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want[r.key] {
+			t.Errorf("%s: run_seconds = %d, want %d", r.key, got, want[r.key])
+		}
+	}
+}

@@ -10,6 +10,10 @@
 - 设置页「资产测绘 API」卡新增综合备案查询服务地址与 API Key 配置（默认 `https://api2.wer.plus`，key 只存服务端、接口仅回 `has_key`、掩码回存、带测试按钮）；`/api/recon-keys` 与新 `icp` provider 测试接口同步扩展。
 - 帮助页「资产与测绘」新增综合备案查询说明与 FAQ。
 
+### Worker 单次运行墙钟预算修复（旧库 600s 遗留）
+- 修复从早期版本升级的部署中内置 Agent（尤其 worker）`run_seconds` 仍停留在旧种子默认 600s 的问题：新增一次性迁移 `agents_run_seconds_600_to_1200_v1`，把 `builtin=true` 且 `run_seconds=600` 的行抬到 1200s（用户自调值与自定义 Agent 不动）。600s 预算 + 两轮收尾体感约 12 分钟即「运行超时(exhausted)」。
+- 对齐兜底默认：`db/config.go` 扫描缺省与前端 Agent 编辑器默认 `run_seconds` 从 600 改为 1200，避免读不到值时落回过短预算。
+
 ## [0.4.6] - 2026-12-21
 
 ### 上游 Pojun v0.4.131–v0.4.145 全量同步 + POJUN 控制台 UI 移植
