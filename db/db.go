@@ -370,6 +370,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.migrateAgentRunSeconds(); err != nil {
 		return fmt.Errorf("migrate agent run seconds: %w", err)
 	}
+	if err := d.migrateAgentRunSecondsLegacy600(); err != nil {
+		return fmt.Errorf("migrate agent run seconds legacy 600: %w", err)
+	}
 	if err := d.migrateContextWindowK(); err != nil {
 		return fmt.Errorf("migrate context window k: %w", err)
 	}
@@ -806,6 +809,35 @@ func (d *DB) migrateAgentRunSeconds() error {
 func (d *DB) applyAgentRunSeconds(from, to int) error {
 	if _, err := d.Exec(`UPDATE agents SET run_seconds=$2 WHERE run_seconds=$1`, from, to); err != nil {
 		return fmt.Errorf("agent run seconds %d->%d: %w", from, to, err)
+	}
+	return nil
+}
+
+// migrateAgentRunSecondsLegacy600 补齐更早版本的 600→1200 存量迁移。
+//
+// 背景：初始种子默认是 600s，后来把种子与列默认改成 1200s 时只做了
+// ALTER COLUMN SET DEFAULT（影响新行），没有迁移旧库存量行。于是从早期版本
+// 一路升级过来的部署里，worker 等内置 agent 的 run_seconds 仍是 600s：
+// 单次 worker 运行约 10 分钟就被 MaxDuration 打断，再加两轮收尾，体感约
+// 12 分钟就「运行超时(exhausted)」。2026-12-22 用户反馈正是这个现象。
+//
+// 只改 builtin=true（内置种子行）且仍是旧默认 600 的行；用户自调的其它值
+// （包括 custom agent）不动。一次性 flag 守卫，避免覆盖后续手工设置。
+func (d *DB) migrateAgentRunSecondsLegacy600() error {
+	const flag = "agents_run_seconds_600_to_1200_v1"
+	if v, _, _ := d.GetSetting(flag); v == "done" {
+		return nil
+	}
+	if err := d.applyBuiltinAgentRunSeconds(600, 1200); err != nil {
+		return err
+	}
+	return d.SetSetting(flag, "done")
+}
+
+// applyBuiltinAgentRunSeconds 把内置 agent 中 run_seconds=from 的行改成 to。
+func (d *DB) applyBuiltinAgentRunSeconds(from, to int) error {
+	if _, err := d.Exec(`UPDATE agents SET run_seconds=$2 WHERE builtin=true AND run_seconds=$1`, from, to); err != nil {
+		return fmt.Errorf("builtin agent run seconds %d->%d: %w", from, to, err)
 	}
 	return nil
 }
