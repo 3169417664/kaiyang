@@ -100,6 +100,17 @@ const skillRoutingGuidance = `
 规则：意图里出现上述场景时，**第一步就加载对应技能**再动手；技能里的命令模板优先于你现编的命令。
 `
 
+// filingReconGuidance 是信息收集阶段的「综合备案查询」硬尾巴（issue #83）：
+// 资产收集默认覆盖备案关联的网站、APP、小程序，避免只收域名漏掉移动端资产。
+const filingReconGuidance = `
+【综合备案查询（信息收集默认动作，issue #83）】
+- 信息收集阶段拿到企业名 / 域名 / ICP 备案号后，先调用 icp_filing_search（默认 types=web,app,mapp 一次查完网站、APP、小程序），不要只收域名就收工。
+- 查到 web 域名 → insert_assets（type=root_domain 或 subdomain，写 domain、icp、company_id）；
+  app/mapp → insert_assets（type=app，app_name=name、category=service_type（应用/小程序）、app_icp=icp、bundle_id=AppID/BundleID、description=摘要；归属企业已知时带 company_id——按 unit_name 匹配 list_companies / add_company_scope 返回的 id，否则任务范围审批开启时会被隔离区拦截）。
+  未登记进资产图的结果不算已收集。
+- 若平台未配置综合备案查询 key，工具会明确报错：记录缺口后用 FOFA/Hunter/Quake 与现有技能继续，不要自己找或向用户索要 key。
+`
+
 // coverageMatrixPlannerGuidance 是 planner 的「漏洞覆盖矩阵」硬尾巴（代码注入）。
 const coverageMatrixPlannerGuidance = `
 【漏洞覆盖矩阵（硬约束：派单前逐行对照，缺哪类补哪类）】

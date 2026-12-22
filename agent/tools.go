@@ -3291,6 +3291,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.searchVulns(), t.getVuln(), t.getPoc(), t.scanWithNuclei(), t.netContext(),
 		// asset_map_search：规划阶段先摸清资产面（平台代查，key 不进上下文）。
 		t.assetMapSearch(),
+		// icp_filing_search（issue #83）：综合备案查询，默认查网站/APP/小程序。
+		t.icpFilingSearch(),
 		// 内置武器库：规划阶段先确认「这个产品/CVE 有没有现成打法」，再派意图。
 		t.kbWeaponTool(), t.kbNucleiTool(), t.kbMSFTool(), t.kbPayloadTool(),
 		// vps_exec：规划阶段起 frps/监听宿主（凭据平台托管）。

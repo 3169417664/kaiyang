@@ -33,7 +33,7 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		}
 		assertTailSuffix(t, got, "planner", PlannerTailOptions(goal, workDir))
 		assertKeys(t, segs, []string{"profile_prompt", "body", "skill_index",
-			"exec_mode", "artifact_spec", "coverage_matrix", "scope_verify", "exec_face_planner",
+			"exec_mode", "artifact_spec", "coverage_matrix", "scope_verify", "filing_recon", "exec_face_planner",
 			"engagement_framing", "impact_orchestration", "blackboard",
 			"honeypot_discipline", "kb_tools", "meta_rules"})
 	})
@@ -51,7 +51,7 @@ func TestRuntimeSystemSegmentsMatchRuntimeBuilders(t *testing.T) {
 		}
 		assertTailSuffix(t, got, "worker", opt)
 		keys := []string{"profile_prompt", "body", "skill_index", "traffic_tools", "egress_proxy",
-			"artifact_spec", "scanner_first", "tool_opsec", "skill_routing", "exec_face_worker",
+			"artifact_spec", "scanner_first", "tool_opsec", "skill_routing", "filing_recon", "exec_face_worker",
 			"engagement_framing", "impact_verification", "untrusted_output", "honeypot_guard", "foothold_fact",
 			"kb_tools", "anti_trap", "operator_directive", "meta_rules", "host_tools"}
 		assertKeys(t, segs, keys)

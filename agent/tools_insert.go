@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"regexp"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -1071,6 +1071,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.httpProbe(),
 		// asset_map_search：平台代查 FOFA/Hunter/Quake（key 不进 agent 上下文）。
 		t.assetMapSearch(),
+		// icp_filing_search（issue #83）：综合备案查询（网站/APP/小程序）。
+		t.icpFilingSearch(),
 		// 内置武器库（离线，移植自 ARTEX 优化版 L10）：指纹→现成利用路径、
 		// CVE→武器/nuclei 模板、payload 原文、msf 模块。查不到时工具自带换词提示。
 		t.kbWeaponTool(), t.kbNucleiTool(), t.kbMSFTool(), t.kbPayloadTool(),
@@ -1155,6 +1157,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		t.httpProbe(),
 		// asset_map_search：平台代查 FOFA/Hunter/Quake（key 不进 agent 上下文）。
 		t.assetMapSearch(),
+		// icp_filing_search（issue #83）：综合备案查询（网站/APP/小程序）。
+		t.icpFilingSearch(),
 		// 内置武器库（离线，移植自 ARTEX 优化版 L10）：指纹→现成利用路径、
 		// CVE→武器/nuclei 模板、payload 原文、msf 模块。查不到时工具自带换词提示。
 		t.kbWeaponTool(), t.kbNucleiTool(), t.kbMSFTool(), t.kbPayloadTool(),

@@ -35,13 +35,18 @@ const (
 	ProviderFOFA   Provider = "fofa"
 	ProviderHunter Provider = "hunter"
 	ProviderQuake  Provider = "quake"
+	// ProviderICP 是综合备案查询（网站/APP/小程序）。接口协议与 FOFA/Hunter/Quake
+	// 不同，走 SearchICP；Base 可覆盖服务端点。
+	ProviderICP Provider = "icp"
 )
 
 // Credential 是某个平台的凭据。FOFA 需要 email+key，其余只要 key。
+// Base 仅对可自定义端点的平台（icp）生效，留空用 defaultBases。
 type Credential struct {
 	Provider Provider
 	Email    string
 	Key      string
+	Base     string
 }
 
 // Hit 是一条资产命中，三个平台的字段取并集，缺的留空。
@@ -85,6 +90,7 @@ var defaultBases = map[Provider]string{
 	ProviderFOFA:   "https://fofa.info",
 	ProviderHunter: "https://hunter.qianxin.com",
 	ProviderQuake:  "https://quake.360.net",
+	ProviderICP:    DefaultICPBase,
 }
 
 // New 构造 Searcher；creds 里没有的平台调用时返回 ErrNoKey。
@@ -119,7 +125,10 @@ func (s *Searcher) WithBaseURL(p Provider, base string) *Searcher {
 
 func (s *Searcher) baseURL(p Provider) string {
 	if b, ok := s.base[p]; ok && b != "" {
-		return b
+		return strings.TrimRight(b, "/")
+	}
+	if c, ok := s.creds[p]; ok && strings.TrimSpace(c.Base) != "" {
+		return strings.TrimRight(strings.TrimSpace(c.Base), "/")
 	}
 	return defaultBases[p]
 }
@@ -138,7 +147,7 @@ func (s *Searcher) Has(p Provider) bool { _, ok := s.creds[p]; return ok }
 // Providers 返回已配置的平台，供 UI/工具描述展示。
 func (s *Searcher) Providers() []string {
 	out := []string{}
-	for _, p := range []Provider{ProviderFOFA, ProviderHunter, ProviderQuake} {
+	for _, p := range []Provider{ProviderFOFA, ProviderHunter, ProviderQuake, ProviderICP} {
 		if s.Has(p) {
 			out = append(out, string(p))
 		}

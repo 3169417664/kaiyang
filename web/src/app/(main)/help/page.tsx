@@ -283,6 +283,11 @@ export default function HelpPage() {
                 "Agent 用 asset_map_search 工具查询，由平台进程代查——key 不会进模型上下文，也不会进 Bash 环境。",
                 "查到的资产要用 insert_assets 登记，才算进入任务范围。",
               ]} note="测绘平台按次计费；提示词里已要求先想清楚查询串再查。" />
+              <Module name="综合备案查询（网站 / APP / 小程序）" href="/system/settings" points={[
+                "在「系统 → 系统配置 → 资产测绘 API → 综合备案查询」填服务地址与 API Key（默认镜芯 API 端点），可点「测试」验活。",
+                "Agent 信息收集默认调用 icp_filing_search，按企业名/域名/备案号一次查 web+app+mapp 三类并登记进资产图（应用标签页）。",
+                "未配置 key 时工具会明确提示；不影响 FOFA/Hunter/Quake 与其它收集技能。",
+              ]} note="备案结果只是资产线索，不是漏洞结论；APP/小程序入库为「应用」类型。" />
               <Module name="企业分类" points={[
                 "企业（company）是资产的归属维度，可设资产范围（scope）与 ICP 自动归属。",
                 "企业列表支持编辑范围、追加范围、删除（可选连带删资产）。",
@@ -418,6 +423,10 @@ export default function HelpPage() {
               <Faq q="资产测绘查不到东西 / 报额度不足">
                 先在「系统配置 → 资产测绘 API」点「测试」：能查到说明 Key 与额度正常，问题在查询串语法；
                 FOFA 与 Hunter 语法接近（domain=&quot;x.com&quot;），Quake 要它自己的 DSL（domain: &quot;x.com&quot;）。
+              </Faq>
+              <Faq q="信息收集没有小程序 / APP 资产">
+                确认「系统配置 → 资产测绘 API → 综合备案查询」已填服务地址与 API Key，并点「测试」通过；
+                Agent 信息收集会默认调用 icp_filing_search 查网站、APP、小程序三类，登记后出现在资产页「应用」标签。
               </Faq>
               <Faq q="会话执行提示「目标禁止 shell 命令执行」">
                 目标的 disable_functions 把 exec 系全禁了。平台会自动探测 LD_PRELOAD 绕过（需要 mail()+putenv() 可用），
