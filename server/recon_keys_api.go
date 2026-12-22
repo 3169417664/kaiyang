@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/3169417664/kaiyang/agent"
+	"github.com/3169417664/kaiyang/db"
 	"github.com/3169417664/kaiyang/reconmap"
 )
 
@@ -27,6 +29,9 @@ const (
 	settingReconFOFAKey   = "recon_fofa_key"
 	settingReconHunterKey = "recon_hunter_key"
 	settingReconQuakeKey  = "recon_quake_key"
+	// 综合备案查询（issue #83）：按企业名/域名/备案号查网站、APP、小程序。
+	settingReconICPKey  = "recon_icp_key"
+	settingReconICPBase = "recon_icp_base"
 )
 
 // reconCredentials 从 settings 读出已配置的凭据（key 为空的不返回）。
@@ -46,7 +51,20 @@ func (s *Server) reconCredentials() []reconmap.Credential {
 	if k := get(settingReconQuakeKey); k != "" {
 		out = append(out, reconmap.Credential{Provider: reconmap.ProviderQuake, Key: k})
 	}
+	if k := get(settingReconICPKey); k != "" {
+		out = append(out, reconmap.Credential{Provider: reconmap.ProviderICP, Key: k, Base: get(settingReconICPBase)})
+	}
 	return out
+}
+
+// effectiveICPBase 返回生效的综合备案查询服务端点（设置留空 = 默认端点）。
+func (s *Server) effectiveICPBase(pg *db.DB) string {
+	if pg != nil {
+		if v, _, _ := pg.GetSetting(settingReconICPBase); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return reconmap.DefaultICPBase
 }
 
 // reconSearcher 构造查询器；没有配置任何凭据时返回 nil（工具据此报明确错误）。
@@ -74,6 +92,10 @@ func (s *Server) getReconKeys(w http.ResponseWriter, r *http.Request) {
 		},
 		"hunter": map[string]any{"has_key": has(settingReconHunterKey)},
 		"quake":  map[string]any{"has_key": has(settingReconQuakeKey)},
+		"icp": map[string]any{
+			"has_key":  has(settingReconICPKey),
+			"base_url": s.effectiveICPBase(pg),
+		},
 	})
 }
 
@@ -94,10 +116,23 @@ func (s *Server) putReconKeys(w http.ResponseWriter, r *http.Request) {
 		FOFAKey   *string `json:"fofa_key"`
 		HunterKey *string `json:"hunter_key"`
 		QuakeKey  *string `json:"quake_key"`
+		ICPKey    *string `json:"icp_key"`
+		ICPBase   *string `json:"icp_base"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if req.ICPBase != nil {
+		base := strings.TrimRight(strings.TrimSpace(*req.ICPBase), "/")
+		if base != "" {
+			u, err := url.Parse(base)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				writeErr(w, http.StatusBadRequest, "综合备案查询 API 地址必须是 http(s):// 开头的完整 URL")
+				return
+			}
+		}
+		req.ICPBase = &base
 	}
 	set := func(key string, v *string) error {
 		if v == nil {
@@ -117,6 +152,8 @@ func (s *Server) putReconKeys(w http.ResponseWriter, r *http.Request) {
 		{settingReconFOFAKey, req.FOFAKey},
 		{settingReconHunterKey, req.HunterKey},
 		{settingReconQuakeKey, req.QuakeKey},
+		{settingReconICPKey, req.ICPKey},
+		{settingReconICPBase, req.ICPBase},
 	} {
 		if err := set(it.k, it.v); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -136,6 +173,7 @@ func (s *Server) putReconKeys(w http.ResponseWriter, r *http.Request) {
 func (s *Server) testReconKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Provider string `json:"provider"`
+		Keyword  string `json:"keyword"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -147,13 +185,36 @@ func (s *Server) testReconKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := reconmap.Provider(strings.ToLower(strings.TrimSpace(req.Provider)))
+	if p == reconmap.ProviderICP {
+		if !search.HasICP() {
+			writeErr(w, http.StatusBadRequest, "icp 尚未配置 key")
+			return
+		}
+		kw := strings.TrimSpace(req.Keyword)
+		if kw == "" {
+			kw = "小米科技"
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		res, err := search.SearchICP(ctx, kw, []string{reconmap.ICPTypeWeb}, 1)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			return
+		}
+		msg := fmt.Sprintf("可用，综合备案查询返回 %d 条", len(res.Hits))
+		if len(res.Errors) > 0 {
+			msg += "（部分错误：" + strings.Join(res.Errors, "; ") + "）"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+		return
+	}
 	q := map[reconmap.Provider]string{
 		reconmap.ProviderFOFA:   `domain="example.com"`,
 		reconmap.ProviderHunter: `domain="example.com"`,
 		reconmap.ProviderQuake:  `domain: "example.com"`,
 	}[p]
 	if q == "" {
-		writeErr(w, http.StatusBadRequest, "provider 必须是 fofa/hunter/quake")
+		writeErr(w, http.StatusBadRequest, "provider 必须是 fofa/hunter/quake/icp")
 		return
 	}
 	if !search.Has(p) {
@@ -192,6 +253,18 @@ func (s *Server) registerReconTool() {
 			return "", reconmap.ErrNoKey
 		}
 		res, err := search.Search(ctx, reconmap.Provider(provider), query, limit)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(res)
+		return string(b), err
+	})
+	agent.SetICPFilingSearcher(func(ctx context.Context, keyword string, types []string, limit int) (string, error) {
+		search := s.reconSearcher()
+		if search == nil {
+			return "", reconmap.ErrNoKey
+		}
+		res, err := search.SearchICP(ctx, keyword, types, limit)
 		if err != nil {
 			return "", err
 		}

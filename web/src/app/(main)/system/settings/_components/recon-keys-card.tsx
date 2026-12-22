@@ -22,6 +22,8 @@ type ReconKeyState = {
   fofa_key: string;
   hunter_key: string;
   quake_key: string;
+  icp_base: string;
+  icp_key: string;
 };
 
 const MASKED = "__masked__";
@@ -29,6 +31,7 @@ const MASKED = "__masked__";
 export function ReconKeysCard({ className }: { className?: string }) {
   const [state, setState] = React.useState<ReconKeyState>({
     fofa_email: "", fofa_key: "", hunter_key: "", quake_key: "",
+    icp_base: "https://api2.wer.plus", icp_key: "",
   });
   const [has, setHas] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
@@ -40,6 +43,7 @@ export function ReconKeysCard({ className }: { className?: string }) {
         fofa: !!r.fofa?.has_key,
         hunter: !!r.hunter?.has_key,
         quake: !!r.quake?.has_key,
+        icp: !!r.icp?.has_key,
       });
       setState({
         fofa_email: r.fofa?.email ?? "",
@@ -47,6 +51,8 @@ export function ReconKeysCard({ className }: { className?: string }) {
         fofa_key: r.fofa?.has_key ? MASKED : "",
         hunter_key: r.hunter?.has_key ? MASKED : "",
         quake_key: r.quake?.has_key ? MASKED : "",
+        icp_base: r.icp?.base_url || "https://api2.wer.plus",
+        icp_key: r.icp?.has_key ? MASKED : "",
       });
     }).catch(() => {});
   }, []);
@@ -66,12 +72,12 @@ export function ReconKeysCard({ className }: { className?: string }) {
     }
   }
 
-  async function test(provider: "fofa" | "hunter" | "quake") {
+  async function test(provider: "fofa" | "hunter" | "quake" | "icp") {
     setTesting(provider);
     try {
       const r = await api.testReconKey(provider);
-      if (r.ok) toast.success(`${provider.toUpperCase()}：${r.message}`);
-      else toast.error(`${provider.toUpperCase()}：${r.message}`);
+      if (r.ok) toast.success(`${provider === "icp" ? "综合备案查询" : provider.toUpperCase()}：${r.message}`);
+      else toast.error(`${provider === "icp" ? "综合备案查询" : provider.toUpperCase()}：${r.message}`);
     } catch (e) {
       toast.error((e as Error).message || "测试失败");
     } finally {
@@ -79,35 +85,42 @@ export function ReconKeysCard({ className }: { className?: string }) {
     }
   }
 
+  const providerOf = (key: string): "fofa" | "hunter" | "quake" | "icp" | null => {
+    if (key === "fofa_key") return "fofa";
+    if (key === "hunter_key") return "hunter";
+    if (key === "quake_key") return "quake";
+    if (key === "icp_key") return "icp";
+    return null;
+  };
+
   const field = (
     key: keyof ReconKeyState,
     label: string,
     placeholder: string,
     stored: boolean,
-  ) => (
-    <div className="space-y-1.5">
-      <Label htmlFor={`recon-${key}`}>{label}</Label>
-      <div className="flex gap-2">
-        <Input
-          id={`recon-${key}`}
-          type={key === "fofa_email" ? "text" : "password"}
-          value={state[key]}
-          placeholder={stored ? "已保存（留空即保留）" : placeholder}
-          onChange={(e) => setState((s) => ({ ...s, [key]: e.target.value }))}
-        />
-        {key !== "fofa_email" && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={testing !== ""}
-            onClick={() => test(key === "fofa_key" ? "fofa" : key === "hunter_key" ? "hunter" : "quake")}
-          >
-            {testing === (key === "fofa_key" ? "fofa" : key === "hunter_key" ? "hunter" : "quake") ? "测试中…" : "测试"}
-          </Button>
-        )}
+  ) => {
+    const provider = providerOf(key);
+    const textInput = key === "fofa_email" || key === "icp_base";
+    return (
+      <div className="space-y-1.5">
+        <Label htmlFor={`recon-${key}`}>{label}</Label>
+        <div className="flex gap-2">
+          <Input
+            id={`recon-${key}`}
+            type={textInput ? "text" : "password"}
+            value={state[key]}
+            placeholder={stored ? "已保存（留空即保留）" : placeholder}
+            onChange={(e) => setState((s) => ({ ...s, [key]: e.target.value }))}
+          />
+          {provider && (
+            <Button variant="outline" size="sm" disabled={testing !== ""} onClick={() => test(provider)}>
+              {testing === provider ? "测试中…" : "测试"}
+            </Button>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <Card className={className}>
@@ -116,6 +129,9 @@ export function ReconKeysCard({ className }: { className?: string }) {
         <CardDescription>
           FOFA / 奇安信 Hunter / 360 Quake 的 key 统一填在这里，所有任务复用；
           平台代查，key 不会进入 Agent 上下文或 Bash 环境。填完点「测试」确认额度与语法可用。
+          <br />
+          综合备案查询：Agent 信息收集默认按企业名/域名/备案号查网站、APP、小程序（默认三类全查）；
+          填写服务地址与 API Key 后由平台代查，结果用 insert_assets 登记进资产图。
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -124,6 +140,8 @@ export function ReconKeysCard({ className }: { className?: string }) {
           {field("fofa_key", "FOFA API Key", "FOFA 个人中心获取", has.fofa ?? false)}
           {field("hunter_key", "Hunter API Key", "奇安信 Hunter 个人中心获取", has.hunter ?? false)}
           {field("quake_key", "Quake API Token", "360 Quake 个人中心获取", has.quake ?? false)}
+          {field("icp_base", "综合备案查询 API 地址", "https://api2.wer.plus", false)}
+          {field("icp_key", "综合备案查询 API Key", "镜芯 API 密钥管理获取", has.icp ?? false)}
         </div>
         <div className="flex justify-end">
           <Button onClick={save} disabled={saving}>{saving ? "保存中…" : "保存"}</Button>

@@ -18,7 +18,7 @@ tags:
 
 ## 1. 归属核实（先证归属，再谈测试）
 
-- ICP 备案：工信部备案查询确认主办单位；
+- ICP 备案：优先调用 `icp_filing_search`（综合备案查询，默认 `web,app,mapp` 三类全查）——按企业名/域名/备案号同时拿到网站域名、APP、小程序及其备案主体，逐条 `insert_assets`（网站→`root_domain`/`subdomain`；APP/小程序→`type=app` 带 `app_name`/`category`/`app_icp`/`bundle_id`）；未配置 key 时再用工信部备案查询手工确认主办单位；
 - 证书透明度：`crt.sh` / `certspotter` 查证书 SAN（子域最稳来源之一）；
 - whois / ASN：`whois <ip>`、`whois -h whois.radb.net <ip>`，确认 IP 归属与网段；
 - 反向 DNS、favicon hash（`mmh3`/`whatweb`）、页面版权/备案号；

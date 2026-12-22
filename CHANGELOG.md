@@ -2,6 +2,14 @@
 
 本项目的重要变更记录在此文件中，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.4.7] - 2026-12-22
+
+### 综合备案查询：信息收集默认覆盖网站 / APP / 小程序（issue #83）
+- 新增综合备案查询能力（`reconmap`）：按企业名 / 域名 / 备案号查询工信部备案关联的网站域名、APP、小程序，默认 `web,app,mapp` 三类全查、分页去重与条数上限。
+- 新增 Agent 工具 `icp_filing_search`（注册到 planner / worker / mainagent / auto / pentest），由平台代查、key 不进 Agent 上下文；提示词硬尾巴与 `recon-pipeline` / `attack-surface-recon` 技能默认要求在信息收集阶段调用并 `insert_assets`（APP/小程序入 `type=app`，应用标签页可见）。
+- 设置页「资产测绘 API」卡新增综合备案查询服务地址与 API Key 配置（默认 `https://api2.wer.plus`，key 只存服务端、接口仅回 `has_key`、掩码回存、带测试按钮）；`/api/recon-keys` 与新 `icp` provider 测试接口同步扩展。
+- 帮助页「资产与测绘」新增综合备案查询说明与 FAQ。
+
 ## [0.4.6] - 2026-12-21
 
 ### 上游 Pojun v0.4.131–v0.4.145 全量同步 + POJUN 控制台 UI 移植

@@ -1223,22 +1223,25 @@ export const api = {
   settings: () => get<Settings>(`/settings`),
   setSettings: (patch: Partial<Settings>) => put<Settings>(`/settings`, patch),
 
-  // ---- 资产测绘 API 凭据（FOFA / Hunter / Quake）----
+  // ---- 资产测绘 API 凭据（FOFA / Hunter / Quake / 综合备案查询）----
   // 只回 has_key，不回 key 原文；回存时传 "__masked__" 表示保留原值。
   reconKeys: () =>
     get<{
       fofa: { email: string; has_key: boolean };
       hunter: { has_key: boolean };
       quake: { has_key: boolean };
+      icp?: { has_key: boolean; base_url: string };
     }>(`/recon-keys`),
   saveReconKeys: (patch: {
     fofa_email?: string;
     fofa_key?: string;
     hunter_key?: string;
     quake_key?: string;
+    icp_key?: string;
+    icp_base?: string;
   }) => put<{ ok: boolean }>(`/recon-keys`, patch),
-  testReconKey: (provider: "fofa" | "hunter" | "quake") =>
-    post<{ ok: boolean; message: string }>(`/recon-keys/test`, { provider }),
+  testReconKey: (provider: "fofa" | "hunter" | "quake" | "icp", keyword?: string) =>
+    post<{ ok: boolean; message: string }>(`/recon-keys/test`, { provider, keyword }),
   testFofa: (body: { base_url?: string; email?: string; key?: string; keys?: string }) =>
     post<{ ok: boolean; error?: string; count?: number; endpoint?: string; http_status?: number }>(
       "/mcp/fofa/test",
